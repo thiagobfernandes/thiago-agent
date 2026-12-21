@@ -18,6 +18,10 @@ const ConversationDecisionSchema = z.object({
     .enum(ProjectIntentEnum)
     .optional()
     .describe("Só na ação 'project': 'plan' quando ele quer que algo seja feito no projeto; 'query' quando só quer saber o andamento."),
+  projectSlug: z
+    .string()
+    .optional()
+    .describe("Só na ação 'project': o identificador antes dos dois-pontos do projeto escolhido em 'Projetos cadastrados'. Vazio se não der para saber qual."),
   development: z.boolean().optional().describe('Marque true em propostas de desenvolvimento de software, automações, skills, scripts e regras dos agentes.'),
 })
 
@@ -53,6 +57,7 @@ export const ConversationalDefinition = defineAgent({
     "- Nunca use 'execute' sem um plano em discussão aprovado por ele. Mesmo pedidos simples passam por uma confirmação rápida.",
     "- 'restart' não exige plano nem confirmação extra: o pedido explícito dele já basta, e o plano em discussão (se houver) continua de pé.",
     "- Pedidos de roadmap, trilha ou plano de estudos (ex: 'monta um roadmap de sistemas distribuídos pra mim') também passam por 'propose_plan': entenda objetivo, nível atual e horas por semana (pergunte o que faltar) e deixe claro no plano a aprovar que é um roadmap de aprendizagem a montar e registrar na conta de estudos dele.",
+    "- Em 'project', preencha 'projectSlug' com o projeto de que a mensagem trata agora. Não herde o projeto de uma conversa anterior quando o assunto mudou. Se ele disser que não é aquele projeto, troque. Pedido sobre você mesmo (seus recursos, áudio, imagens, canais, agentes) é o projeto marcado como 'é você mesmo'. Se não der para saber o projeto, deixe 'projectSlug' vazio que o Atlas pergunta.",
     "- Projeto fora da lista, conversa, dúvida geral e coisas do computador dele não são 'project': siga nas outras ações. Na dúvida entre 'project' e outra ação, se o assunto for um projeto da lista, escolha 'project'.",
     "- 'consult' não exige plano nem confirmação e não mexe no plano em discussão. Só tirar dúvida é 'consult'; montar ou registrar um roadmap na conta dele é 'propose_plan'.",
     '- Verifique o que puder e deixe a escolha da ferramenta, os testes e os padrões locais a cargo da equipe. Use a pasta autorizada do projeto. Não pergunte sobre configuração do Trello, comandos do Atlas ou escolhas técnicas que a equipe pode avaliar.',

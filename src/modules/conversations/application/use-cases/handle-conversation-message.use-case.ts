@@ -86,21 +86,21 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
           development: true,
           legacyApproval: turn.immediate && turn.approval,
         })
-      : await this.atlas?.handle(text, ownerMessageId, requesterId, turn)
+      : await this.atlas?.handle(text, ownerMessageId, requesterId, { ...turn, commandsOnly: Boolean(ownerMessageId) })
     if (managed) return replyManaged(managed)
     const restricted = await this.atlas?.privateContext()
-    // Projeto profissional não passa pelo James: o dono segue pelo Atlas (plano com aprovação), os demais são recusados.
-    if (restricted?.(text) || (conversationEntity.pendingPlan && restricted?.(conversationEntity.pendingPlan))) {
-      const ownerProposal = ownerMessageId ? await this.atlas?.handle(text, ownerMessageId, requesterId, { ...turn, development: true }) : undefined
-      return replyManaged(ownerProposal ?? RESTRICTED_CONTEXT_REPLY)
-    }
-    const safeHistory = await this.buildSafeHistory(recentMessages, restricted, ownerMessageId)
+    // Quem não é o dono não fala de projeto profissional. Para o dono, o James decide sempre (escolha dele): entende negação e
+    // contexto e diz o projeto; a execução técnica continua na conta de trabalho.
+    if (!ownerMessageId && (restricted?.(text) || (conversationEntity.pendingPlan && restricted?.(conversationEntity.pendingPlan))))
+      return replyManaged(RESTRICTED_CONTEXT_REPLY)
+    const safeHistory = this.buildSafeHistory(recentMessages, restricted, ownerMessageId)
     const initialDecision = await this.decideNextStep(conversationEntity, safeHistory, text, ownerMessageId ? await this.atlas?.projectNames() : undefined)
     if (initialDecision.action === ConversationActionEnum.PROJECT) {
       const intent = initialDecision.projectIntent ?? ProjectIntentEnum.PLAN
       const projectReply = await this.atlas?.handle(text, ownerMessageId, requesterId, {
         ...turn,
         routed: intent,
+        projectSlug: initialDecision.projectSlug,
         development: intent === ProjectIntentEnum.PLAN,
       })
       return replyManaged(projectReply ?? PROJECT_MANAGER_UNAVAILABLE_REPLY)
@@ -117,21 +117,14 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     return ConversationReplyDTO.fromDecision(conversationEntity, conversationDecision, taskId)
   }
 
-  // O James roda na conta pessoal: mensagens de projeto profissional não chegam a ele. Para o dono, vira um marcador com o nome
-  // do projeto, para o James saber do que se fala e passar ao Atlas; para os demais, o histórico some como antes.
-  private async buildSafeHistory(
+  // Para o dono, o James vê o histórico inteiro (escolha dele). Para os demais, mensagens de projeto profissional somem.
+  private buildSafeHistory(
     recentMessages: ConversationMessageEntity[],
     restricted: ((text: string) => boolean) | undefined,
     ownerMessageId?: string,
-  ): Promise<ConversationMessageEntity[]> {
+  ): ConversationMessageEntity[] {
     if (!restricted || !recentMessages.some((message) => restricted(message.text))) return recentMessages
-    if (!ownerMessageId) return []
-    const mentionedProjects = await this.atlas?.privateProjectsMentioned()
-    return recentMessages.map((message) =>
-      restricted(message.text)
-        ? ConversationMessageEntity.restore({ ...message.toProps(), text: buildPrivateTopicText(mentionedProjects?.(message.text) ?? []) })
-        : message,
-    )
+    return ownerMessageId ? recentMessages : []
   }
 
   private validateRequest(handleConversationMessageDTO: HandleConversationMessageDTO): void {
@@ -223,8 +216,4 @@ function isExplicitApproval(text: string): boolean {
   return /^(?:(?:sim|ok|beleza|fechado)[,\s]+)?(?:sim|ok|aprovado|aprovo(?: o plano)?|confirmo|fechado|bora|manda (?:ver|bala)|pode (?:seguir|executar|comecar|implementar)|segue(?: o plano)?|👍)[.!\s👍]*$/u.test(
     normalized,
   )
-}
-
-function buildPrivateTopicText(projectNames: string[]): string {
-  return `(mensagem sobre o projeto ${projectNames.join(', ') || 'profissional'}, tratada pelo Atlas)`
 }

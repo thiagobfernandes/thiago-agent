@@ -66,7 +66,7 @@ export function describeTask(task: ProjectTaskEntity, demand: ProjectTaskEntity[
     task.code + ' — ' + task.title + ' (' + task.priority + ', ' + task.assignedAgent + ')',
     task.dueAt ? 'Prazo — ' + task.dueAt : '',
     task.objective,
-    task.description,
+    task.description?.trim() === task.objective?.trim() ? '' : task.description,
     ...task.functionalRequirements,
     ...task.technicalRequirements,
     ...task.checklist.map((item) => '☐ ' + item.text),

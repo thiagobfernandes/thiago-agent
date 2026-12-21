@@ -37,10 +37,15 @@ export type AtlasTurn = {
   legacyApproval?: boolean
   development?: boolean
   routed?: ProjectIntentEnum
+  // Projeto escolhido pelo James (slug). Com ele, o Atlas não adivinha pelo texto nem pelo histórico.
+  projectSlug?: string
+  // Antes do James: só comandos objetivos (código, aprovação, cancelamento, "Atlas …"). Texto livre fica com ele.
+  commandsOnly?: boolean
   previous?: string[]
   change: (pending?: PendingPlan) => void
 }
 
+const cancelPlan = /^(?:cancela|cancelar|cancele|descarta|descarte|esquece|desisti)(?: (?:esse |o )?plano)?[.!]*$/i
 const internalScope = /\b(?:agent-workspace|thiago-agent|do james|no james|skills?|rules?|fluxo do trello|agentes do assistente)\b|\.claude\b/i
 const software =
   /\b(?:c[oó]digo|scripts?|skills?|rules?|agent-workspace|endpoints?|bug|funcionalidade|migrations?|backend|frontend|testes? automatizados|fluxo do trello)\b/i
@@ -96,12 +101,17 @@ export class AtlasService implements OnModuleInit {
   async projectNames(): Promise<string[]> {
     if (!this.enabled) return []
     const projects = await this.projects.findAllActive()
-    return projects.map((project) => project.name + ' (' + project.taskPrefix + ')')
-  }
-
-  async privateProjectsMentioned(): Promise<(text: string) => string[]> {
-    const sensitive = await this.resolver.protectedProjects()
-    return (text: string) => findMentionedProjects(text, sensitive).map((project) => project.name)
+    return projects.map(
+      (project) =>
+        project.slug +
+        ': ' +
+        project.name +
+        ' (' +
+        project.taskPrefix +
+        ')' +
+        (project.repositories.length ? ' — repositórios: ' + project.repositories.join(', ') : '') +
+        (project.slug === this.config.PROJECT_ASSISTANT_SLUG ? ' — é você mesmo: o próprio assistente, seus agentes, skills e canais' : ''),
+    )
   }
 
   async privateContext() {
@@ -177,7 +187,9 @@ export class AtlasService implements OnModuleInit {
     if (shortcut && !turn.immediate) return 'Pra confirmar esse plano, envie “aprovo ' + pending.code + '”.'
     const code = directCode ?? (shortcut ? pending.code : undefined)
     if (!explicit && !routed && !code && !historyCode && !pending && !turn?.development) return
-    if (pending && /^(?:cancela|cancelar|cancele|descarta|descarte|esquece|desisti)(?: (?:esse |o )?plano)?[.!]*$/i.test(request)) {
+    const cancel = Boolean(pending) && cancelPlan.test(request)
+    if (turn?.commandsOnly && !explicit && !code && !historyCode && !cancel) return
+    if (pending && cancel) {
       const { rootId, projectId } = pending
       if (rootId && projectId && !(await this.unit.run(() => this.discardPending(rootId, projectId))))
         return 'O plano já saiu da aprovação. Confira o andamento antes de cancelar.'
@@ -185,13 +197,14 @@ export class AtlasService implements OnModuleInit {
       return 'Descartei a proposta. Nenhuma execução foi liberada por essa mensagem.'
     }
     const all = await this.projects.findAllActive()
+    const chosenSlug = routed ? turn?.projectSlug?.trim().toLowerCase() || undefined : undefined
     const resolution =
       !code &&
       !historyCode &&
       !boardQuery &&
-      (routed || operational || turn?.development || planning.test(request) || pending || explicit || statusQuery.test(request))
-        ? await this.resolver.resolve(request, {
-            previous: turn?.previous,
+      (routed ? Boolean(chosenSlug) : operational || turn?.development || planning.test(request) || pending || explicit || statusQuery.test(request))
+        ? await this.resolver.resolve(chosenSlug ?? request, {
+            previous: routed ? undefined : turn?.previous,
             projectId: pending?.projectId,
             assistantSlug: this.config.PROJECT_ASSISTANT_SLUG,
             register: Boolean(routed === ProjectIntentEnum.PLAN || operational || planning.test(request) || turn?.development || pending),
@@ -201,7 +214,11 @@ export class AtlasService implements OnModuleInit {
       if (!pending && (operational || planning.test(request))) turn?.change({ request })
       return resolution.reason
     }
-    const named = resolution?.matches ?? findMentionedProjects(code ?? request, all)
+    const named =
+      resolution?.matches ??
+      (routed && !code
+        ? all.filter((project) => (chosenSlug ? project.slug === chosenSlug : project.id === pending?.projectId))
+        : findMentionedProjects(code ?? request, all))
     if (boardQuery && !code) {
       const scope = pending?.projectId ? all.filter((project) => project.id === pending.projectId) : all
       return this.boardStatus(named.length ? named : scope, automatic)
