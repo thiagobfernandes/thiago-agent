@@ -30,11 +30,12 @@ import { AtlasService } from './atlas.service.js'
 import { ProjectExecutionService } from './project-execution.service.js'
 
 // Simula a triagem do James, que decide em linguagem natural o que vai para o Atlas.
-const routedBy = (intent: ProjectIntentEnum) => ({
+const routedBy = (intent: ProjectIntentEnum, projectSlug = 'contexty') => ({
   immediate: false,
   approval: false,
   change: () => {},
   routed: intent,
+  projectSlug,
   development: intent === ProjectIntentEnum.PLAN,
 })
 const routedPlan = routedBy(ProjectIntentEnum.PLAN)
@@ -507,6 +508,27 @@ it('routes legacy and API development proposals to the owner without accepting e
   expect(outbox.enqueue.mock.calls.some(([msg]) => msg.target === 'task-queue')).toBe(false)
 })
 
+// Imita o James: o projeto citado na mensagem; senão o do plano em discussão; senão ele mesmo, quando o pedido é sobre ele.
+function chooseProjectLikeJames(message: string, projects: string[], pendingPlan?: string): string | undefined {
+  const entries = projects.map((entry) => ({
+    slug: entry.split(':')[0],
+    names: [
+      entry.split(': ')[1].split(' (')[0],
+      ...(/repositórios: ([^—]+)/
+        .exec(entry)?.[1]
+        .split(',')
+        .map((name) => name.trim()) ?? []),
+    ],
+    self: entry.includes('é você mesmo'),
+  }))
+  const mentioned = (text: string) => entries.find((entry) => new RegExp(`\\b(?:${[entry.slug, ...entry.names].join('|')})\\b`, 'i').test(text))
+  return (
+    mentioned(message)?.slug ??
+    (pendingPlan ? mentioned(pendingPlan)?.slug : undefined) ??
+    (/agent-workspace|skills?\b|rules?\b/i.test(message) ? entries.find((entry) => entry.self)?.slug : undefined)
+  )
+}
+
 function ownerChat(atlas: AtlasService, legacy?: string) {
   let conversation = ConversationEntity.create({ channel: ConversationChannelEnum.WHATSAPP, requesterId: 'owner' })
   if (legacy) conversation.proposePlan(legacy)
@@ -521,11 +543,12 @@ function ownerChat(atlas: AtlasService, legacy?: string) {
     },
   }
   const james = {
-    execute: vi.fn(async ({ message }: { message: string }) => ({
+    execute: vi.fn(async ({ message, projects, pendingPlan }: { message: string; projects?: string[]; pendingPlan?: string }) => ({
       output: {
         action: ConversationActionEnum.PROJECT,
         reply: 'Vou passar pro Atlas.',
         projectIntent: message.trim().endsWith('?') ? ProjectIntentEnum.QUERY : ProjectIntentEnum.PLAN,
+        projectSlug: chooseProjectLikeJames(message, projects ?? [], pendingPlan),
       },
     })),
   }
