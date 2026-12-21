@@ -22,7 +22,7 @@ import { ProjectTaskRepositoryPort } from '../../domain/ports/project-task.repos
 import { TaskActivityRepositoryPort } from '../../domain/ports/task-activity.repository.port.js'
 import { ProjectManagementEnvironmentSchema } from '../../infrastructure/project-management-environment.schema.js'
 import { ProjectExecutionService } from './project-execution.service.js'
-import { buildPlan, describeTask, validatePlan } from './project-plan.builder.js'
+import { buildPlan, describeTask, describeTaskForOwner, validatePlan } from './project-plan.builder.js'
 import { findMentionedProjects, toProjectSnapshot, toTaskSnapshots } from './project-snapshot.builder.js'
 import { ProjectTaskTrackerService } from './project-task-tracker.service.js'
 import { kanbanReport } from './kanban-report.builder.js'
@@ -51,6 +51,8 @@ const software =
   /\b(?:c[oó]digo|scripts?|skills?|rules?|agent-workspace|endpoints?|bug|funcionalidade|migrations?|backend|frontend|testes? automatizados|fluxo do trello)\b/i
 const adjustment = /\b(?:mas|ajust[ae]|mud[ae]|troc[ae]|inclu[ai]|acrescent[ae]|prefiro|em vez|sim|verifique|dentro|use|utilize|tamb[eé]m)\b/i
 const qualifiedApproval = /^(?:sim|ok|fechado|pode seguir)[,\s]+mas\b/i
+const cancelCommand =
+  /^(?:cancel[ae]r?|descart[ae]r?|arquiv[ae]r?)\s+(?:as? |os? )?(?:demandas? |tarefas? )?((?:[A-Z][A-Z0-9]{1,5}-\d{3,}(?:\s*,\s*|\s+e\s+|\s+)?)+)[.!]*$/i
 const historyQuery = /\b(?:hist[oó]rico|conversas?|mensagens?)\b.*\b([a-z][a-z0-9]{1,5}-\d{3,})\b/i
 const command = /^@?atlas(?:[,:\s]+|$)/i
 // Aspas e pontuação aparecem quando o dono copia o código da própria mensagem do Atlas.
@@ -159,6 +161,34 @@ export class AtlasService implements OnModuleInit {
     return this.executions.resume(task)
   }
 
+  private async cancelDemands(codes: string[]): Promise<string> {
+    const lines: string[] = []
+    for (const code of codes) lines.push(await this.cancelDemand(code))
+    return lines.join('\n')
+  }
+
+  // Só demanda parada: o que está em desenvolvimento, revisão ou documentação termina antes, para não deixar efeito pela metade.
+  private async cancelDemand(code: string): Promise<string> {
+    const project = (await this.projects.findAllActive()).find((activeProject) => activeProject.taskPrefix.toUpperCase() === code.split('-')[0])
+    if (!project) return code + ': não achei projeto ativo com esse código.'
+    const [[root]] = await this.tasks.findMany({ filter: { projectId: project.id, code } })
+    if (!root || root.projectId !== project.id || root.code !== code) return code + ': não encontrei.'
+    if (!root.isDemandRoot) return code + ': é parte de outra demanda. Cancele pelo código da principal.'
+    return this.unit.run(async () => {
+      const demand = await this.tasks.lockDemand(root.id)
+      const open = demand.filter((task) => !task.isClosed)
+      if (!open.length) return code + ': já estava encerrada.'
+      if (open.some((task) => !CANCELABLE_STATUSES.includes(task.status) || (task.status === Status.TODO && task.executionTaskIds.length)))
+        return code + ': está em execução agora. Espere terminar ou bloquear para cancelar.'
+      for (const task of open) {
+        task.moveTo(Status.CANCELED)
+        await this.tasks.save(task)
+        await this.tracker.recordActivity(task, TaskActivityTypeEnum.STATUS_CHANGED, 'project_manager', 'Demanda cancelada pelo proprietário')
+      }
+      return code + ': cancelada.'
+    })
+  }
+
   private async history(project: ProjectEntity, code: string) {
     const [[task]] = await this.tasks.findMany({ filter: { projectId: project.id, code } })
     if (!task || task.projectId !== project.id || task.code !== code) return 'Não encontrei essa tarefa no projeto.'
@@ -189,15 +219,21 @@ export class AtlasService implements OnModuleInit {
     const shortcut = !directCode && pending && turn?.approval
     const historyCode = historyQuery.exec(request)?.[1].toUpperCase()
     const resumeCode = resumeCommand.exec(request)?.[1].toUpperCase()
+    const cancelCodes =
+      cancelCommand
+        .exec(request)?.[1]
+        .toUpperCase()
+        .match(/[A-Z][A-Z0-9]{1,5}-\d{3,}/g) ?? []
     const automatic = /fluxo.*autom[aá]tico|autom[aá]tico.*trello|trello.*autom[aá]tico/i.test(request) && request.endsWith('?')
     const boardQuery = automatic || (/trello/i.test(request) && /configurad|vinculad|ativad|habilitad|conectad/i.test(request) && !planning.test(request))
     if (!directCode && /^(?:aprovo|aprovar|aprovado)\b.*\b[A-Z][A-Z0-9]{1,5}-\d{3,}\b/is.test(request))
       return 'Nenhum plano foi aprovado. Para confirmar, envie só “aprovo” e o código da tarefa principal.'
     if (!this.enabled || !ownerMessageId)
-      return routed || explicit || directCode || historyCode || resumeCode || pending
+      return routed || explicit || directCode || historyCode || resumeCode || cancelCodes.length || pending
         ? 'Gestão de projetos disponível somente para o proprietário autorizado.'
         : undefined
     if (resumeCode && !directCode) return this.resume(resumeCode)
+    if (cancelCodes.length) return this.cancelDemands(cancelCodes)
     if (shortcut && !pending.code) return 'Ainda falta definir o plano. Nenhuma execução foi liberada.'
     if (shortcut && !turn.immediate) return 'Pra confirmar esse plano, envie “aprovo ' + pending.code + '”.'
     const code = directCode ?? (shortcut ? pending.code : undefined)
@@ -358,7 +394,8 @@ export class AtlasService implements OnModuleInit {
     replaces?: string,
   ) {
     const tasks = await this.tasks.findManyByProject(project.id)
-    const record = TaskManager.identify(project, request, card?.id)
+    const development = Boolean(turn?.development || software.test(request) || internalScope.test(request))
+    const record = TaskManager.identify(project, request, card?.id, development)
     const duplicate = (items: typeof tasks) => {
       const found = plan && !replaces && TaskManager.duplicate(items, record)
       if (!found) return
@@ -366,12 +403,12 @@ export class AtlasService implements OnModuleInit {
       if (found.status === Status.AWAITING_APPROVAL) {
         turn?.change({ request, projectId: project.id, code: found.code, rootId: found.id })
         return [
-          'Plano existente',
-          ...items.filter((t) => t.demandId === found.id).map((t) => describeTask(t, items)),
-          'Para autorizar, envie “aprovo ' + found.code + '”.',
+          'Esse pedido já tem plano esperando sua aprovação:',
+          ...items.filter((t) => t.demandId === found.id).map((t) => describeTaskForOwner(t, items)),
+          buildApprovalHint(found.code, Boolean(turn) && !found.operation?.specific),
         ].join('\n\n')
       }
-      return 'Demanda já registrada · ' + found.code + ' · ' + found.status
+      return 'Esse pedido já está registrado como ' + found.code + '. Pergunta o andamento que eu te conto.'
     }
     const prior = duplicate(tasks)
     if (prior) return prior
@@ -411,6 +448,7 @@ export class AtlasService implements OnModuleInit {
     const proposals = (output.tasks ?? []).map((task, index) => (card && index === 0 ? { ...task, dueAt: card.due } : task))
     if (redactSecretText(JSON.stringify(proposals)) !== JSON.stringify(proposals))
       return 'O plano contém dados sensíveis. Remova as credenciais da demanda antes de planejar.'
+    record.complexity = output.complexity
     if (output.projectSlug !== project.slug || !validatePlan(project, proposals))
       return 'O plano tem dependências, critérios ou responsáveis inválidos. Preciso revisar antes de pedir aprovação.'
     return this.unit.run(async () => {
@@ -441,14 +479,11 @@ export class AtlasService implements OnModuleInit {
       turn?.change({ request, projectId: project.id, code: demand[0].code, rootId: demand[0].id })
       const reply = redactSecretText(
         [
-          '*Atlas · ' + project.name + '*',
-          ...(card ? ['Cartão ' + card.id + ' · A aprovação usará este cartão e o plano abaixo.'] : []),
-          ...demand.map((t) => describeTask(t, demand)),
-          ...(output.risks ?? []).map((r) => 'Risco — ' + r),
-          (turn && !record.specific ? 'Se estiver certo, manda “pode seguir” agora. ' : '') +
-            'Para autorizar o plano inteiro, envie “aprovo ' +
-            demand[0].code +
-            '”.',
+          'Plano pro ' + project.name + ':',
+          ...(card ? ['Vem do cartão ' + card.id + ' do Trello.'] : []),
+          ...demand.map((t) => describeTaskForOwner(t, demand)),
+          ...(output.risks?.length ? ['Riscos: ' + output.risks.join('; ')] : []),
+          buildApprovalHint(demand[0].code, Boolean(turn) && !record.specific),
         ].join('\n\n'),
       )
       if (ownerDeliveryKey) {
@@ -520,3 +555,9 @@ export class AtlasService implements OnModuleInit {
     return redactSecretText(summary.join('\n')).slice(0, 3500)
   }
 }
+
+function buildApprovalHint(code: string, shortApproval: boolean): string {
+  return shortApproval ? 'Se estiver certo, é só falar “pode seguir”.' : 'Essa precisa de autorização explícita: envie “aprovo ' + code + '”.'
+}
+
+const CANCELABLE_STATUSES: readonly Status[] = [Status.BACKLOG, Status.PLANNING, Status.AWAITING_APPROVAL, Status.TODO, Status.BLOCKED]

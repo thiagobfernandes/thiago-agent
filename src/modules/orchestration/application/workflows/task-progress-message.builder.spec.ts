@@ -50,6 +50,14 @@ describe('buildTaskProgressText', () => {
     expect(buildTaskProgressText({ nodeName: TaskExecutionNodeEnum.SUPERVISOR, stateUpdate })).toBeUndefined()
   })
 
+  it('should keep the team conversation out of the owner chat when the developer asks the supervisor', () => {
+    const answer = { executionPlan: { ...executionPlan, steps: [{ title: 'Usar Edit', detail: 'x' }] }, questionRounds: 1 }
+    const question = { developerReport: { summary: '', changedFiles: [], technicalQuestion: 'Edit ou Write?' } }
+
+    expect(buildTaskProgressText({ nodeName: TaskExecutionNodeEnum.SUPERVISOR, stateUpdate: answer })).toBeUndefined()
+    expect(buildTaskProgressText({ nodeName: TaskExecutionNodeEnum.DEVELOPER, stateUpdate: question })).toBeUndefined()
+  })
+
   it('should count the changed files when the developer finishes', () => {
     const stateUpdate = { developerReport: { summary: 'feito', changedFiles: ['src/a.ts'] } }
     expect(buildTaskProgressText({ nodeName: TaskExecutionNodeEnum.DEVELOPER, stateUpdate })).toBe('Alterações feitas em 1 arquivo. Agora vou revisar tudo.')

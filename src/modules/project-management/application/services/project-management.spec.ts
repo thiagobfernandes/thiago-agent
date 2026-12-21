@@ -367,6 +367,22 @@ it('resumes the same execution of a blocked task when the owner asks, without cr
   expect(create.execute).toHaveBeenCalledTimes(1)
 })
 
+it('cancels stopped demands on an owner command and refuses one that is running', async () => {
+  const { atlas, rows, executions } = setup()
+  await atlas.handle('Atlas planeje login Contexty', 'plan', 'owner')
+  await atlas.handle('aprovo CTX-001', 'approval', 'owner')
+  const [first] = [...rows.values()]
+  await executions.record({ executionTaskId: first.executionTaskIds[0], stage: Stage.PLANNED })
+  expect(first.status).toBe(Status.IN_DEVELOPMENT)
+
+  expect(await atlas.handle('cancela CTX-001', undefined, 'outra-pessoa')).toContain('somente para o proprietário')
+  expect(await atlas.handle('cancela CTX-001', 'cancel', 'owner')).toBe('CTX-001: está em execução agora. Espere terminar ou bloquear para cancelar.')
+
+  await executions.record({ executionTaskId: first.executionTaskIds[0], stage: Stage.FAILED, failureReason: 'Falha' }, 'owner')
+  expect(await atlas.handle('cancela CTX-001 e CTX-404', 'cancel2', 'owner')).toBe('CTX-001: cancelada.\nCTX-404: não encontrei.')
+  expect(first.status).toBe(Status.CANCELED)
+})
+
 it('refuses to resume a task that is not blocked or comes from someone other than the owner', async () => {
   const { atlas, requeue } = setup()
   await atlas.handle('Atlas planeje login Contexty', 'plan', 'owner')
@@ -828,10 +844,10 @@ it('should keep an internal request in the configured project and revoke an aban
 it('reuses a persisted approval and rejects a workspace change', async () => {
   const { atlas, agent, project, rows, create } = setup()
   await atlas.handle('Corrija o login Contexty', 'msg1', 'owner', routedPlan)
-  expect(await atlas.handle('Corrija o login Contexty', 'msg2', 'owner', routedPlan)).toContain('Plano existente')
+  expect(await atlas.handle('Corrija o login Contexty', 'msg2', 'owner', routedPlan)).toContain('já tem plano esperando sua aprovação')
   expect(agent.execute).toHaveBeenCalledTimes(1)
   await atlas.handle('aprovo CTX-001', 'approval', 'owner')
-  expect(await atlas.handle('Corrija o login Contexty', 'msg3', 'owner', routedPlan)).toContain('já registrada')
+  expect(await atlas.handle('Corrija o login Contexty', 'msg3', 'owner', routedPlan)).toContain('já está registrado como CTX-001')
   expect(create.execute).toHaveBeenCalledTimes(1)
   const restored = ProjectTaskOrmEntity.fromModel([...rows.values()][0]).toModel()
   expect(TaskManager.policy(project, restored).approved).toBe(true)

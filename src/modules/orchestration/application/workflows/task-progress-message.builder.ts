@@ -20,10 +20,15 @@ export function buildTaskProgressText(workflowStep: WorkflowStepType<TaskExecuti
 
 function buildPlanningProgressText(stateUpdate: Partial<TaskExecutionStateType>): string | undefined {
   const executionPlan = stateUpdate.executionPlan
-  if (!executionPlan || executionPlan.blockingQuestions.length > 0) return undefined
+  if (!executionPlan || executionPlan.blockingQuestions.length > 0 || isTechnicalAnswer(stateUpdate)) return undefined
   return ['📋 *Plano montado*', executionPlan.summary.trim(), buildStepsText(executionPlan.steps), 'Já estou começando e te aviso a cada etapa.']
     .filter((section) => section.length > 0)
     .join('\n\n')
+}
+
+// A resposta do Supervisor a uma dúvida do Developer é conversa interna da equipe, não um plano novo para o dono.
+function isTechnicalAnswer(stateUpdate: Partial<TaskExecutionStateType>): boolean {
+  return (stateUpdate.questionRounds ?? 0) > 0
 }
 
 function buildStepsText(steps: ExecutionPlanType['steps']): string {
@@ -35,7 +40,7 @@ function buildStepsText(steps: ExecutionPlanType['steps']): string {
 }
 
 function buildDevelopmentProgressText(stateUpdate: Partial<TaskExecutionStateType>): string | undefined {
-  if (stateUpdate.developerReport?.technicalQuestion) return 'O Developer pediu uma decisão técnica ao Supervisor.'
+  if (stateUpdate.developerReport?.technicalQuestion) return undefined
   const changedFilesCount = stateUpdate.developerReport?.changedFiles.length ?? 0
   if (changedFilesCount === 0) return undefined
   return `Alterações feitas em ${pluralize(changedFilesCount, 'arquivo', 'arquivos')}. Agora vou revisar tudo.`
