@@ -237,7 +237,6 @@ export class AtlasService implements OnModuleInit {
     if (resumeCode && !directCode) return this.resume(resumeCode)
     if (cancelCodes.length) return this.cancelDemands(cancelCodes)
     if (shortcut && !pending.code) return 'Ainda falta definir o plano. Nenhuma execução foi liberada.'
-    if (shortcut && !turn.immediate) return 'Pra confirmar esse plano, envie “aprovo ' + pending.code + '”.'
     const code = directCode ?? (shortcut ? pending.code : undefined)
     if (!explicit && !routed && !code && !historyCode && !pending && !turn?.development) return
     const cancel = Boolean(pending) && cancelPlan.test(request)

@@ -723,15 +723,16 @@ it('should approve the pending plan when James routes to the project but flags t
   expect((await send('manda bala nisso aí')).reply).toContain('CTX-001 aprovado')
 })
 
-it('should ask for the plan code when the short approval comes long after the plan', async () => {
-  const { atlas } = setup()
+it('should approve the unchanged pending plan with a short yes even when it comes long after the plan', async () => {
+  const { atlas, create } = setup()
   const { send, james } = ownerChat(atlas)
   await send('Crie login no Contexty')
   for (const message of ['oi', 'tudo bem?', 'e aí']) {
     james.execute.mockResolvedValueOnce({ output: { action: ConversationActionEnum.REPLY, reply: 'oi!' } } as never)
     await send(message)
   }
-  expect((await send('pode seguir')).reply).toContain('aprovo CTX-001')
+  expect((await send('pode seguir')).reply).toContain('aprovado')
+  expect(create.execute).toHaveBeenCalledTimes(1)
 })
 
 it('should replace a proposal without approving its earlier version on a qualified yes', async () => {
