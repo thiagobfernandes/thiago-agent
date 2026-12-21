@@ -1,0 +1,7 @@
+export { ConversationsModule } from './conversations.module.js'
+export { HandleConversationMessageUseCase } from './application/use-cases/handle-conversation-message.use-case.js'
+export { RecordAssistantMessageUseCase } from './application/use-cases/record-assistant-message.use-case.js'
+export { ConversationReplyDTO } from './application/dtos/conversation-reply.dto.js'
+export type { HandleConversationMessageDTO } from './application/dtos/handle-conversation-message.dto.js'
+export type { RecordAssistantMessageDTO } from './application/dtos/record-assistant-message.dto.js'
+export { ConversationChannelEnum } from './domain/enums/conversation-channel.enum.js'

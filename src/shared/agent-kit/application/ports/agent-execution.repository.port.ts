@@ -1,0 +1,8 @@
+import { RepositoryPort } from '../../../domain/ports/repository.port.js'
+import { AgentExecutionEventEntity } from '../../domain/agent-execution-event.entity.js'
+import { AgentExecutionFilterType } from '../../domain/agent-execution-filter.type.js'
+import { AgentExecutionEntity } from '../../domain/agent-execution.entity.js'
+
+export abstract class AgentExecutionRepositoryPort extends RepositoryPort<AgentExecutionEntity, AgentExecutionFilterType> {
+  abstract appendEvent(agentExecutionEventEntity: AgentExecutionEventEntity): Promise<void>
+}

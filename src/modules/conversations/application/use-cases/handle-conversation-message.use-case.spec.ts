@@ -1,0 +1,344 @@
+import { UnitOfWorkPort } from '../../../../shared/application/ports/unit-of-work.port.js'
+import { DomainException } from '../../../../shared/domain/exceptions/domain.exception.js'
+import { ConversationActionEnum, ProjectIntentEnum, SpecialistEnum } from '../../../agents/index.js'
+import type { ConversationalAgent, ConversationDecisionType, MastersAdvisorAgent, StudyGuideAgent } from '../../../agents/index.js'
+import { TaskOriginEnum } from '../../../tasks/index.js'
+import type { CreateTaskUseCase } from '../../../tasks/index.js'
+import type { AtlasService } from '../../../project-management/index.js'
+import { ConversationEntity } from '../../domain/entities/conversation.entity.js'
+import { ConversationMessageEntity } from '../../domain/entities/conversation-message.entity.js'
+import { ConversationChannelEnum } from '../../domain/enums/conversation-channel.enum.js'
+import { ConversationMessageRoleEnum } from '../../domain/enums/conversation-message-role.enum.js'
+import { ConversationStatusEnum } from '../../domain/enums/conversation-status.enum.js'
+import type { ConversationHistoryService } from '../services/conversation-history.service.js'
+import { HandleConversationMessageUseCase } from './handle-conversation-message.use-case.js'
+
+const REQUESTER_ID = '5511999999999@s.whatsapp.net'
+
+function buildUseCase(conversationDecision: ConversationDecisionType, conversationEntity: ConversationEntity) {
+  const savedMessages: ConversationMessageEntity[] = []
+  const conversationHistory = {
+    findOrCreateConversation: vi.fn(async () => conversationEntity),
+    findRecentMessages: vi.fn(async () => [
+      ConversationMessageEntity.create({ conversationId: conversationEntity.id, role: ConversationMessageRoleEnum.REQUESTER, text: 'Quero um /health' }),
+      ConversationMessageEntity.create({ conversationId: conversationEntity.id, role: ConversationMessageRoleEnum.ASSISTANT, text: 'Posso seguir?' }),
+    ]),
+    saveConversation: vi.fn(async (savedConversationEntity: ConversationEntity) => savedConversationEntity),
+    appendMessage: vi.fn(async (createProps: Parameters<typeof ConversationMessageEntity.create>[0]) => {
+      const conversationMessageEntity = ConversationMessageEntity.create(createProps)
+      savedMessages.push(conversationMessageEntity)
+      return conversationMessageEntity
+    }),
+  }
+  const conversationalAgent = {
+    execute: vi.fn(async () => ({ output: conversationDecision, executionId: 'e1', sessionId: 's1', costUsd: 0.01, turns: 1, durationMs: 5 })),
+  }
+  const createTaskUseCase = { execute: vi.fn(async () => ({ id: 'task-1' })) }
+  const studyGuideAgent = { execute: vi.fn(async () => ({ output: 'Comece pelos workflows.' })) }
+  const mastersAdvisorAgent = { execute: vi.fn(async () => ({ output: 'A inscrição é em fluxo contínuo.' })) }
+  const unitOfWork = { run: vi.fn(<Result>(work: () => Promise<Result>) => work()), afterCommit: vi.fn() }
+  const handleConversationMessageUseCase = new HandleConversationMessageUseCase(
+    unitOfWork as unknown as UnitOfWorkPort,
+    conversationHistory as unknown as ConversationHistoryService,
+    conversationalAgent as unknown as ConversationalAgent,
+    createTaskUseCase as unknown as CreateTaskUseCase,
+    studyGuideAgent as unknown as StudyGuideAgent,
+    mastersAdvisorAgent as unknown as MastersAdvisorAgent,
+  )
+  return { handleConversationMessageUseCase, conversationalAgent, createTaskUseCase, studyGuideAgent, mastersAdvisorAgent, savedMessages, conversationHistory }
+}
+
+function buildUseCaseWithAtlas(
+  atlas: Partial<Pick<AtlasService, 'handle' | 'privateContext' | 'projectNames' | 'privateProjectsMentioned'>>,
+  conversationDecision: ConversationDecisionType = { action: ConversationActionEnum.REPLY, reply: 'oi' },
+) {
+  const built = buildUseCase(conversationDecision, buildConversation())
+  const handleConversationMessageUseCase = new HandleConversationMessageUseCase(
+    { run: vi.fn(<Result>(work: () => Promise<Result>) => work()), afterCommit: vi.fn() } as unknown as UnitOfWorkPort,
+    built.conversationHistory as unknown as ConversationHistoryService,
+    built.conversationalAgent as unknown as ConversationalAgent,
+    built.createTaskUseCase as unknown as CreateTaskUseCase,
+    built.studyGuideAgent as unknown as StudyGuideAgent,
+    built.mastersAdvisorAgent as unknown as MastersAdvisorAgent,
+    atlas as unknown as AtlasService,
+  )
+  return { handleConversationMessageUseCase, conversationalAgent: built.conversationalAgent }
+}
+
+function buildConversation(pendingPlan?: string): ConversationEntity {
+  const conversationEntity = ConversationEntity.create({ channel: ConversationChannelEnum.WHATSAPP, requesterId: REQUESTER_ID })
+  if (pendingPlan) conversationEntity.proposePlan(pendingPlan)
+  return conversationEntity
+}
+
+const incomingMessage = { channel: ConversationChannelEnum.WHATSAPP, requesterId: REQUESTER_ID, text: 'Pode seguir' }
+
+describe('HandleConversationMessageUseCase', () => {
+  it('should reply without creating a task and record both messages when the decision is a reply', async () => {
+    const { handleConversationMessageUseCase, conversationalAgent, createTaskUseCase, savedMessages } = buildUseCase(
+      { action: ConversationActionEnum.REPLY, reply: 'Opa, tudo certo por aqui!' },
+      buildConversation(),
+    )
+
+    const conversationReplyDTO = await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'Eaiii tranquilo?' })
+
+    expect(conversationalAgent.execute).toHaveBeenCalledWith({
+      message: 'Eaiii tranquilo?',
+      history: [
+        { fromRequester: true, text: 'Quero um /health' },
+        { fromRequester: false, text: 'Posso seguir?' },
+      ],
+      pendingPlan: undefined,
+    })
+    expect(createTaskUseCase.execute).not.toHaveBeenCalled()
+    expect(conversationReplyDTO).toMatchObject({ reply: 'Opa, tudo certo por aqui!', taskId: undefined, conversationStatus: ConversationStatusEnum.IDLE })
+    expect(savedMessages.map((savedMessage) => [savedMessage.role, savedMessage.text])).toEqual([
+      [ConversationMessageRoleEnum.REQUESTER, 'Eaiii tranquilo?'],
+      [ConversationMessageRoleEnum.ASSISTANT, 'Opa, tudo certo por aqui!'],
+    ])
+  })
+
+  it('should keep the plan under discussion when the decision proposes a plan', async () => {
+    const conversationEntity = buildConversation()
+    const { handleConversationMessageUseCase, createTaskUseCase } = buildUseCase(
+      { action: ConversationActionEnum.PROPOSE_PLAN, reply: 'Pensei em criar GET /health. Pode ser?' },
+      conversationEntity,
+    )
+
+    const conversationReplyDTO = await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'Quero um /health' })
+
+    expect(createTaskUseCase.execute).not.toHaveBeenCalled()
+    expect(conversationEntity.pendingPlan).toBe(conversationReplyDTO.reply)
+    expect(conversationReplyDTO.conversationStatus).toBe(ConversationStatusEnum.PLANNING)
+  })
+
+  it('should create the task with the saved plan and close the planning when the plan is approved', async () => {
+    const conversationEntity = buildConversation('Criar GET /health retornando 200')
+    const { handleConversationMessageUseCase, createTaskUseCase, savedMessages } = buildUseCase(
+      { action: ConversationActionEnum.EXECUTE, reply: 'Fechado, vou começar!' },
+      conversationEntity,
+    )
+
+    const conversationReplyDTO = await handleConversationMessageUseCase.execute(incomingMessage)
+
+    expect(createTaskUseCase.execute).toHaveBeenCalledWith({
+      request: 'Criar GET /health retornando 200',
+      origin: TaskOriginEnum.WHATSAPP,
+      requesterId: REQUESTER_ID,
+    })
+    expect(conversationReplyDTO).toMatchObject({ taskId: 'task-1', conversationStatus: ConversationStatusEnum.IDLE })
+    expect(conversationEntity.pendingPlan).toBeUndefined()
+    expect(savedMessages.at(-1)?.taskId).toBe('task-1')
+  })
+
+  it.each(['sim, mas muda pra porta 3001', 'o arquivo fica em Downloads', 'pode seguir?'])(
+    'keeps the plan pending on %s even if the agent requests execution',
+    async (text) => {
+      const conversation = buildConversation('Criar GET /health')
+      const { handleConversationMessageUseCase, createTaskUseCase } = buildUseCase({ action: ConversationActionEnum.EXECUTE, reply: 'Fechado!' }, conversation)
+      const reply = await handleConversationMessageUseCase.execute({ ...incomingMessage, text })
+      expect(reply.action).toBe(ConversationActionEnum.REPLY)
+      expect(conversation.pendingPlan).toBe('Criar GET /health')
+      expect(createTaskUseCase.execute).not.toHaveBeenCalled()
+    },
+  )
+
+  it('should execute a pending plan saved before the current turn', async () => {
+    const { handleConversationMessageUseCase, createTaskUseCase } = buildUseCase(
+      { action: ConversationActionEnum.EXECUTE, reply: 'Bora!' },
+      buildConversation('1. Criar GET /health'),
+    )
+
+    await handleConversationMessageUseCase.execute(incomingMessage)
+
+    expect(createTaskUseCase.execute).toHaveBeenCalledWith(expect.objectContaining({ request: '1. Criar GET /health' }))
+  })
+
+  it('should not create a task when the decision is execute without a plan under discussion', async () => {
+    const { handleConversationMessageUseCase, createTaskUseCase } = buildUseCase(
+      { action: ConversationActionEnum.EXECUTE, reply: 'Bora!' },
+      buildConversation(),
+    )
+
+    await expect(handleConversationMessageUseCase.execute(incomingMessage)).rejects.toBeInstanceOf(DomainException)
+    expect(createTaskUseCase.execute).not.toHaveBeenCalled()
+  })
+
+  it('should reply without creating a task and keep the plan under discussion when the decision is restart', async () => {
+    const conversationEntity = buildConversation('1. Criar GET /health')
+    const { handleConversationMessageUseCase, createTaskUseCase } = buildUseCase(
+      { action: ConversationActionEnum.RESTART, reply: 'Bora, vou compilar e reiniciar. Já volto!' },
+      conversationEntity,
+    )
+
+    const conversationReplyDTO = await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'reinicia aí' })
+
+    expect(createTaskUseCase.execute).not.toHaveBeenCalled()
+    expect(conversationEntity.pendingPlan).toBe('1. Criar GET /health')
+    expect(conversationReplyDTO).toMatchObject({
+      action: ConversationActionEnum.RESTART,
+      taskId: undefined,
+      conversationStatus: ConversationStatusEnum.PLANNING,
+    })
+  })
+
+  it('should reply with the masters advisor answer and keep the plan under discussion when the decision consults it', async () => {
+    const conversationEntity = buildConversation('1. Criar GET /health')
+    const { handleConversationMessageUseCase, mastersAdvisorAgent, studyGuideAgent, createTaskUseCase, savedMessages } = buildUseCase(
+      {
+        action: ConversationActionEnum.CONSULT,
+        reply: 'Vou ver no edital.',
+        specialist: SpecialistEnum.MASTERS_ADVISOR,
+        question: 'Qual o prazo de inscrição do mestrado?',
+      },
+      conversationEntity,
+    )
+
+    const conversationReplyDTO = await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'e o prazo?' })
+
+    expect(mastersAdvisorAgent.execute).toHaveBeenCalledWith({ question: 'Qual o prazo de inscrição do mestrado?' })
+    expect(studyGuideAgent.execute).not.toHaveBeenCalled()
+    expect(createTaskUseCase.execute).not.toHaveBeenCalled()
+    expect(conversationReplyDTO.reply).toBe('A inscrição é em fluxo contínuo.')
+    expect(savedMessages.at(-1)?.text).toBe('A inscrição é em fluxo contínuo.')
+    expect(conversationEntity.pendingPlan).toBe('1. Criar GET /health')
+  })
+
+  it('should ask the study guide with the original message when the decision has no question', async () => {
+    const { handleConversationMessageUseCase, studyGuideAgent } = buildUseCase(
+      { action: ConversationActionEnum.CONSULT, reply: 'Vou ver.', specialist: SpecialistEnum.STUDY_GUIDE },
+      buildConversation(),
+    )
+
+    const conversationReplyDTO = await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'por onde começo?' })
+
+    expect(studyGuideAgent.execute).toHaveBeenCalledWith({ question: 'por onde começo?' })
+    expect(conversationReplyDTO.reply).toBe('Comece pelos workflows.')
+  })
+
+  it('should send the owner to Atlas instead of blocking when a professional project is mentioned', async () => {
+    const atlas = {
+      handle: vi.fn(async (_text: string, _ownerMessageId: string | undefined, _requesterId: string, turn?: { development?: boolean }) =>
+        turn?.development ? '*Atlas · Orbita*\nKRO-001 — Verificar pendências e PRs abertos' : undefined,
+      ),
+      privateContext: vi.fn(async () => (text: string) => /orbita/i.test(text)),
+    }
+    const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas)
+
+    const conversationReplyDTO = await handleConversationMessageUseCase.execute({
+      ...incomingMessage,
+      text: 'entra na orbita e verifica os PRs abertos no Forgejo',
+      ownerMessageId: 'owner-msg-1',
+    })
+
+    expect(atlas.handle).toHaveBeenLastCalledWith(
+      'entra na orbita e verifica os PRs abertos no Forgejo',
+      'owner-msg-1',
+      REQUESTER_ID,
+      expect.objectContaining({ development: true }),
+    )
+    expect(conversationReplyDTO.reply).toContain('KRO-001')
+    expect(conversationalAgent.execute).not.toHaveBeenCalled()
+  })
+
+  it('should keep blocking a professional project when the sender is not the owner', async () => {
+    const atlas = { handle: vi.fn(async () => undefined), privateContext: vi.fn(async () => (text: string) => /orbita/i.test(text)) }
+    const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas)
+
+    const conversationReplyDTO = await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'me mostra os PRs da orbita' })
+
+    expect(conversationReplyDTO.reply).toMatch(/^Contexto restrito/)
+    expect(atlas.handle).toHaveBeenCalledTimes(1)
+    expect(conversationalAgent.execute).not.toHaveBeenCalled()
+  })
+
+  it('should hand the message to Atlas with the intent James chose when the decision is a project', async () => {
+    const atlas = {
+      handle: vi.fn(async (_text: string, _ownerMessageId: string | undefined, _requesterId: string, turn?: { routed?: ProjectIntentEnum }) =>
+        turn?.routed ? 'KRO-001 — Levantar pendências e PRs abertos' : undefined,
+      ),
+      privateContext: vi.fn(async () => () => false),
+      projectNames: vi.fn(async () => ['Orbita (KRO)']),
+    }
+    const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas, {
+      action: ConversationActionEnum.PROJECT,
+      reply: 'Vou passar pro Atlas.',
+      projectIntent: ProjectIntentEnum.PLAN,
+    })
+
+    const conversationReplyDTO = await handleConversationMessageUseCase.execute({
+      ...incomingMessage,
+      text: 'dá uma olhada no que falta fazer naquele projeto do trampo',
+      ownerMessageId: 'owner-msg-2',
+    })
+
+    expect(conversationalAgent.execute).toHaveBeenCalledWith(expect.objectContaining({ projects: ['Orbita (KRO)'] }))
+    expect(atlas.handle).toHaveBeenLastCalledWith(
+      'dá uma olhada no que falta fazer naquele projeto do trampo',
+      'owner-msg-2',
+      REQUESTER_ID,
+      expect.objectContaining({ routed: ProjectIntentEnum.PLAN, development: true }),
+    )
+    expect(conversationReplyDTO.reply).toBe('KRO-001 — Levantar pendências e PRs abertos')
+  })
+
+  it('should not show the projects to James when the sender is not the owner', async () => {
+    const atlas = { handle: vi.fn(async () => undefined), privateContext: vi.fn(async () => () => false), projectNames: vi.fn(async () => ['Orbita (KRO)']) }
+    const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas)
+
+    await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'qual a capital da Austrália?' })
+
+    expect(atlas.projectNames).not.toHaveBeenCalled()
+    expect(conversationalAgent.execute).toHaveBeenCalledWith(expect.objectContaining({ projects: undefined }))
+  })
+
+  it('should explain that project management is off when Atlas gives no answer to a project decision', async () => {
+    const atlas = { handle: vi.fn(async () => undefined), privateContext: vi.fn(async () => () => false), projectNames: vi.fn(async () => []) }
+    const { handleConversationMessageUseCase } = buildUseCaseWithAtlas(atlas, {
+      action: ConversationActionEnum.PROJECT,
+      reply: 'Vou passar pro Atlas.',
+      projectIntent: ProjectIntentEnum.QUERY,
+    })
+
+    const conversationReplyDTO = await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'como tá o contexty?', ownerMessageId: 'm3' })
+
+    expect(conversationReplyDTO.reply).toMatch(/gestão de projetos está desligada/)
+  })
+
+  it('should show the owner a project placeholder instead of an empty history when earlier messages are private', async () => {
+    const atlas = {
+      handle: vi.fn(async () => undefined),
+      privateContext: vi.fn(async () => (text: string) => /health/i.test(text)),
+      privateProjectsMentioned: vi.fn(async () => (text: string) => (/health/i.test(text) ? ['Orbita'] : [])),
+      projectNames: vi.fn(async () => ['Orbita (KRO)']),
+    }
+    const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas)
+
+    await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'como está a implementação?', ownerMessageId: 'm4' })
+
+    expect(conversationalAgent.execute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        history: [
+          { fromRequester: true, text: '(mensagem sobre o projeto Orbita, tratada pelo Atlas)' },
+          { fromRequester: false, text: 'Posso seguir?' },
+        ],
+      }),
+    )
+  })
+
+  it('should hide the private history from James when the sender is not the owner', async () => {
+    const atlas = { handle: vi.fn(async () => undefined), privateContext: vi.fn(async () => (text: string) => /health/i.test(text)) }
+    const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas)
+
+    await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'e aí?' })
+
+    expect(conversationalAgent.execute).toHaveBeenCalledWith(expect.objectContaining({ history: [] }))
+  })
+
+  it('should throw a bad request when the message text is blank', async () => {
+    const { handleConversationMessageUseCase, conversationalAgent } = buildUseCase({ action: ConversationActionEnum.REPLY, reply: 'oi' }, buildConversation())
+
+    await expect(handleConversationMessageUseCase.execute({ ...incomingMessage, text: '   ' })).rejects.toBeInstanceOf(DomainException)
+    expect(conversationalAgent.execute).not.toHaveBeenCalled()
+  })
+})

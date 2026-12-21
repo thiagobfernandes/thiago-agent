@@ -1,0 +1,31 @@
+import { z } from 'zod'
+import { AgentMcpServerAccessType } from './agent-mcp-server.js'
+import { AgentPermissionModeEnum } from './agent-permission-mode.enum.js'
+import { AgentRoleEnum } from './agent-role.enum.js'
+import { AgentCustomToolType, AgentToolRuleType } from './agent-tool.js'
+
+export type AgentDefinitionType<Output = string> = {
+  name: string
+  role: AgentRoleEnum
+  systemPrompt: string
+  // Entra inteiro no system prompt em toda execução.
+  knowledge?: readonly string[]
+  // Só nome e descrição entram no contexto; o agente abre a skill quando precisa.
+  skills?: readonly string[]
+  allowedTools: readonly AgentToolRuleType[]
+  customTools?: readonly AgentCustomToolType[]
+  mcpServers?: readonly AgentMcpServerAccessType[]
+  // Prende o agente a esta pasta (relativa à raiz do projeto), mesmo com AGENT_FULL_ACCESS.
+  confinedTo?: string
+  permissionMode: AgentPermissionModeEnum
+  maxTurns: number
+  outputSchema?: z.ZodType<Output>
+  economyModel?: boolean
+  model?: string
+}
+
+export type AgentOutputType<Definition> = Definition extends AgentDefinitionType<infer Output> ? Output : never
+
+export function defineAgent<Output = string>(agentDefinition: AgentDefinitionType<Output>): AgentDefinitionType<Output> {
+  return agentDefinition
+}

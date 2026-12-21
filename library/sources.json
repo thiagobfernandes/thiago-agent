@@ -1,0 +1,28 @@
+{
+  "agent-engineering": [
+    { "url": "https://www.anthropic.com/engineering", "indexOnly": true, "follow": "^https://www\\.anthropic\\.com/(engineering|research)/[a-z0-9-]+$" },
+    { "url": "https://www.anthropic.com/research/building-effective-agents" },
+    { "url": "https://www.anthropic.com/research/demystifying-evals-for-ai-agents" },
+    { "url": "https://www.anthropic.com/research/managed-agents" },
+    { "url": "https://docs.langchain.com/oss/python/learn.md", "follow": "^https://docs\\.langchain\\.com/.+\\.md$" },
+    { "url": "https://huggingface.co/learn/context-course/llms.txt", "follow": "^https://huggingface\\.co/learn/context-course/unit.+\\.md$", "exclude": "quiz" },
+    { "url": "https://huggingface.co/learn/training-agents-course/llms.txt", "follow": "^https://huggingface\\.co/learn/training-agents-course/unit.+\\.md$", "exclude": "quiz" }
+  ],
+  "masters": [
+    { "url": "https://www.utfpr.edu.br/cursos/programas-de-pos-graduacao/ppgcc-cm/editais" },
+    { "url": "https://www.utfpr.edu.br/cursos/programas-de-pos-graduacao/ppgcc-cm/editais/edital-selecao-2025", "follow": "(sei\\.utfpr\\.edu\\.br/sei/publicacoes|\\.(odt|pdf)$)", "exclude": "resultad|homologa" },
+    { "url": "https://www.utfpr.edu.br/cursos/programas-de-pos-graduacao/ppgcc-cm/editais/edital-02-2026-selecao-de-participantes-externos-2026-2", "follow": "sei\\.utfpr\\.edu\\.br/sei/publicacoes", "exclude": "resultad|homologa" },
+    { "url": "https://www.utfpr.edu.br/cursos/programas-de-pos-graduacao/ppgcc-cm/editais/selecao-de-bolsista-fluxo-continuo-2025-2026", "follow": "sei\\.utfpr\\.edu\\.br/sei/publicacoes", "exclude": "resultad|homologa" },
+    { "url": "https://www.utfpr.edu.br/cursos/programas-de-pos-graduacao/ppgcc-cm/documentos/regulamentos", "follow": "/ppgcc-cm/documentos/regulamentos/[^#]+$" },
+    { "url": "https://www.utfpr.edu.br/cursos/programas-de-pos-graduacao/ppgcc-cm/documentos/documentos-auxiliares" },
+    { "url": "https://www.utfpr.edu.br/cursos/programas-de-pos-graduacao/ppgcc-cm/sobre" },
+    { "url": "https://www.utfpr.edu.br/cursos/programas-de-pos-graduacao/ppgcc-cm/contato" },
+    { "url": "https://www.utfpr.edu.br/cursos/programas-de-pos-graduacao/ppgcc-cm/area-academica/calendario" },
+    { "url": "https://www.utfpr.edu.br/cursos/programas-de-pos-graduacao/ppgcc-cm/area-academica/linhas-de-pesquisa" },
+    { "url": "https://www.utfpr.edu.br/cursos/programas-de-pos-graduacao/ppgcc-cm/area-academica/docentes" },
+    { "url": "https://www.utfpr.edu.br/cursos/programas-de-pos-graduacao/ppgcc-cm/area-academica/disciplinas" },
+    { "url": "https://www.utfpr.edu.br/cursos/programas-de-pos-graduacao/ppgcc-cm/area-academica/horarios-de-disciplinas" },
+    { "url": "https://www.utfpr.edu.br/cursos/programas-de-pos-graduacao/ppgcc-cm/area-academica/fomento-auxilios-financeiros" },
+    { "url": "https://www.utfpr.edu.br/cursos/programas-de-pos-graduacao/ppgcc-cm/area-academica/secretaria-academica-do-ppgcc" }
+  ]
+}

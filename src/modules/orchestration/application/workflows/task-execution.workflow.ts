@@ -1,0 +1,321 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { WorkflowJournal } from './workflow-journal.js'
+import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
+import { Operation, policies } from '../../../../shared/agent-kit/domain/operation-policy.js'
+import type { WorkflowStepListenerType } from '../../../../shared/agent-kit/application/workflow/base.workflow.js'
+import { END, START, StateGraph } from '@langchain/langgraph'
+import { Injectable } from '@nestjs/common'
+import type { AgentRunContextType } from '../../../../shared/agent-kit/domain/agent-execution.type.js'
+import { createAgentNode } from '../../../../shared/agent-kit/application/workflow/agent-node.factory.js'
+import { BaseWorkflow, CompiledWorkflowGraphType } from '../../../../shared/agent-kit/application/workflow/base.workflow.js'
+import { ExceptionStatusEnum } from '../../../../shared/domain/enums/exception-status.enum.js'
+import { DomainException } from '../../../../shared/domain/exceptions/domain.exception.js'
+import {
+  DeveloperAgent,
+  DocumentationAgent,
+  ExecutionTrackEnum,
+  FinalizerAgent,
+  LearningPathArchitectAgent,
+  ReviewerAgent,
+  SupervisorAgent,
+} from '../../../agents/index.js'
+import type { ReviewIssueType } from '../../../agents/index.js'
+import { TaskExecutionState, TaskExecutionStateType } from './task-execution.state.js'
+
+export const UNTRACKED_DEVELOPMENT = 'O desenvolvimento precisa de um plano aprovado e de um cartão confirmado no Trello.'
+export const MAX_REVIEW_ROUNDS = 3
+
+export enum TaskExecutionNodeEnum {
+  SUPERVISOR = 'supervisor',
+  DEVELOPER = 'developer',
+  REVIEWER = 'reviewer',
+  DOCUMENTATION = 'documentation',
+  FINALIZER = 'finalizer',
+  LEARNING_PATH_ARCHITECT = 'learning_path_architect',
+}
+
+@Injectable()
+export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> {
+  constructor(
+    private readonly supervisorAgent: SupervisorAgent,
+    private readonly developerAgent: DeveloperAgent,
+    private readonly reviewerAgent: ReviewerAgent,
+    private readonly documentationAgent: DocumentationAgent,
+    private readonly finalizerAgent: FinalizerAgent,
+    private readonly learningPathArchitectAgent: LearningPathArchitectAgent,
+    private readonly journal?: WorkflowJournal,
+  ) {
+    super()
+  }
+
+  private readonly listener = new AsyncLocalStorage<WorkflowStepListenerType<TaskExecutionStateType>>()
+
+  override async run(input: Partial<TaskExecutionStateType>, id: string, onStep?: WorkflowStepListenerType<TaskExecutionStateType>) {
+    if (!this.journal || !input.trelloCardId || !onStep) return super.run(input, id, onStep)
+    // A próxima etapa só pode começar depois de persistir a transição e conferir os limites.
+    return this.listener.run(onStep, () => super.run(input, id))
+  }
+
+  private durable(node: TaskExecutionNodeEnum, call: (state: TaskExecutionStateType) => Promise<Partial<TaskExecutionStateType>>) {
+    return async (state: TaskExecutionStateType) => {
+      const policy = CorrelationContext.get().policy
+      if (!this.journal || !state.trelloCardId || !policy) return call(state)
+      const key = [node, state.reviewRounds, state.questionRounds, Boolean(state.developerReport?.technicalQuestion)].join(':')
+      const access = policies[policy.operation].access
+      const mayWrite =
+        node === TaskExecutionNodeEnum.DOCUMENTATION ||
+        (node === TaskExecutionNodeEnum.DEVELOPER && (access === 'write' || access === 'docs' || !!policy.fetch))
+      const result = await this.journal.run(state.taskId, key, mayWrite, async () => {
+        if (policy.operation === Operation.Management && policy.cardOnly) {
+          const summary = 'Cartão confirmado no Trello · ' + state.trelloCardId
+          if (node === TaskExecutionNodeEnum.SUPERVISOR)
+            return {
+              executionPlan: { track: ExecutionTrackEnum.TEXT_DELIVERY, summary, steps: [], affectedPaths: [], acceptanceCriteria: [], blockingQuestions: [] },
+              totalCostUsd: 0,
+            }
+          if (node === TaskExecutionNodeEnum.DEVELOPER) return { developerReport: { summary, changedFiles: [] }, totalCostUsd: 0 }
+          return { finalMessage: summary, totalCostUsd: 0 }
+        }
+        if (node === TaskExecutionNodeEnum.SUPERVISOR && policy.confidential && !policies[policy.operation].technical) {
+          const questions =
+            policy.operation === Operation.Management
+              ? ['Cartão confirmado. O escopo gerencial restrito exige tratamento local. Nenhuma alteração externa adicional foi executada.']
+              : ['A prospecção requer dados públicos. Remova informações restritas do escopo.']
+          return {
+            executionPlan: {
+              track: ExecutionTrackEnum.RESEARCH,
+              summary: 'Escopo restrito',
+              steps: [],
+              affectedPaths: [],
+              acceptanceCriteria: [],
+              blockingQuestions: questions,
+            },
+            finalMessage: questions[0],
+            totalCostUsd: 0,
+          }
+        }
+        if (node === TaskExecutionNodeEnum.FINALIZER && policy.confidential)
+          return {
+            finalMessage: [state.developerReport?.summary, ...extractOpenReviewIssues(state).map((issue) => issue.detail), state.documentationReport?.summary]
+              .filter(Boolean)
+              .join('\n'),
+            totalCostUsd: 0,
+          }
+        const output = await call(state)
+        if (output.executionPlan)
+          output.executionPlan = {
+            ...output.executionPlan,
+            track: access === 'write' || access === 'docs' ? ExecutionTrackEnum.DEVELOPMENT : ExecutionTrackEnum.RESEARCH,
+          }
+        if (output.developerReport?.changedFiles.length && access !== 'write' && access !== 'docs') throw Error('Alteração fora do escopo autorizado')
+        return output
+      })
+      await this.listener.getStore()?.({ nodeName: node, stateUpdate: result })
+      return result
+    }
+  }
+
+  protected buildGraph(): CompiledWorkflowGraphType<TaskExecutionStateType> {
+    return new StateGraph(TaskExecutionState)
+      .addNode(TaskExecutionNodeEnum.SUPERVISOR, this.durable(TaskExecutionNodeEnum.SUPERVISOR, this.buildSupervisorNode()))
+      .addNode(TaskExecutionNodeEnum.DEVELOPER, this.durable(TaskExecutionNodeEnum.DEVELOPER, this.buildDeveloperNode()))
+      .addNode(TaskExecutionNodeEnum.REVIEWER, this.durable(TaskExecutionNodeEnum.REVIEWER, this.buildReviewerNode()))
+      .addNode(TaskExecutionNodeEnum.DOCUMENTATION, this.durable(TaskExecutionNodeEnum.DOCUMENTATION, this.buildDocumentationNode()))
+      .addNode(TaskExecutionNodeEnum.FINALIZER, this.durable(TaskExecutionNodeEnum.FINALIZER, this.buildFinalizerNode()))
+      .addNode(
+        TaskExecutionNodeEnum.LEARNING_PATH_ARCHITECT,
+        this.durable(TaskExecutionNodeEnum.LEARNING_PATH_ARCHITECT, this.buildLearningPathArchitectNode()),
+      )
+      .addEdge(START, TaskExecutionNodeEnum.SUPERVISOR)
+      .addConditionalEdges(TaskExecutionNodeEnum.SUPERVISOR, (state) => routeAfterPlanning(state), [
+        TaskExecutionNodeEnum.DEVELOPER,
+        TaskExecutionNodeEnum.LEARNING_PATH_ARCHITECT,
+        END,
+      ])
+      .addConditionalEdges(TaskExecutionNodeEnum.DEVELOPER, routeAfterDevelopment, [
+        TaskExecutionNodeEnum.FINALIZER,
+        TaskExecutionNodeEnum.REVIEWER,
+        TaskExecutionNodeEnum.SUPERVISOR,
+      ])
+      .addConditionalEdges(TaskExecutionNodeEnum.REVIEWER, (state) => routeAfterReview(state), [
+        TaskExecutionNodeEnum.DEVELOPER,
+        TaskExecutionNodeEnum.DOCUMENTATION,
+        TaskExecutionNodeEnum.FINALIZER,
+      ])
+      .addEdge(TaskExecutionNodeEnum.DOCUMENTATION, TaskExecutionNodeEnum.FINALIZER)
+      .addEdge(TaskExecutionNodeEnum.FINALIZER, END)
+      .addEdge(TaskExecutionNodeEnum.LEARNING_PATH_ARCHITECT, END)
+      .compile()
+  }
+
+  private buildSupervisorNode() {
+    return createAgentNode({
+      agent: this.supervisorAgent,
+      mapContext: buildAgentContext,
+      mapInput: (state: TaskExecutionStateType) => ({
+        request: state.developerReport?.technicalQuestion
+          ? [
+              state.request,
+              'Dúvida técnica do Developer (sem autorização adicional). Responda nos passos do plano. Preserve o escopo aprovado.',
+              state.developerReport.technicalQuestion,
+            ].join('\n')
+          : state.request,
+      }),
+      mapOutput: (result, state) => {
+        const followUp = !!state.developerReport?.technicalQuestion
+        const plan = followUp && state.executionPlan ? { ...result.output, track: state.executionPlan.track } : result.output
+        if (plan.track === ExecutionTrackEnum.DEVELOPMENT && !state.trelloCardId && !plan.blockingQuestions.length) {
+          return {
+            needsProjectPlan: true,
+            executionPlan: { ...plan, blockingQuestions: [UNTRACKED_DEVELOPMENT] },
+            totalCostUsd: result.costUsd,
+            finalMessage: UNTRACKED_DEVELOPMENT,
+          }
+        }
+        return {
+          needsProjectPlan: false,
+          executionPlan: plan,
+          questionRounds: state.questionRounds + Number(followUp),
+          totalCostUsd: result.costUsd,
+          ...buildQuestionsMessage(plan.blockingQuestions),
+        }
+      },
+    })
+  }
+
+  private buildDeveloperNode() {
+    return createAgentNode({
+      agent: this.developerAgent,
+      mapContext: buildAgentContext,
+      mapInput: (state: TaskExecutionStateType) => ({
+        request: state.request,
+        executionPlan: requireStateField(state.executionPlan, 'executionPlan'),
+        reviewIssues: state.reviewVerdict?.issues ?? [],
+      }),
+      mapOutput: (result) => ({ developerReport: result.output, totalCostUsd: result.costUsd }),
+    })
+  }
+
+  private buildReviewerNode() {
+    return createAgentNode({
+      agent: this.reviewerAgent,
+      mapContext: buildAgentContext,
+      mapInput: (state: TaskExecutionStateType) => {
+        const developerReport = requireStateField(state.developerReport, 'developerReport')
+        return {
+          request: state.request,
+          executionPlan: requireStateField(state.executionPlan, 'executionPlan'),
+          developerSummary: developerReport.summary,
+          changedFiles: developerReport.changedFiles,
+        }
+      },
+      mapOutput: (result, state) => ({
+        reviewVerdict: result.output,
+        reviewRounds: state.reviewRounds + 1,
+        totalCostUsd: result.costUsd,
+      }),
+    })
+  }
+
+  private buildDocumentationNode() {
+    return createAgentNode({
+      agent: this.documentationAgent,
+      mapContext: buildAgentContext,
+      mapInput: (state: TaskExecutionStateType) => {
+        const developerReport = requireStateField(state.developerReport, 'developerReport')
+        return {
+          request: state.request,
+          developerSummary: developerReport.summary,
+          changedFiles: developerReport.changedFiles,
+        }
+      },
+      mapOutput: (result) => ({ documentationReport: result.output, totalCostUsd: result.costUsd }),
+    })
+  }
+
+  private buildFinalizerNode() {
+    return createAgentNode({
+      agent: this.finalizerAgent,
+      mapContext: buildAgentContext,
+      mapInput: (state: TaskExecutionStateType) => {
+        const developerReport = requireStateField(state.developerReport, 'developerReport')
+        return {
+          request: state.request,
+          developerSummary: developerReport.summary,
+          changedFiles: developerReport.changedFiles,
+          openReviewIssues: extractOpenReviewIssues(state),
+          documentationSummary: state.documentationReport?.summary ?? 'Sem documentação para atualizar.',
+        }
+      },
+      mapOutput: (result) => ({ finalMessage: result.output, totalCostUsd: result.costUsd }),
+    })
+  }
+
+  // Roadmap não passa por Reviewer/Documentation/Finalizer: não altera código e o próprio agente escreve a resposta.
+  private buildLearningPathArchitectNode() {
+    return createAgentNode({
+      agent: this.learningPathArchitectAgent,
+      mapContext: buildAgentContext,
+      mapInput: (state: TaskExecutionStateType) => ({
+        request: state.request,
+        executionPlan: requireStateField(state.executionPlan, 'executionPlan'),
+      }),
+      mapOutput: (result) => ({ learningRoadmapReport: result.output, finalMessage: result.output.reply, totalCostUsd: result.costUsd }),
+    })
+  }
+}
+
+function routeAfterPlanning(state: TaskExecutionStateType): TaskExecutionNodeEnum.DEVELOPER | TaskExecutionNodeEnum.LEARNING_PATH_ARCHITECT | typeof END {
+  if (hasBlockingQuestions(state) || (state.executionPlan?.track === ExecutionTrackEnum.DEVELOPMENT && !state.trelloCardId)) return END
+  if (state.executionPlan?.track === ExecutionTrackEnum.LEARNING_ROADMAP) return TaskExecutionNodeEnum.LEARNING_PATH_ARCHITECT
+  return TaskExecutionNodeEnum.DEVELOPER
+}
+
+function routeAfterDevelopment(state: TaskExecutionStateType): TaskExecutionNodeEnum {
+  if (state.developerReport?.technicalQuestion) {
+    if (state.questionRounds >= 1) throw new Error('Dúvida técnica persistiu após a resposta do Supervisor')
+    return TaskExecutionNodeEnum.SUPERVISOR
+  }
+  const track = state.executionPlan?.track
+  const skipsCodeReview = track === ExecutionTrackEnum.TEXT_DELIVERY || track === ExecutionTrackEnum.RESEARCH
+  if (!state.trelloCardId && state.developerReport?.changedFiles.length) throw new Error(UNTRACKED_DEVELOPMENT)
+  if (skipsCodeReview && state.developerReport?.changedFiles.length === 0) return TaskExecutionNodeEnum.FINALIZER
+  return TaskExecutionNodeEnum.REVIEWER
+}
+
+function routeAfterReview(state: TaskExecutionStateType): TaskExecutionNodeEnum {
+  if (isReviewApproved(state)) return TaskExecutionNodeEnum.DOCUMENTATION
+  if (state.reviewRounds >= MAX_REVIEW_ROUNDS) return TaskExecutionNodeEnum.FINALIZER
+  return TaskExecutionNodeEnum.DEVELOPER
+}
+
+export function hasBlockingQuestions(state: TaskExecutionStateType): boolean {
+  return (state.executionPlan?.blockingQuestions ?? []).length > 0
+}
+
+function buildQuestionsMessage(blockingQuestions: string[]): Pick<TaskExecutionStateType, 'finalMessage'> | Record<string, never> {
+  if (blockingQuestions.length === 0) return {}
+  const questionLines = blockingQuestions.map((blockingQuestion) => `- ${blockingQuestion}`).join('\n')
+  return { finalMessage: `Antes de mexer no código, preciso que você me responda:\n${questionLines}` }
+}
+
+export function extractOpenReviewIssues(state: TaskExecutionStateType): ReviewIssueType[] {
+  if (isReviewApproved(state)) return []
+  return state.reviewVerdict?.issues ?? []
+}
+
+function isReviewApproved(state: TaskExecutionStateType): boolean {
+  return state.reviewVerdict?.approved ?? false
+}
+
+// No caminho de task esses campos já foram preenchidos pelos nós anteriores; a ausência indica grafo mal montado.
+function requireStateField<Value>(value: Value | undefined, field: string): Value {
+  if (value === undefined) {
+    throw new DomainException('task-execution-workflow', 'invalid state', `${field} is missing`, ExceptionStatusEnum.INTERNAL)
+  }
+  return value
+}
+
+function buildAgentContext(state: TaskExecutionStateType): AgentRunContextType {
+  return { taskId: state.taskId, workspacePath: state.workspacePath }
+}

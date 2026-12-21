@@ -1,0 +1,78 @@
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import { AgentRoleEnum } from '../../../../shared/agent-kit/domain/agent-role.enum.js'
+import type { PlannedTaskType } from '../../../agents/index.js'
+import { ProjectTaskEntity } from '../../domain/entities/project-task.entity.js'
+import type { ProjectEntity } from '../../domain/entities/project.entity.js'
+import { ProjectPriorityEnum } from '../../domain/enums/project-priority.enum.js'
+import { ProjectTaskTypeEnum } from '../../domain/enums/project-task-type.enum.js'
+import { ProjectTaskStatusEnum } from '../../domain/enums/project-task-status.enum.js'
+
+export function validatePlan(project: ProjectEntity, plans: PlannedTaskType[]): boolean {
+  const refs = new Set(plans.map((t) => t.ref))
+  if (!plans.length || plans.length > 6 || plans.length !== refs.size) return false
+  const resolved = new Set<string>()
+  for (const [index, t] of plans.entries()) {
+    if (
+      (t.dueAt !== undefined && !z.iso.datetime({ offset: true }).safeParse(t.dueAt).success) ||
+      !t.ref.trim() ||
+      !t.title.trim() ||
+      !t.acceptanceCriteria.some((c) => c.trim()) ||
+      !project.availableAgents.includes(z.enum(AgentRoleEnum).parse(t.assignedAgent))
+    )
+      return false
+    if (t.parentRef !== undefined && (!index || t.parentRef !== plans[0].ref)) return false
+  }
+  for (let pass = 0; pass < plans.length; pass++) {
+    for (const task of plans) if (task.dependsOn.every((ref) => resolved.has(ref))) resolved.add(task.ref)
+  }
+  return resolved.size === plans.length
+}
+
+export function buildPlan(project: ProjectEntity, plans: PlannedTaskType[], numbers: number[], createdBy: string): ProjectTaskEntity[] {
+  if (!validatePlan(project, plans) || plans.length !== numbers.length) throw new Error('Plano inválido')
+  const ids = new Map(plans.map((t) => [t.ref, randomUUID()]))
+  return plans.map((plan, i) => {
+    const task = ProjectTaskEntity.create({
+      id: ids.get(plan.ref),
+      demandId: ids.get(plans[0].ref),
+      projectId: project.id,
+      createdBy,
+      code: project.taskPrefix + '-' + String(numbers[i]).padStart(3, '0'),
+      title: plan.title,
+      dueAt: plan.dueAt,
+      objective: plan.objective,
+      description: plan.description,
+      type: z.enum(ProjectTaskTypeEnum).parse(plan.type),
+      priority: z.enum(ProjectPriorityEnum).parse(plan.priority),
+      assignedAgent: z.enum(AgentRoleEnum).parse(plan.assignedAgent),
+      functionalRequirements: plan.functionalRequirements,
+      technicalRequirements: plan.technicalRequirements,
+      acceptanceCriteria: plan.acceptanceCriteria,
+      checklist: plan.checklist,
+      status: ProjectTaskStatusEnum.AWAITING_APPROVAL,
+    })
+    task.structure(
+      plan.parentRef ? ids.get(plan.parentRef) : undefined,
+      plan.dependsOn.map((ref) => ids.get(ref)!),
+    )
+    return task
+  })
+}
+
+export function describeTask(task: ProjectTaskEntity, demand: ProjectTaskEntity[]): string {
+  const dependencies = demand.filter((t) => task.dependsOnTaskIds.includes(t.id)).map((t) => t.code)
+  return [
+    task.code + ' — ' + task.title + ' (' + task.priority + ', ' + task.assignedAgent + ')',
+    task.dueAt ? 'Prazo — ' + task.dueAt : '',
+    task.objective,
+    task.description,
+    ...task.functionalRequirements,
+    ...task.technicalRequirements,
+    ...task.checklist.map((item) => '☐ ' + item.text),
+    'Aceite — ' + task.acceptanceCriteria.join(' · '),
+    dependencies.length ? 'Depende de ' + dependencies.join(', ') : '',
+  ]
+    .filter(Boolean)
+    .join('\n')
+}

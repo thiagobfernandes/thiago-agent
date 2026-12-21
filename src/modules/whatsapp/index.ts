@@ -1,0 +1,6 @@
+export { WhatsAppModule } from './whatsapp.module.js'
+export { SendWhatsAppMessageUseCase } from './application/use-cases/send-whatsapp-message.use-case.js'
+export { SendWhatsAppDocumentUseCase } from './application/use-cases/send-whatsapp-document.use-case.js'
+export type { SendWhatsAppMessageDTO } from './application/dtos/send-whatsapp-message.dto.js'
+export type { SendWhatsAppDocumentDTO } from './application/dtos/send-whatsapp-document.dto.js'
+export { WhatsAppEnvironmentSchema } from './infrastructure/whatsapp-environment.schema.js'

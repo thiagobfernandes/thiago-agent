@@ -1,0 +1,173 @@
+import { containsWord, normalizeForMatch } from './project-snapshot.builder.js'
+import { createHash } from 'node:crypto'
+import { AgentAccountEnum } from '../../../../shared/agent-kit/domain/agent-account.enum.js'
+import { classifyRequest, policies, requiresSpecificApproval, Operation, type ExecutionPolicy } from '../../../../shared/agent-kit/domain/operation-policy.js'
+import { PlannedTaskAgentEnum, PlannedTaskPriorityEnum, PlannedTaskTypeEnum, type PlannedTaskType } from '../../../agents/index.js'
+import type { ProjectEntity } from '../../domain/entities/project.entity.js'
+import type { OperationalRecord, ProjectTaskEntity } from '../../domain/entities/project-task.entity.js'
+import { ProjectCategoryEnum } from '../../domain/enums/project-category.enum.js'
+
+const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+
+export class TaskManager {
+  static sensitive(project: ProjectEntity) {
+    return project.category === ProjectCategoryEnum.PROFESSIONAL || project.settings.confidential === true
+  }
+
+  static identify(project: ProjectEntity, request: string, cardId?: string): OperationalRecord {
+    const classified = classifyRequest(request)
+    const category = policies[classified].card ? classified : Operation.Development
+    const named = project.repositories.filter((repo) => containsWord(normalizeForMatch(request), normalizeForMatch(repo)))
+    const auditRepositories = category === Operation.Audit ? (named.length ? named : project.repositories) : []
+    const cardOnly =
+      category === Operation.Management &&
+      /^(?:crie|criar|abra|registre|adicione) (?:um |uma |o |a )?(?:card|cartao)\b/.test(normalizeForMatch(request)) &&
+      !requiresSpecificApproval(request)
+    return {
+      category,
+      cardOnly,
+      auditRepositories,
+      fingerprint: digest([project.id, cardId, request.trim().normalize('NFC').replace(/\r\n/g, '\n')]),
+      sensitive: this.sensitive(project),
+      specific: requiresSpecificApproval(request),
+      fetch: category === Operation.Audit && /\bgit fetch\b/i.test(request) && !/\b(?:sem|nao|não|evite)\b[^.\n]*\bfetch\b/i.test(request),
+    }
+  }
+
+  static duplicate(tasks: ProjectTaskEntity[], record: OperationalRecord) {
+    return tasks.find(
+      (t) => t.isDemandRoot && t.operation?.fingerprint === record.fingerprint && tasks.some((other) => other.demandId === t.id && !other.isClosed),
+    )
+  }
+
+  // Não entrega a solicitação privada ao modelo pessoal durante o planejamento.
+  static localPlan(request: string, record: OperationalRecord): PlannedTaskType {
+    const titles: Partial<Record<Operation, string>> = {
+      [Operation.Audit]: 'Auditoria de repositórios',
+      [Operation.Review]: 'Revisão técnica',
+      [Operation.Documentation]: 'Documentação',
+      [Operation.Development]: 'Desenvolvimento',
+      [Operation.Infrastructure]: 'Infraestrutura',
+      [Operation.Management]: 'Gestão do projeto',
+      [Operation.Prospecting]: 'Prospecção comercial',
+    }
+    return {
+      ref: 'principal',
+      title: buildLocalPlanTitle(request) || (titles[record.category] ?? 'Demanda operacional'),
+      objective: request.trim(),
+      description: request,
+      type:
+        record.category === Operation.Audit
+          ? PlannedTaskTypeEnum.RESEARCH
+          : record.category === Operation.Documentation
+            ? PlannedTaskTypeEnum.DOCUMENTATION
+            : PlannedTaskTypeEnum.IMPROVEMENT,
+      priority: PlannedTaskPriorityEnum.MEDIUM,
+      assignedAgent: PlannedTaskAgentEnum.DEVELOPER,
+      functionalRequirements: [],
+      technicalRequirements: [],
+      acceptanceCriteria: ['Apresentar evidências do escopo solicitado e apontar pendências.'],
+      checklist: ['Conferir o resultado e registrar evidências'],
+      dependsOn: [],
+    }
+  }
+
+  private static scope(project: ProjectEntity, t: ProjectTaskEntity, op: OperationalRecord) {
+    const props = t.toProps()
+    return digest([
+      project.id,
+      project.slug,
+      project.category,
+      project.account,
+      project.workspacePath,
+      project.knowledgeContext,
+      project.repositories,
+      [...project.availableAgents].sort(),
+      this.sensitive(project),
+      project.integrations.tbfernandes?.projectId,
+      t.id,
+      t.code,
+      t.demandId,
+      props.parentTaskId,
+      t.dependsOnTaskIds,
+      t.assignedAgent,
+      t.type,
+      t.priority,
+      t.dueAt ? Date.parse(t.dueAt) : null,
+      t.title,
+      t.description,
+      t.objective,
+      t.functionalRequirements,
+      t.technicalRequirements,
+      t.checklist.map((i) => i.text),
+      t.acceptanceCriteria,
+      op.category,
+      op.fingerprint,
+      op.specific,
+      op.sensitive,
+      op.fetch,
+      op.auditRepositories,
+      op.cardOnly,
+    ])
+  }
+
+  static authorize(project: ProjectEntity, task: ProjectTaskEntity, owner: string) {
+    const op = task.operation ?? this.identify(project, [task.title, task.description].join('\n'))
+    if (!owner.trim() || task.projectId !== project.id || !project.isActive || !task.assignedAgent || !project.availableAgents.includes(task.assignedAgent))
+      throw Error('Aprovação fora do projeto')
+    task.setOperation({
+      ...op,
+      approval: {
+        digest: this.scope(project, task, op),
+        owner: digest(owner),
+        at: new Date().toISOString(),
+        boardId: project.integrations.trello?.boardId,
+        cardId: task.externalReferences.trello?.cardId,
+      },
+    })
+  }
+
+  static policy(project: ProjectEntity, task: ProjectTaskEntity): ExecutionPolicy {
+    const op = task.operation
+    const a = op?.approval
+    if (
+      !a ||
+      !op ||
+      !project.isActive ||
+      project.id !== task.projectId ||
+      a.digest !== this.scope(project, task, op) ||
+      (a.boardId && a.boardId !== project.integrations.trello?.boardId) ||
+      (a.cardId && a.cardId !== task.externalReferences.trello?.cardId)
+    )
+      throw Error('Escopo sem aprovação válida')
+    const professional = project.category === ProjectCategoryEnum.PROFESSIONAL
+    if (professional !== (project.account === AgentAccountEnum.WORK)) throw Error('Conta incompatível com a categoria do projeto')
+    const rules = policies[op.category]
+    if (!rules?.card) throw Error('Categoria fora do fluxo de execução')
+    return {
+      operation: op.category,
+      cardOnly: op.cardOnly,
+      approved: true,
+      professional,
+      confidential: this.sensitive(project),
+      slug: project.slug,
+      repositories: project.repositories,
+      auditRepositories: op.auditRepositories,
+      complexity: rules.complexity,
+      fetch: op.fetch,
+    }
+  }
+}
+
+const LOCAL_PLAN_TITLE_LIMIT = 120
+
+// Primeira frase do pedido do dono, sem o chamado ao Atlas, para o cartão dizer do que se trata.
+function buildLocalPlanTitle(request: string): string {
+  const firstSentence =
+    request
+      .replace(/^@?atlas[,:\s]+/i, '')
+      .split(/(?<=[.!?])\s|\n/)[0]
+      ?.trim() ?? ''
+  if (firstSentence.length <= LOCAL_PLAN_TITLE_LIMIT) return firstSentence
+  return firstSentence.slice(0, LOCAL_PLAN_TITLE_LIMIT - 1).trimEnd() + '…'
+}

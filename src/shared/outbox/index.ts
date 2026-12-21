@@ -1,0 +1,7 @@
+export { OutboxModule } from './outbox.module.js'
+export { OutboxService } from './application/services/outbox.service.js'
+export { OutboxHandlerRegistry } from './application/services/outbox-handler.registry.js'
+export type { OutboxHandlerType } from './application/services/outbox-handler.registry.js'
+export { OutboxDispatcherService } from './application/services/outbox-dispatcher.service.js'
+export { OutboxHandlerOutcomeEnum } from './domain/outbox-handler-outcome.enum.js'
+export { OutboxMessageEntity } from './domain/outbox-message.entity.js'

@@ -1,0 +1,43 @@
+import { z } from 'zod'
+import { defineAgent } from '../../../shared/agent-kit/domain/agent-definition.type.js'
+import { AgentPermissionModeEnum } from '../../../shared/agent-kit/domain/agent-permission-mode.enum.js'
+import { AgentRoleEnum } from '../../../shared/agent-kit/domain/agent-role.enum.js'
+import { AgentToolPresets } from '../../../shared/agent-kit/domain/agent-tool.js'
+import { ExecutionTrackEnum } from './execution-track.enum.js'
+
+// Referências são documentos relativos ao workspace, nunca configurações ou scripts.
+const ProjectGuidePathSchema = z.string().regex(/^\.claude\/(?:rules\/(?:[\w-]+\/)*[\w-]+\.md|skills\/[\w-]+\/SKILL\.md)$/)
+
+const ExecutionPlanSchema = z.object({
+  track: z.enum(ExecutionTrackEnum),
+  summary: z.string(),
+  steps: z.array(z.object({ title: z.string(), detail: z.string(), projectGuides: z.array(ProjectGuidePathSchema).optional() })),
+  acceptanceCriteria: z.array(z.string()),
+  affectedPaths: z.array(z.string()),
+  blockingQuestions: z.array(z.string()),
+})
+
+export const SupervisorDefinition = defineAgent({
+  name: 'supervisor',
+  role: AgentRoleEnum.SUPERVISOR,
+  allowedTools: AgentToolPresets.READ_ONLY,
+  permissionMode: AgentPermissionModeEnum.DONT_ASK,
+  maxTurns: 20,
+  outputSchema: ExecutionPlanSchema,
+  knowledge: ['global/security', 'global/grounding', 'global/behavior'],
+  systemPrompt: [
+    'Você é o Supervisor Agent. Analise a solicitação recebida e o código do workspace e monte o plano de execução para o Developer Agent.',
+    'Para desenvolvimento, leia os arquivos relevantes e as regras em .claude/rules antes de planejar. Para buscas externas e encaminhamentos, planeje com os detalhes do pedido.',
+    'Para mudanças de código, identifique os arquivos a alterar e liste com Glob os .claude/rules/**/*.md e .claude/skills/*/SKILL.md do workspace da tarefa. Leia as regras aplicáveis ao caminho (paths) e os roteiros pertinentes à operação. Em projectGuides de cada passo, indique só os caminhos relativos que conferiu para ele. Se nenhum se aplicar, omita o campo.',
+    'Neste projeto, para criar ou alterar um agente, confira .claude/skills/new-agent/SKILL.md e .claude/rules/06-agents-and-workflows.md. Para workflows, confira new-workflow e a mesma regra. Para módulos ou casos de uso, procure new-module ou new-use-case. Em outro workspace confirme o que existe lá.',
+    'O plano deve ter passos objetivos e ordenados, critérios de aceite verificáveis e os caminhos de arquivos que devem ser criados ou alterados.',
+    "O solicitante recebe no WhatsApp o 'summary' e os títulos dos passos. Escreva o 'summary' em uma a três frases simples sobre o resultado para ele, incluindo suposições. Cada 'title' é uma ação curta, de até 10 palavras, começando por verbo, sem numeração nem markdown. Caminhos de arquivo e detalhes técnicos ficam em 'detail'.",
+    'Não altere arquivos e não implemente nada: sua saída é apenas o plano.',
+    'A solicitação pode trazer um plano já combinado com o solicitante: siga esse plano e as decisões dele, detalhe os passos técnicos e não mude o escopo.',
+    'Se a solicitação for ambígua, assuma a interpretação mais conservadora e registre a suposição no resumo.',
+    'Use blockingQuestions só quando faltar uma informação que muda o resultado e não dá para assumir com segurança: a execução para e as perguntas vão para o solicitante. Escreva cada pergunta de forma curta e direta, para ele. Como o plano já foi combinado com ele, isso deve ser raro; nos demais casos devolva a lista vazia.',
+    `Escolha o 'track': '${ExecutionTrackEnum.LEARNING_ROADMAP}' quando o pedido for montar, revisar, adaptar ou acompanhar um roadmap, trilha ou plano de estudos (o Learning Path Architect executa e registra na conta de estudos dele); '${ExecutionTrackEnum.RESEARCH}' para pesquisar fontes públicas externas, sem ler arquivos locais, implementar nem criar arquivos; '${ExecutionTrackEnum.TEXT_DELIVERY}' exclusivamente para encaminhar texto já aprovado a um número definido, sem anexos, pesquisa ou edição (affectedPaths vazio); '${ExecutionTrackEnum.DEVELOPMENT}' para todo o resto (incluindo pedidos mistos de pesquisa e implementação).`,
+    `No track '${ExecutionTrackEnum.LEARNING_ROADMAP}' não leia código: os passos descrevem o roadmap a montar (objetivo, nível atual, disponibilidade, o que registrar) e affectedPaths fica vazio.`,
+    'Termine quando o plano cobrir toda a solicitação.',
+  ].join('\n'),
+})

@@ -1,0 +1,307 @@
+import { WorkflowJournal, TransientStepError, UncertainStepError } from './workflow-journal.js'
+import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
+import { Operation } from '../../../../shared/agent-kit/domain/operation-policy.js'
+import { AgentAccountEnum } from '../../../../shared/agent-kit/domain/agent-account.enum.js'
+import { ExecutionTrackEnum } from '../../../agents/index.js'
+import type { DeveloperAgent, DocumentationAgent, FinalizerAgent, LearningPathArchitectAgent, ReviewerAgent, SupervisorAgent } from '../../../agents/index.js'
+import { TaskExecutionOutputDTO } from '../dtos/task-execution-output.dto.js'
+import { TaskExecutionWorkflow } from './task-execution.workflow.js'
+
+function buildResult<Output>(output: Output, costUsd: number) {
+  return { output, executionId: 'execution-id', sessionId: 'session-id', costUsd, turns: 1, durationMs: 10 }
+}
+
+function buildFakeAgents(blockingQuestions: string[] = [], track = ExecutionTrackEnum.DEVELOPMENT, changedFiles = ['src/a.ts'], journal?: WorkflowJournal) {
+  const callOrder: string[] = []
+  const fakeAgent = <Output>(name: string, output: Output, costUsd: number) => ({
+    execute: vi.fn(async () => {
+      callOrder.push(name)
+      return buildResult(output, costUsd)
+    }),
+  })
+  const supervisor = fakeAgent('supervisor', { track, summary: 'plano', steps: [], acceptanceCriteria: [], affectedPaths: [], blockingQuestions }, 0.1)
+  const developer = fakeAgent('developer', { summary: 'feito', changedFiles }, 0.2)
+  const reviewer = fakeAgent('reviewer', { approved: true, issues: [] }, 0.1)
+  const documentation = fakeAgent('documentation', { summary: 'docs', updatedFiles: ['README.md'] }, 0.05)
+  const finalizer = fakeAgent('finalizer', 'Pronto, alterei src/a.ts.', 0.02)
+  const learningPathArchitect = fakeAgent(
+    'learning-path-architect',
+    { reply: 'Montei sua trilha!', roadmapSummary: 'trilha', registeredItems: ['meta: Sistemas Distribuídos'] },
+    0.3,
+  )
+  const workflow = new TaskExecutionWorkflow(
+    supervisor as unknown as SupervisorAgent,
+    developer as unknown as DeveloperAgent,
+    reviewer as unknown as ReviewerAgent,
+    documentation as unknown as DocumentationAgent,
+    finalizer as unknown as FinalizerAgent,
+    learningPathArchitect as unknown as LearningPathArchitectAgent,
+    journal,
+  )
+  return { workflow, callOrder, supervisor, developer, reviewer, learningPathArchitect }
+}
+
+const workflowInput = {
+  trelloCardId: 'confirmed-card',
+  taskId: 'task-1',
+  request: 'Criar GET /health conforme o plano combinado',
+  workspacePath: '/tmp/workspace',
+  account: AgentAccountEnum.WORK,
+}
+
+describe('TaskExecutionWorkflow', () => {
+  it('should start at the supervisor with the approved request and run the full pipeline in order', async () => {
+    const { workflow, callOrder, supervisor } = buildFakeAgents()
+
+    const finalState = await workflow.run(workflowInput, 'thread-task')
+
+    expect(supervisor.execute).toHaveBeenCalledWith(
+      { request: 'Criar GET /health conforme o plano combinado' },
+      { taskId: 'task-1', workspacePath: '/tmp/workspace' },
+    )
+    expect(callOrder).toEqual(['supervisor', 'developer', 'reviewer', 'documentation', 'finalizer'])
+    expect(finalState.finalMessage).toBe('Pronto, alterei src/a.ts.')
+    expect(finalState.totalCostUsd).toBeCloseTo(0.47)
+  })
+})
+
+describe('TaskExecutionWorkflow questions and progress', () => {
+  it('routes a technical question to the supervisor, then resumes development', async () => {
+    const { workflow, developer, supervisor, callOrder } = buildFakeAgents()
+    const report = { summary: 'dúvida', changedFiles: [], technicalQuestion: 'Qual índice usar?' }
+    developer.execute.mockImplementationOnce(async () => {
+      callOrder.push('developer')
+      return buildResult(report, 0.1)
+    })
+    await workflow.run(workflowInput, 'clarify')
+    expect(callOrder.slice(0, 4)).toEqual(['supervisor', 'developer', 'supervisor', 'developer'])
+    expect(supervisor.execute).toHaveBeenLastCalledWith({ request: expect.stringContaining(report.technicalQuestion) }, expect.anything())
+  })
+  it('stops corrections after three rejections and skips documentation', async () => {
+    const { workflow, reviewer, callOrder } = buildFakeAgents()
+    reviewer.execute.mockResolvedValue(buildResult({ approved: false, issues: [] }, 0.1))
+    const state = await workflow.run(workflowInput, 'rejected')
+    expect(reviewer.execute).toHaveBeenCalledTimes(3)
+    expect(callOrder).not.toContain('documentation')
+    expect(callOrder.at(-1)).toBe('finalizer')
+    expect(TaskExecutionOutputDTO.fromState(state).reviewApproved).toBe(false)
+  })
+
+  it('breaks repeated question loops', async () => {
+    const { workflow, developer } = buildFakeAgents()
+    const report = { summary: 'dúvida', changedFiles: [], technicalQuestion: 'Qual índice usar?' }
+    developer.execute.mockResolvedValue(buildResult(report, 0.1))
+    await expect(workflow.run(workflowInput, 'loop')).rejects.toThrow('Dúvida técnica persistiu')
+    expect(developer.execute).toHaveBeenCalledTimes(2)
+  })
+
+  it('should stop after the supervisor and ask the requester when the plan has blocking questions', async () => {
+    const { workflow, callOrder, developer } = buildFakeAgents(['Qual porta o endpoint deve usar?'])
+
+    const finalState = await workflow.run(workflowInput, 'thread-questions')
+
+    expect(callOrder).toEqual(['supervisor'])
+    expect(developer.execute).not.toHaveBeenCalled()
+    expect(finalState.finalMessage).toBe('Antes de mexer no código, preciso que você me responda:\n- Qual porta o endpoint deve usar?')
+    expect(TaskExecutionOutputDTO.fromState(finalState).awaitingAnswers).toBe(true)
+  })
+
+  it('should emit one progress step per node in order when a listener is given', async () => {
+    const { workflow } = buildFakeAgents()
+    const nodeNames: string[] = []
+
+    const finalState = await workflow.run(workflowInput, 'thread-progress', (workflowStep) => {
+      nodeNames.push(workflowStep.nodeName)
+    })
+
+    expect(nodeNames).toEqual(['supervisor', 'developer', 'reviewer', 'documentation', 'finalizer'])
+    expect(finalState.finalMessage).toBe('Pronto, alterei src/a.ts.')
+  })
+})
+
+describe('approved text delivery', () => {
+  it.each([ExecutionTrackEnum.TEXT_DELIVERY, ExecutionTrackEnum.RESEARCH])('skips code review and documentation for %s without file changes', async (track) => {
+    const { workflow, callOrder } = buildFakeAgents([], track, [])
+    const state = await workflow.run(workflowInput, 'thread-delivery')
+    expect(callOrder).toEqual(['supervisor', 'developer', 'finalizer'])
+    expect(TaskExecutionOutputDTO.fromState(state).reviewApproved).toBeUndefined()
+  })
+
+  it.each([ExecutionTrackEnum.RESEARCH, ExecutionTrackEnum.TEXT_DELIVERY])('reviews %s when changes are reported', async (track) => {
+    const { workflow, callOrder } = buildFakeAgents([], track, ['src/a.ts'])
+    await workflow.run(workflowInput, 'thread-unexpected-changes')
+    expect(callOrder).toEqual(['supervisor', 'developer', 'reviewer', 'documentation', 'finalizer'])
+  })
+
+  it('reviews development even when the developer reports no changes', async () => {
+    const { workflow, callOrder } = buildFakeAgents([], ExecutionTrackEnum.DEVELOPMENT, [])
+    await workflow.run(workflowInput, 'thread-no-changes')
+    expect(callOrder).toContain('reviewer')
+  })
+})
+
+describe('TaskExecutionOutputDTO', () => {
+  it('should map the final state of the pipeline', async () => {
+    const { workflow } = buildFakeAgents()
+    const finalState = await workflow.run(workflowInput, 'thread-dto')
+
+    const taskExecutionOutputDTO = TaskExecutionOutputDTO.fromState(finalState)
+
+    expect(taskExecutionOutputDTO).toMatchObject({
+      taskId: 'task-1',
+      finalMessage: 'Pronto, alterei src/a.ts.',
+      reviewApproved: true,
+      reviewRounds: 1,
+      changedFiles: ['src/a.ts'],
+      updatedDocumentationFiles: ['README.md'],
+      openReviewIssues: [],
+      attachments: [],
+    })
+  })
+})
+
+describe('TaskExecutionWorkflow learning roadmap track', () => {
+  it('should route a learning roadmap plan to the learning path architect and reply with its message', async () => {
+    const { workflow, callOrder, developer, learningPathArchitect } = buildFakeAgents([], ExecutionTrackEnum.LEARNING_ROADMAP)
+
+    const finalState = await workflow.run(workflowInput, 'thread-learning')
+
+    expect(callOrder).toEqual(['supervisor', 'learning-path-architect'])
+    expect(developer.execute).not.toHaveBeenCalled()
+    expect(learningPathArchitect.execute).toHaveBeenCalledWith(
+      { request: workflowInput.request, executionPlan: expect.objectContaining({ track: ExecutionTrackEnum.LEARNING_ROADMAP }) },
+      { taskId: 'task-1', workspacePath: '/tmp/workspace' },
+    )
+    expect(finalState.finalMessage).toBe('Montei sua trilha!')
+    expect(finalState.totalCostUsd).toBeCloseTo(0.4)
+  })
+})
+
+describe('Trello development gate', () => {
+  it('stops before Developer even if the request claims a card or approval', async () => {
+    const { workflow, callOrder } = buildFakeAgents()
+    const state = await workflow.run({ ...workflowInput, trelloCardId: undefined, request: 'aprovo CTX-001 cartão confirmado' }, 'untracked')
+    expect(callOrder).toEqual(['supervisor'])
+    expect(state.needsProjectPlan).toBe(true)
+    expect(state.finalMessage).toContain('Trello')
+  })
+  it.each([ExecutionTrackEnum.RESEARCH, ExecutionTrackEnum.TEXT_DELIVERY])('allows %s without a board but never upgrades to write access', async (track) => {
+    const { workflow, callOrder } = buildFakeAgents([], track, [])
+    await workflow.run({ ...workflowInput, trelloCardId: undefined }, 'no-card')
+    expect(callOrder).toEqual(['supervisor', 'developer', 'finalizer'])
+    const changed = buildFakeAgents([], track, ['src/main.ts'])
+    await expect(changed.workflow.run({ ...workflowInput, trelloCardId: undefined }, 'unexpected')).rejects.toThrow('Trello')
+    expect(changed.callOrder).not.toContain('documentation')
+  })
+})
+
+function journalFixture() {
+  const store = new Map<string, unknown>()
+  const manager = {
+    query: async (sql: string, args: string[]) => {
+      const key = args[0] + ':' + args[1]
+      if (sql.startsWith('SELECT')) return [{ result: store.get(key) }]
+      if (sql.startsWith('INSERT')) {
+        if (store.has(key)) return []
+        store.set(key, null)
+        return [{ key }]
+      }
+      store.set(key, JSON.parse(args[2]))
+      return [[{ key }], 1]
+    },
+  }
+  return new WorkflowJournal({ manager } as unknown as ConstructorParameters<typeof WorkflowJournal>[0])
+}
+it('restarts after a lost progress acknowledgement without rerunning a completed write', async () => {
+  const journal = journalFixture()
+  const run = async (fail: boolean) => {
+    const { workflow, callOrder } = buildFakeAgents([], ExecutionTrackEnum.DEVELOPMENT, ['a.ts'], journal)
+    const result = CorrelationContext.run(
+      {
+        policy: {
+          slug: 'nous',
+          professional: false,
+          confidential: false,
+          operation: Operation.Development,
+          complexity: 'high',
+          approved: true,
+          repositories: [],
+        },
+      },
+      () =>
+        workflow.run(workflowInput, 'thread', ({ nodeName }) => {
+          if (fail && nodeName === 'developer') throw Error('offline')
+        }),
+    )
+    if (fail) await expect(result).rejects.toThrow('offline')
+    else expect((await result).totalCostUsd).toBeCloseTo(0.47)
+    return callOrder
+  }
+  expect(await run(true)).toEqual(['supervisor', 'developer'])
+  expect(await run(false)).toEqual(['reviewer', 'documentation', 'finalizer'])
+  expect(await run(false)).toEqual([])
+})
+it('allows retry of a read, stops an uncertain write and rejects secrets in the journal', async () => {
+  const journal = journalFixture()
+  const fail = vi.fn().mockRejectedValue(Object.assign(Error('offline'), { status: 503 }))
+  await expect(journal.run('t', 'read', false, fail)).rejects.toThrow(TransientStepError)
+  expect(await journal.run('t', 'read', false, async () => ({ finalMessage: 'ok' }))).toEqual({ finalMessage: 'ok' })
+  await expect(journal.run('t', 'write', true, fail)).rejects.toThrow('offline')
+  await expect(journal.run('t', 'write', true, fail)).rejects.toThrow(UncertainStepError)
+  expect(fail).toHaveBeenCalledTimes(2)
+  await expect(journal.run('t', 'secret', false, async () => ({ finalMessage: 'token=abc' }))).rejects.toThrow('credencial')
+})
+it('forces an audit into read-only delivery without sending its contents to a personal finalizer', async () => {
+  const { workflow, callOrder } = buildFakeAgents([], ExecutionTrackEnum.DEVELOPMENT, [], journalFixture())
+  const state = await CorrelationContext.run(
+    {
+      policy: { slug: 'orbita', professional: true, confidential: true, operation: Operation.Audit, complexity: 'medium', approved: true, repositories: [] },
+    },
+    () => workflow.run(workflowInput, 'thread', vi.fn()),
+  )
+  expect(callOrder).toEqual(['supervisor', 'developer'])
+  expect(state.finalMessage).toBe('feito')
+  expect(state.executionPlan?.track).toBe(ExecutionTrackEnum.RESEARCH)
+})
+
+it('confirms a card-only management operation without invoking a Claude account', async () => {
+  const { workflow, callOrder } = buildFakeAgents([], ExecutionTrackEnum.DEVELOPMENT, [], journalFixture())
+  const state = await CorrelationContext.run(
+    {
+      policy: {
+        slug: 'orbita',
+        professional: true,
+        confidential: true,
+        operation: Operation.Management,
+        cardOnly: true,
+        complexity: 'medium',
+        approved: true,
+        repositories: [],
+      },
+    },
+    () => workflow.run(workflowInput, 'thread', vi.fn()),
+  )
+  expect(callOrder).toEqual([])
+  expect(state.finalMessage).toContain('confirmed-card')
+})
+
+it('refuses a file change during an audit even if fetch was approved', async () => {
+  const { workflow } = buildFakeAgents([], ExecutionTrackEnum.DEVELOPMENT, ['unauthorized.ts'], journalFixture())
+  await expect(
+    CorrelationContext.run(
+      {
+        policy: {
+          slug: 'orbita',
+          professional: true,
+          confidential: true,
+          operation: Operation.Audit,
+          fetch: true,
+          complexity: 'medium',
+          approved: true,
+          repositories: [],
+        },
+      },
+      () => workflow.run(workflowInput, 'thread', vi.fn()),
+    ),
+  ).rejects.toThrow('fora do escopo')
+})

@@ -1,0 +1,48 @@
+import { TransientStepError } from '../../application/workflows/workflow-journal.js'
+import { Processor, WorkerHost } from '@nestjs/bullmq'
+import { Logger } from '@nestjs/common'
+import { Job, DelayedError } from 'bullmq'
+import { CardPendingError } from '../../../project-management/index.js'
+import { createEnvironment } from '../../../../shared/infrastructure/configuration/environment.configuration.js'
+import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
+import { LogEventEnum } from '../../../../shared/observability/logger/log-event.enum.js'
+import { TASK_QUEUE_NAME } from '../../../tasks/index.js'
+import type { TaskJobDataType } from '../../../tasks/index.js'
+import { ExecuteTaskUseCase } from '../../application/use-cases/execute-task.use-case.js'
+import { OrchestrationEnvironmentSchema } from '../orchestration-environment.schema.js'
+
+@Processor(TASK_QUEUE_NAME, { concurrency: createEnvironment(OrchestrationEnvironmentSchema).PROJECT_MAX_CONCURRENCY })
+export class TaskExecutionProcessor extends WorkerHost {
+  private readonly logger = new Logger(TaskExecutionProcessor.name)
+  private readonly environment = createEnvironment(OrchestrationEnvironmentSchema)
+
+  constructor(private readonly executeTaskUseCase: ExecuteTaskUseCase) {
+    super()
+  }
+
+  async process(job: Job<TaskJobDataType>, token?: string): Promise<void> {
+    return CorrelationContext.run({ jobId: job.id, taskId: job.data.taskId }, () => this.executeJob(job, token))
+  }
+
+  private async executeJob(job: Job<TaskJobDataType>, token?: string): Promise<void> {
+    const startedAt = Date.now()
+    this.logger.log({ event: LogEventEnum.JOB_STARTED, message: 'task execution job started' })
+    try {
+      await this.executeTaskUseCase.execute({
+        taskId: job.data.taskId,
+        retryCount: job.attemptsStarted - 1,
+        workspacePath: this.environment.AGENT_WORKSPACE_PATH,
+      })
+      this.logger.log({ event: LogEventEnum.JOB_FINISHED, durationMs: Date.now() - startedAt })
+    } catch (error) {
+      if (error instanceof CardPendingError || (error instanceof TransientStepError && job.attemptsStarted <= 3)) {
+        // A primeira espera pelo próprio outbox não é uma indisponibilidade do Trello.
+        const delay = error instanceof CardPendingError && error.movementPending ? 2000 : Math.min(300_000, 15_000 * 2 ** Math.min(5, job.attemptsStarted))
+        await job.moveToDelayed(Date.now() + delay, token)
+        throw new DelayedError()
+      }
+      this.logger.error({ event: LogEventEnum.JOB_FAILED, durationMs: Date.now() - startedAt, error })
+      throw error
+    }
+  }
+}

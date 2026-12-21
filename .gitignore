@@ -1,0 +1,24 @@
+node_modules
+dist/
+coverage/
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+.DS_Store
+
+# Sessão do WhatsApp (chaves privadas do Signal)
+.whatsapp-auth/
+
+# PDFs gerados para envio pelo WhatsApp
+storage/documents/*
+!storage/documents/.gitkeep
+
+# Logs do pm2 e do restart
+storage/logs/
+storage/evals/
+
+# Cópias das fontes da biblioteca (npm run library:sync)
+library/*/sources/
+
+projects.local.json

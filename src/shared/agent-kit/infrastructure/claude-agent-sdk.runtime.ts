@@ -1,0 +1,520 @@
+import { redactSecretText } from '../../application/secret-text.redactor.js'
+import { repositoryAudit } from './repository-audit.tool.js'
+import { Operation } from '../domain/operation-policy.js'
+import { applyPolicy } from '../application/services/policy-engine.js'
+import { routeAccount } from '../application/services/account-router.js'
+import path from 'node:path'
+import { createSdkMcpServer, ModelUsage, Options, SDKAssistantMessage, SDKMessage, SDKResultMessage, tool } from '@anthropic-ai/claude-agent-sdk'
+import { Injectable } from '@nestjs/common'
+import { z } from 'zod'
+import { ExceptionStatusEnum } from '../../domain/enums/exception-status.enum.js'
+import { DomainException } from '../../domain/exceptions/domain.exception.js'
+import { createEnvironment } from '../../infrastructure/configuration/environment.configuration.js'
+import { CorrelationContext } from '../../observability/context/correlation-context.js'
+import { AgentRuntimePort } from '../application/ports/agent-runtime.port.js'
+import { AgentContextComposerService } from '../application/services/agent-context-composer.service.js'
+import { AgentExecutionTrackerService } from '../application/services/agent-execution-tracker.service.js'
+import { AgentAccountEnum } from '../domain/agent-account.enum.js'
+import { AgentDefinitionType } from '../domain/agent-definition.type.js'
+import { AgentExecutionMetricsType, AgentTokenUsageType } from '../domain/agent-execution-metrics.type.js'
+import { AgentExecutionInputType, AgentExecutionResultType } from '../domain/agent-execution.type.js'
+import { AgentExecutionEntity } from '../domain/agent-execution.entity.js'
+import { AgentPermissionModeEnum } from '../domain/agent-permission-mode.enum.js'
+import { AgentProviderEnum } from '../domain/agent-provider.enum.js'
+import { AgentCustomToolType } from '../domain/agent-tool.js'
+import { AgentMcpServersEnvironmentSchema } from './agent-mcp-servers-environment.schema.js'
+import { buildExternalMcpServers, buildExternalMcpToolRules } from './agent-mcp-servers.factory.js'
+import { buildAgentSkillOptions, SKILL_TOOL_NAME, validateAgentSkills } from './agent-skills.factory.js'
+import { AnthropicEnvironmentSchema } from './anthropic-environment.schema.js'
+import { ClaudeQuotaExhausted, queryAfterQuotaCheck, reportsQuotaRejection } from './claude-quota.js'
+import { runLocalCodex } from './codex-local.runtime.js'
+import { buildDestructiveCommandHooks } from './destructive-command.hook.js'
+import { buildSecretFileHooks } from './secret-file.hook.js'
+import { buildUndeclaredMcpToolHooks } from './undeclared-mcp-tool.hook.js'
+
+const CUSTOM_TOOLS_SERVER_NAME = 'agent-tools'
+const DIRECTORIES_SEPARATOR = ','
+const MAX_SKILL_NAME_LENGTH = 80
+
+type RequestedToolType = { toolName: string; skillName?: string }
+
+type CustomToolCallResultType = { content: Array<{ type: 'text'; text: string }>; isError?: boolean }
+
+@Injectable()
+export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
+  private readonly environment = createEnvironment(AnthropicEnvironmentSchema)
+  private readonly mcpServersEnvironment = createEnvironment(AgentMcpServersEnvironmentSchema)
+  private readonly skillsPath = path.resolve(process.cwd(), this.environment.AGENT_SKILLS_PATH)
+
+  constructor(
+    private readonly agentExecutionTracker: AgentExecutionTrackerService,
+    private readonly agentContextComposer: AgentContextComposerService,
+  ) {
+    super()
+  }
+
+  async run<Output>(definition: AgentDefinitionType<Output>, input: AgentExecutionInputType): Promise<AgentExecutionResultType<Output>> {
+    const projectScope = CorrelationContext.get()
+    definition = applyPolicy(definition, projectScope, input.taskId)
+    input = { ...input, prompt: redactSecretText(input.prompt) }
+    const audit = projectScope.policy?.operation === Operation.Audit && definition.role === 'developer' ? projectScope.policy : undefined
+    const repositories = audit?.auditRepositories ?? []
+    const verified = new Set<string>()
+    if (audit?.fetch && (!repositories.length || !input.workspacePath)) throw Error('Fetch sem repositório autorizado')
+    if (audit && input.workspacePath && repositories.length) {
+      const tool = repositoryAudit(input.workspacePath, repositories, !!audit.fetch)
+      definition = {
+        ...definition,
+        customTools: [
+          {
+            ...tool,
+            handle: async (args) => {
+              const selection = z.object(tool.input).parse(args)
+              const result = await tool.handle(selection)
+              verified.add(selection.repository)
+              return result
+            },
+          },
+        ],
+      }
+    }
+    const verify = (result: AgentExecutionResultType<Output>) => {
+      if (audit?.fetch && repositories.some((repository) => !verified.has(repository))) throw Error('Faltam evidências do fetch dos repositórios autorizados')
+      return result
+    }
+    const { account, model: claudeModel } = routeAccount(definition.role, projectScope.policy, this.environment, definition.economyModel, definition.model)
+    if (input.account && input.account !== account) throw Error('Conta solicitada fora do escopo autorizado')
+    input = { ...input, account }
+    if (projectScope.policy?.confidential && definition.role === 'finalizer') throw Error('Entrega confidencial exige resumo local')
+    const codexModel = (definition.economyModel && this.environment.AGENT_CODEX_ECONOMY_MODEL) || this.environment.AGENT_CODEX_MODEL
+    if (input.sessionId?.startsWith('codex:')) return verify(await this.runAttempt(definition, input, codexModel, AgentProviderEnum.CODEX))
+    try {
+      return verify(await this.runAttempt(definition, input, claudeModel, AgentProviderEnum.ANTHROPIC))
+    } catch (error) {
+      if (!(error instanceof ClaudeQuotaExhausted)) throw error
+      if (input.sessionId) throw new Error('Claude usage limit reached in a resumed Claude session; start a new task for Codex')
+      if (account === AgentAccountEnum.WORK && !this.environment.AGENT_WORK_CODEX_HOME) {
+        throw new Error('Claude usage limit reached; AGENT_WORK_CODEX_HOME is required for the work fallback')
+      }
+      return verify(await this.runAttempt(definition, input, codexModel, AgentProviderEnum.CODEX))
+    }
+  }
+
+  private async runAttempt<Output>(
+    definition: AgentDefinitionType<Output>,
+    input: AgentExecutionInputType,
+    model: string | undefined,
+    provider: AgentProviderEnum,
+  ) {
+    const agentExecutionEntity = await this.agentExecutionTracker.start({
+      taskId: input.taskId ?? CorrelationContext.get().taskId,
+      agentId: definition.name,
+      agentRole: definition.role,
+      provider,
+      model: model ?? 'codex',
+      metadata: {
+        operation: CorrelationContext.get().policy?.operation,
+        complexity: CorrelationContext.get().policy?.complexity,
+        maxTurns: definition.maxTurns,
+        permissionMode: definition.permissionMode,
+        fullAccess:
+          this.environment.AGENT_FULL_ACCESS && !CorrelationContext.get().projectId && !definition.confinedTo && definition.role !== 'project_manager',
+        allowedTools: definition.allowedTools,
+        customTools: definition.customTools?.map((agentCustomTool) => agentCustomTool.name) ?? [],
+        mcpServers: definition.mcpServers?.map((mcpServerAccess) => mcpServerAccess.server) ?? [],
+        knowledge: definition.knowledge ?? [],
+        skills: definition.skills ?? [],
+        structuredOutput: Boolean(definition.outputSchema),
+        resumed: Boolean(input.sessionId),
+        account: input.account ?? AgentAccountEnum.PERSONAL,
+      },
+    })
+    const correlationContext = {
+      executionId: agentExecutionEntity.id,
+      taskId: agentExecutionEntity.taskId,
+      agentId: definition.name,
+      agentRole: definition.role,
+    }
+    return CorrelationContext.run(correlationContext, () =>
+      provider === AgentProviderEnum.CODEX
+        ? this.executeCodex(definition, input, agentExecutionEntity, model)
+        : this.executeTracked<Output>(definition, input, model ?? this.environment.ANTHROPIC_MODEL, agentExecutionEntity),
+    )
+  }
+
+  private composeSystemPrompt<Output>(definition: AgentDefinitionType<Output>): Promise<string> {
+    const servers = buildExternalMcpServers(definition.mcpServers ?? [], this.mcpServersEnvironment)
+    return this.agentContextComposer.composeSystemPrompt(definition, Object.keys(servers))
+  }
+
+  private async executeCodex<Output>(
+    definition: AgentDefinitionType<Output>,
+    input: AgentExecutionInputType,
+    execution: AgentExecutionEntity,
+    model?: string,
+  ): Promise<AgentExecutionResultType<Output>> {
+    const started = Date.now()
+    try {
+      const home = input.account === AgentAccountEnum.WORK ? this.environment.AGENT_WORK_CODEX_HOME : undefined
+      if (home && path.resolve(home) === path.resolve(process.env.CODEX_HOME ?? path.join(process.env.HOME ?? '', '.codex')))
+        throw Error('Diretório Codex profissional precisa ser isolado')
+      if (input.account === AgentAccountEnum.WORK && !home) throw new Error('AGENT_WORK_CODEX_HOME is required for the work fallback')
+      if (this.environment.AGENT_MAX_BUDGET_USD) throw new Error('Codex does not report USD costs required by AGENT_MAX_BUDGET_USD')
+      await validateAgentSkills(definition.skills ?? [], this.skillsPath)
+      const result = await runLocalCodex(definition, {
+        prompt: input.prompt,
+        instructions: await this.composeSystemPrompt(definition),
+        workspace: this.findWorkingDirectory(definition, input) ?? process.cwd(),
+        skillsRoot: this.skillsPath,
+        mcpEnvironment: this.mcpServersEnvironment,
+        home,
+        model,
+        sessionId: input.sessionId?.slice('codex:'.length),
+        onSession: async (id, model) => {
+          CorrelationContext.assign({ sessionId: id })
+          await this.agentExecutionTracker.recordSession(execution, id, model)
+        },
+        onTool: (name) => this.agentExecutionTracker.recordToolRequest(execution, name),
+      })
+      const durationMs = Date.now() - started
+      await this.agentExecutionTracker.complete(execution, {
+        durationMs,
+        durationApiMs: 0,
+        turns: result.turns,
+        tokenUsage: result.tokenUsage,
+        estimatedCostUsd: 0,
+        metadata: { costAvailable: false, durationApiAvailable: false },
+      })
+      return { output: result.output, executionId: execution.id, sessionId: result.sessionId, turns: result.turns, costUsd: 0, durationMs }
+    } catch (error) {
+      await this.agentExecutionTracker.fail(execution, error instanceof Error ? error.message : 'Codex execution failed')
+      throw error
+    }
+  }
+
+  private async executeTracked<Output>(
+    definition: AgentDefinitionType<Output>,
+    input: AgentExecutionInputType,
+    model: string,
+    agentExecutionEntity: AgentExecutionEntity,
+  ): Promise<AgentExecutionResultType<Output>> {
+    const resultMessage = await this.executeQueryOrFail(definition, input, model, agentExecutionEntity)
+    const agentExecutionMetrics = this.extractMetrics(resultMessage)
+    const output = await this.extractOutputOrFail(definition, resultMessage, agentExecutionEntity, agentExecutionMetrics)
+    await this.agentExecutionTracker.complete(agentExecutionEntity, agentExecutionMetrics)
+    return this.buildExecutionResult(output, resultMessage, agentExecutionEntity)
+  }
+
+  private async extractOutputOrFail<Output>(
+    definition: AgentDefinitionType<Output>,
+    resultMessage: SDKResultMessage,
+    agentExecutionEntity: AgentExecutionEntity,
+    agentExecutionMetrics: AgentExecutionMetricsType,
+  ): Promise<Output> {
+    try {
+      return this.extractOutput(definition, resultMessage)
+    } catch (error) {
+      await this.agentExecutionTracker.fail(agentExecutionEntity, error instanceof DomainException ? error.detail : String(error), agentExecutionMetrics)
+      throw error
+    }
+  }
+
+  private extractOutput<Output>(definition: AgentDefinitionType<Output>, resultMessage: SDKResultMessage): Output {
+    if (resultMessage.subtype !== 'success') {
+      throw new DomainException(
+        `run-agent-${definition.name}`,
+        resultMessage.subtype,
+        resultMessage.errors.join('; ') || resultMessage.subtype,
+        ExceptionStatusEnum.INTERNAL,
+      )
+    }
+    if (resultMessage.is_error) {
+      throw new DomainException(`run-agent-${definition.name}`, 'provider error', resultMessage.result, ExceptionStatusEnum.INTERNAL)
+    }
+    if (!definition.outputSchema) {
+      return resultMessage.result as Output
+    }
+    const parsedOutput = definition.outputSchema.safeParse(resultMessage.structured_output)
+    if (!parsedOutput.success) {
+      throw new DomainException(`run-agent-${definition.name}`, 'invalid structured output', z.prettifyError(parsedOutput.error), ExceptionStatusEnum.INTERNAL)
+    }
+    return parsedOutput.data
+  }
+
+  private async executeQueryOrFail<Output>(
+    definition: AgentDefinitionType<Output>,
+    input: AgentExecutionInputType,
+    model: string,
+    agentExecutionEntity: AgentExecutionEntity,
+  ): Promise<SDKResultMessage> {
+    try {
+      return await this.executeQuery(definition, input, model, agentExecutionEntity)
+    } catch (error) {
+      await this.agentExecutionTracker.fail(agentExecutionEntity, error instanceof Error ? error.message : String(error))
+      throw error
+    }
+  }
+
+  private async executeQuery<Output>(
+    definition: AgentDefinitionType<Output>,
+    input: AgentExecutionInputType,
+    model: string,
+    agentExecutionEntity: AgentExecutionEntity,
+  ): Promise<SDKResultMessage> {
+    await validateAgentSkills(definition.skills ?? [], this.skillsPath)
+    const systemPrompt = await this.composeSystemPrompt(definition)
+    const options = { ...this.buildOptions(definition, input, model), systemPrompt }
+    const stream = queryAfterQuotaCheck(input.prompt, options)
+    let requestedTool = false
+    for await (const message of stream) {
+      if (reportsQuotaRejection(message)) {
+        if (requestedTool) throw new Error('Claude usage limit reached after tool use; execution stopped to avoid repeating actions')
+        throw new ClaudeQuotaExhausted()
+      }
+      if (message.type === 'assistant' && this.extractRequestedTools(message).length) requestedTool = true
+      if (message.type === 'result') {
+        return message
+      }
+      await this.trackStreamMessage(message, agentExecutionEntity)
+    }
+    throw new DomainException(`run-agent-${definition.name}`, 'no result', 'agent finished without a result message', ExceptionStatusEnum.INTERNAL)
+  }
+
+  private async trackStreamMessage(message: SDKMessage, agentExecutionEntity: AgentExecutionEntity): Promise<void> {
+    if (message.type === 'system' && message.subtype === 'init') {
+      CorrelationContext.assign({ sessionId: message.session_id })
+      await this.agentExecutionTracker.recordSession(agentExecutionEntity, message.session_id, message.model)
+      return
+    }
+    if (message.type === 'system' && message.subtype === 'api_retry') {
+      await this.agentExecutionTracker.recordApiRetry(agentExecutionEntity, {
+        attempt: message.attempt,
+        maxRetries: message.max_retries,
+        errorStatus: message.error_status,
+        error: message.error,
+      })
+      return
+    }
+    if (message.type === 'assistant') {
+      for (const requestedTool of this.extractRequestedTools(message)) {
+        await this.agentExecutionTracker.recordToolRequest(agentExecutionEntity, requestedTool.toolName, requestedTool.skillName)
+      }
+    }
+  }
+
+  private extractRequestedTools(assistantMessage: SDKAssistantMessage): RequestedToolType[] {
+    return assistantMessage.message.content.flatMap((contentBlock) =>
+      contentBlock.type === 'tool_use' ? [{ toolName: contentBlock.name, skillName: this.extractSkillName(contentBlock.name, contentBlock.input) }] : [],
+    )
+  }
+
+  // Única exceção à regra de não registrar input: o nome da skill vem de uma lista fechada e mostra se ela é usada de fato.
+  private extractSkillName(toolName: string, toolInput: unknown): string | undefined {
+    if (toolName !== SKILL_TOOL_NAME || typeof toolInput !== 'object' || toolInput === null || !('skill' in toolInput)) return undefined
+    return String(toolInput.skill).slice(0, MAX_SKILL_NAME_LENGTH)
+  }
+
+  /**
+   * Custo: total_cost_usd (estimativa do SDK, inclui subagentes e chamadas internas).
+   * Tokens: soma de modelUsage (campo indicado pelo SDK para contabilidade); `usage` cobre só o loop principal
+   * e é usado apenas quando modelUsage vem vazio (resultados de erro de inicialização).
+   */
+  private extractMetrics(resultMessage: SDKResultMessage): AgentExecutionMetricsType {
+    return {
+      durationMs: resultMessage.duration_ms,
+      durationApiMs: resultMessage.duration_api_ms,
+      turns: resultMessage.num_turns,
+      tokenUsage: this.extractTokenUsage(resultMessage),
+      estimatedCostUsd: resultMessage.total_cost_usd,
+      metadata: {
+        resultSubtype: resultMessage.subtype,
+        stopReason: resultMessage.stop_reason,
+        permissionDenials: resultMessage.permission_denials.length,
+        modelUsage: this.buildModelUsageMetadata(resultMessage.modelUsage),
+      },
+    }
+  }
+
+  private extractTokenUsage(resultMessage: SDKResultMessage): AgentTokenUsageType {
+    const modelUsages = Object.values(resultMessage.modelUsage)
+    if (modelUsages.length === 0) {
+      return {
+        inputTokens: resultMessage.usage.input_tokens,
+        outputTokens: resultMessage.usage.output_tokens,
+        cacheReadInputTokens: resultMessage.usage.cache_read_input_tokens,
+        cacheCreationInputTokens: resultMessage.usage.cache_creation_input_tokens,
+      }
+    }
+    return modelUsages.reduce<AgentTokenUsageType>(
+      (tokenUsage, modelUsage) => ({
+        inputTokens: tokenUsage.inputTokens + modelUsage.inputTokens,
+        outputTokens: tokenUsage.outputTokens + modelUsage.outputTokens,
+        cacheReadInputTokens: tokenUsage.cacheReadInputTokens + modelUsage.cacheReadInputTokens,
+        cacheCreationInputTokens: tokenUsage.cacheCreationInputTokens + modelUsage.cacheCreationInputTokens,
+      }),
+      { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 },
+    )
+  }
+
+  private buildModelUsageMetadata(modelUsageByModel: Record<string, ModelUsage>): Record<string, Record<string, number>> {
+    return Object.fromEntries(
+      Object.entries(modelUsageByModel).map(([modelName, modelUsage]) => [
+        modelName,
+        {
+          inputTokens: modelUsage.inputTokens,
+          outputTokens: modelUsage.outputTokens,
+          cacheReadInputTokens: modelUsage.cacheReadInputTokens,
+          cacheCreationInputTokens: modelUsage.cacheCreationInputTokens,
+          costUsd: modelUsage.costUSD,
+        },
+      ]),
+    )
+  }
+
+  private buildOptions<Output>(definition: AgentDefinitionType<Output>, input: AgentExecutionInputType, model: string): Options {
+    const mcpServers = this.buildMcpServers(definition)
+    const toolNames = this.extractToolNames(definition.allowedTools)
+    const agentSkillOptions = buildAgentSkillOptions(definition.skills ?? [], this.skillsPath, toolNames)
+    const allowedTools = [
+      ...definition.allowedTools,
+      ...(agentSkillOptions?.toolRules ?? []),
+      ...this.buildCustomToolRules(definition),
+      ...this.buildExternalToolRules(definition, mcpServers),
+    ]
+    return {
+      model,
+      tools: [...toolNames, ...(agentSkillOptions?.toolNames ?? [])],
+      allowedTools,
+      skills: agentSkillOptions?.skills,
+      plugins: agentSkillOptions?.plugins,
+      hooks: { PreToolUse: [...buildUndeclaredMcpToolHooks(allowedTools), ...buildDestructiveCommandHooks(), ...buildSecretFileHooks()] },
+      mcpServers,
+      // settingSources não cobre os conectores da conta claude.ai (Gmail, GitBook...): sem isto os agentes os herdariam.
+      strictMcpConfig: true,
+      ...this.buildPermissionOptions(definition),
+      maxTurns: definition.maxTurns,
+      maxBudgetUsd: this.environment.AGENT_MAX_BUDGET_USD,
+      cwd: this.findWorkingDirectory(definition, input),
+      resume: input.sessionId,
+      settingSources: [],
+      env: this.buildAccountEnvironment(definition, input.account),
+      outputFormat: definition.outputSchema ? { type: 'json_schema', schema: this.buildJsonSchema(definition.outputSchema) } : undefined,
+    }
+  }
+
+  private findWorkingDirectory<Output>(definition: AgentDefinitionType<Output>, input: AgentExecutionInputType): string | undefined {
+    if (definition.confinedTo) return path.resolve(process.cwd(), definition.confinedTo)
+    return input.workspacePath ?? this.environment.AGENT_WORKSPACE_PATH
+  }
+
+  // Acesso total ignora o modo da definição: sem checagem de permissão e com leitura/escrita fora do cwd.
+  // As ferramentas continuam as do papel do agente (o Reviewer segue sem Edit/Write), só deixam de ser limitadas.
+  // Ferramentas MCP são a exceção: as não declaradas seguem negadas pelo hook (buildUndeclaredMcpToolHooks).
+  private buildPermissionOptions<Output>(
+    definition: AgentDefinitionType<Output>,
+  ): Pick<Options, 'permissionMode' | 'allowDangerouslySkipPermissions' | 'additionalDirectories'> {
+    if (!this.environment.AGENT_FULL_ACCESS || definition.confinedTo || CorrelationContext.get().projectId || definition.role === 'project_manager') {
+      return { permissionMode: definition.permissionMode }
+    }
+    return {
+      permissionMode: AgentPermissionModeEnum.BYPASS_PERMISSIONS,
+      allowDangerouslySkipPermissions: true,
+      additionalDirectories: this.environment.AGENT_ADDITIONAL_DIRECTORIES.split(DIRECTORIES_SEPARATOR),
+    }
+  }
+
+  // Cada conta (pessoal x trabalho) é um login diferente do Claude, guardado no CLAUDE_CONFIG_DIR, como nos aliases claude-dev/claude-work.
+  // A autenticação de integrações é exclusiva dos adapters do NOUS.
+  private buildAccountEnvironment<Output>(definition: AgentDefinitionType<Output>, account?: AgentAccountEnum): Options['env'] {
+    const claudeConfigDir = this.findClaudeConfigDirOrFail(definition, account ?? AgentAccountEnum.PERSONAL)
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([key]) =>
+          /^(HOME|PATH|LANG|LC_\w+|USER|SHELL|TMPDIR|XDG_RUNTIME_DIR|TERM|TZ|NODE_EXTRA_CA_CERTS)$/.test(key) ||
+          (account !== AgentAccountEnum.WORK && !claudeConfigDir && /^(ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN)$/.test(key)),
+      ),
+    )
+    return claudeConfigDir ? { ...env, CLAUDE_CONFIG_DIR: claudeConfigDir } : env
+  }
+
+  // Sem diretório da conta de trabalho, rodar na conta pessoal usaria o login errado: melhor falhar.
+  private findClaudeConfigDirOrFail<Output>(definition: AgentDefinitionType<Output>, account: AgentAccountEnum): string | undefined {
+    if (account === AgentAccountEnum.PERSONAL) {
+      return this.environment.AGENT_PERSONAL_CLAUDE_CONFIG_DIR || undefined
+    }
+    if (!this.environment.AGENT_WORK_CLAUDE_CONFIG_DIR) {
+      throw new DomainException(
+        `run-agent-${definition.name}`,
+        'missing configuration',
+        'AGENT_WORK_CLAUDE_CONFIG_DIR is required to run agents on the work account',
+        ExceptionStatusEnum.INTERNAL,
+      )
+    }
+    if (
+      path.resolve(this.environment.AGENT_WORK_CLAUDE_CONFIG_DIR) ===
+      path.resolve(this.environment.AGENT_PERSONAL_CLAUDE_CONFIG_DIR || path.join(process.env.HOME ?? '', '.claude'))
+    )
+      throw Error('Diretórios de login profissional e pessoal devem ser distintos')
+    return this.environment.AGENT_WORK_CLAUDE_CONFIG_DIR
+  }
+
+  /** 'Bash(npm test:*)' -> 'Bash': `tools` recebe nomes, `allowedTools` recebe as regras completas. */
+  private extractToolNames(allowedTools: readonly string[]): string[] {
+    return [...new Set(allowedTools.map((allowedTool) => allowedTool.split('(')[0]))]
+  }
+
+  private buildCustomToolRules<Output>(definition: AgentDefinitionType<Output>): string[] {
+    return (definition.customTools ?? []).map((agentCustomTool) => `mcp__${CUSTOM_TOOLS_SERVER_NAME}__${agentCustomTool.name}`)
+  }
+
+  private buildExternalToolRules<Output>(definition: AgentDefinitionType<Output>, mcpServers: Options['mcpServers']): string[] {
+    return buildExternalMcpToolRules(definition.mcpServers ?? [], Object.keys(mcpServers ?? {}))
+  }
+
+  private buildMcpServers<Output>(definition: AgentDefinitionType<Output>): Options['mcpServers'] {
+    const mcpServers = { ...buildExternalMcpServers(definition.mcpServers ?? [], this.mcpServersEnvironment), ...this.buildCustomToolsServer(definition) }
+    return Object.keys(mcpServers).length > 0 ? mcpServers : undefined
+  }
+
+  private buildCustomToolsServer<Output>(definition: AgentDefinitionType<Output>): NonNullable<Options['mcpServers']> {
+    if (!definition.customTools?.length) {
+      return {}
+    }
+    const sdkTools = definition.customTools.map((agentCustomTool) => this.buildSdkTool(agentCustomTool))
+    return { [CUSTOM_TOOLS_SERVER_NAME]: createSdkMcpServer({ name: CUSTOM_TOOLS_SERVER_NAME, tools: sdkTools }) }
+  }
+
+  private buildSdkTool(agentCustomTool: AgentCustomToolType) {
+    return tool(agentCustomTool.name, agentCustomTool.description, agentCustomTool.input, (toolInput) => this.executeCustomTool(agentCustomTool, toolInput))
+  }
+
+  /** Erro do handler volta ao modelo como resultado de ferramenta (isError), sem derrubar a execução. */
+  private async executeCustomTool(agentCustomTool: AgentCustomToolType, toolInput: Record<string, unknown>): Promise<CustomToolCallResultType> {
+    try {
+      const toolResult = await agentCustomTool.handle(toolInput)
+      return { content: [{ type: 'text', text: typeof toolResult === 'string' ? toolResult : JSON.stringify(toolResult) }] }
+    } catch (error) {
+      return { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }] }
+    }
+  }
+
+  private buildJsonSchema<Output>(outputSchema: z.ZodType<Output>): Record<string, unknown> {
+    const { $schema: _draft, ...jsonSchema } = z.toJSONSchema(outputSchema)
+    return jsonSchema
+  }
+
+  private buildExecutionResult<Output>(
+    output: Output,
+    resultMessage: SDKResultMessage,
+    agentExecutionEntity: AgentExecutionEntity,
+  ): AgentExecutionResultType<Output> {
+    return {
+      output,
+      executionId: agentExecutionEntity.id,
+      sessionId: resultMessage.session_id,
+      costUsd: resultMessage.total_cost_usd,
+      turns: resultMessage.num_turns,
+      durationMs: resultMessage.duration_ms,
+    }
+  }
+}

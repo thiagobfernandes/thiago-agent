@@ -1,0 +1,245 @@
+import { policies } from '../../../../shared/agent-kit/domain/operation-policy.js'
+import { McpGateway } from './mcp-gateway.service.js'
+import { AgentRoleEnum } from '../../../../shared/agent-kit/domain/agent-role.enum.js'
+import { TaskManager } from './task-manager.service.js'
+import { redactSecretText } from '../../../../shared/application/secret-text.redactor.js'
+import { Injectable } from '@nestjs/common'
+import { UnitOfWorkPort } from '../../../../shared/application/ports/unit-of-work.port.js'
+import { createEnvironment } from '../../../../shared/infrastructure/configuration/environment.configuration.js'
+import { CreateTaskUseCase, TaskOriginEnum } from '../../../tasks/index.js'
+import type { ProjectEntity } from '../../domain/entities/project.entity.js'
+import type { ProjectTaskEntity } from '../../domain/entities/project-task.entity.js'
+import { ProjectExecutionStageEnum as Stage } from '../../domain/enums/project-execution-stage.enum.js'
+import { ProjectTaskStatusEnum as Status } from '../../domain/enums/project-task-status.enum.js'
+import { TaskActivityTypeEnum } from '../../domain/enums/task-activity-type.enum.js'
+import { ProjectBoardPort } from '../../domain/ports/project-board.port.js'
+import { ProjectRepositoryPort } from '../../domain/ports/project.repository.port.js'
+import { ProjectTaskRepositoryPort } from '../../domain/ports/project-task.repository.port.js'
+import { ProjectManagementEnvironmentSchema } from '../../infrastructure/project-management-environment.schema.js'
+import type { RecordProjectExecutionStepDTO } from '../dtos/record-project-execution-step.dto.js'
+import { buildApprovalMessages, buildStageMessages } from './project-execution-message.builder.js'
+import { describeTask } from './project-plan.builder.js'
+import { buildStepComment } from './project-step-comment.builder.js'
+import { ProjectTaskTrackerService } from './project-task-tracker.service.js'
+
+export class CardPendingError extends Error {
+  constructor(readonly movementPending = false) {
+    super('Aguardando confirmação do cartão no Trello')
+  }
+}
+
+const transitions: Partial<Record<Stage, Status>> = {
+  [Stage.PLANNED]: Status.IN_DEVELOPMENT,
+  [Stage.BLOCKED]: Status.BLOCKED,
+  [Stage.DEVELOPED]: Status.IN_REVIEW,
+  [Stage.CHANGES_REQUESTED]: Status.IN_DEVELOPMENT,
+  [Stage.REVIEW_APPROVED]: Status.DOCUMENTATION,
+  [Stage.FAILED]: Status.BLOCKED,
+  [Stage.COMPLETED]: Status.DONE,
+}
+
+@Injectable()
+export class ProjectExecutionService {
+  private readonly config = createEnvironment(ProjectManagementEnvironmentSchema)
+  constructor(
+    private readonly unit: UnitOfWorkPort,
+    private readonly projects: ProjectRepositoryPort,
+    private readonly tasks: ProjectTaskRepositoryPort,
+    private readonly tracker: ProjectTaskTrackerService,
+    private readonly create: CreateTaskUseCase,
+    private readonly board: ProjectBoardPort,
+    private readonly gateway?: McpGateway,
+  ) {}
+
+  async approve(root: ProjectTaskEntity, requesterId: string, explicitCode?: string) {
+    return this.unit.run(async () => {
+      const demand = await this.tasks.lockDemand(root.id)
+      if (
+        root.isDemandRoot &&
+        demand.length &&
+        demand.every((t) => t.operation?.approval && t.projectId === root.projectId && t.status !== Status.AWAITING_APPROVAL)
+      )
+        return 'Aprovação já registrada para ' + root.code + '. Estado atual · ' + (demand.find((t) => t.id === root.id)?.status ?? root.status)
+      if (!root.isDemandRoot || !demand.length || demand.some((t) => t.projectId !== root.projectId || t.status !== Status.AWAITING_APPROVAL))
+        return 'Esse plano não está mais aguardando aprovação.'
+      const project = await this.projects.findOneById(root.projectId)
+      if (demand.some((t) => (t.operation ?? TaskManager.identify(project, describeTask(t, demand))).specific) && explicitCode !== root.code)
+        return 'Essa operação exige autorização específica. Envie “aprovo ' + root.code + '” para o escopo apresentado.'
+      if (!project.isActive || (!project.workspacePath && demand.some((t) => !t.operation || policies[t.operation.category].technical)))
+        return 'Configure o diretório autorizado do projeto antes de aprovar.'
+      if (demand.some((t) => !t.assignedAgent || !project.availableAgents.includes(t.assignedAgent))) return 'Há um agente indisponível neste plano.'
+      for (const task of demand) TaskManager.authorize(project, task, requesterId)
+      await this.tracker.transition(demand, { actor: 'owner', targetStatus: Status.TODO, summary: 'Plano aprovado pelo proprietário no WhatsApp' })
+      for (const task of demand) await this.tracker.recordActivity(task, TaskActivityTypeEnum.APPROVED, 'owner', 'Aprovação explícita de ' + root.code)
+      await this.tracker.enqueueCardComment(root, root.code + ' · Pedido original do proprietário:\n\n' + root.description, 'owner-request')
+      await this.scheduleReady(project, demand, requesterId)
+      const ready = this.board.isEnabled() && project.integrations.trello?.boardId
+      return (
+        'Plano ' +
+        root.code +
+        ' aprovado. ' +
+        (ready ? 'Cada execução aguarda o cartão no Trello e suas dependências.' : 'Execução pendente. Ative e vincule o Trello e rode trello:sync.')
+      )
+    })
+  }
+
+  private async scheduleReady(project: ProjectEntity, demand: ProjectTaskEntity[], requesterId: string) {
+    const done = new Set(demand.filter((t) => t.status === Status.DONE).map((t) => t.id))
+    for (const task of demand) {
+      if (task.status !== Status.TODO || task.executionTaskIds.length || !task.dependsOnTaskIds.every((id) => done.has(id))) continue
+      const execution = await this.create.execute({ request: describeTask(task, demand), origin: TaskOriginEnum.WHATSAPP, requesterId }, 'after-card')
+      task.linkExecution(execution.id)
+      // A aprovação já enfileirou o sync inicial na mesma transação. Dependências liberadas depois exigem nova entrega.
+      if (task.dependsOnTaskIds.length) await this.tracker.saveAndSync(task)
+      else await this.tasks.save(task)
+      await this.tracker.recordActivity(task, TaskActivityTypeEnum.EXECUTION_LINKED, 'project_manager', 'Execução ' + execution.id)
+      await this.tracker.sendMessages(
+        { projectEntity: project, rootTaskEntity: task, executionId: execution.id, dedupePrefix: execution.id + ':assigned' },
+        buildApprovalMessages(task, 1),
+      )
+    }
+  }
+
+  // Antes de QUEUED → RUNNING, inclusive para jobs antigos ou reentregues.
+  async confirmCard(executionId: string, justMoved = false) {
+    const task = await this.tasks.findOneByExecutionTaskId(executionId)
+    if (!task) return undefined
+    const project = await this.projects.findOneById(task.projectId)
+    const ref = task.externalReferences.trello
+    const integration = project.integrations.trello
+    if (
+      !this.config.PROJECT_MANAGEMENT_ENABLED ||
+      !project.isActive ||
+      (!project.workspacePath && (!task.operation || policies[task.operation.category].technical)) ||
+      task.executionTaskIds.at(-1) !== executionId ||
+      ![Status.TODO, Status.IN_DEVELOPMENT, Status.IN_REVIEW, Status.DOCUMENTATION].includes(task.status)
+    )
+      throw new Error('Execução fora do escopo aprovado')
+    if (!task.operation) {
+      // Só planos legados ainda na fila, com aceite verificável e sem efeitos incertos.
+      await this.unit.run(async () => {
+        const demand = await this.tasks.lockDemand(task.demandId)
+        const saved = demand.find((t) => t.id === task.id)
+        if (!saved || saved.status !== Status.TODO || saved.executionTaskIds.at(-1) !== executionId) throw Error('Execução legada requer reconciliação')
+        if (!saved.operation) {
+          if (!(await this.tracker.legacyApproval(saved))) throw Error('Falta evidência da aprovação original')
+          const op = TaskManager.identify(project, describeTask(saved, demand))
+          if (op.specific || op.fetch) throw Error('Operação legada requer aprovação específica')
+          saved.setOperation(op)
+          TaskManager.authorize(project, saved, 'legacy-owner')
+          await this.tasks.save(saved)
+        }
+        task.setOperation(saved.operation!)
+      })
+    }
+    TaskManager.policy(project, task)
+    if (!this.board.isEnabled() || !ref?.cardId || !integration || ref.boardId !== integration.boardId || !integration.listIds[task.status])
+      throw new CardPendingError()
+    if (ref.listId !== integration.listIds[task.status]) throw new CardPendingError(justMoved)
+    const cards = await this.board.listCards(ref.boardId).catch(() => {
+      throw new CardPendingError()
+    })
+    if (!cards.some((c) => c.id === ref.cardId && !c.closed && c.listId === integration.listIds[task.status])) throw new CardPendingError()
+    return ref.cardId
+  }
+
+  async context(executionId: string, confirmedCardId?: string) {
+    const task = await this.tasks.findOneByExecutionTaskId(executionId)
+    if (!task) return
+    const project = await this.projects.findOneById(task.projectId)
+    if (
+      !confirmedCardId ||
+      task.externalReferences.trello?.cardId !== confirmedCardId ||
+      task.externalReferences.trello.boardId !== project.integrations.trello?.boardId ||
+      !this.config.PROJECT_MANAGEMENT_ENABLED ||
+      !project.isActive ||
+      (!project.workspacePath && (!task.operation || policies[task.operation.category].technical)) ||
+      task.executionTaskIds.at(-1) !== executionId ||
+      ![Status.TODO, Status.IN_DEVELOPMENT, Status.IN_REVIEW, Status.DOCUMENTATION].includes(task.status)
+    )
+      throw new Error('Execução fora do escopo aprovado')
+    const policy = TaskManager.policy(project, task)
+    const request = describeTask(task, await this.tasks.findManyByDemand(task.demandId))
+    const budget = project.findSettingNumber('monthlyBudgetUsd') ?? this.config.PROJECT_MONTHLY_BUDGET_USD
+    const now = new Date()
+    if (budget && (await this.tasks.sumCostSince(project.id, new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)))) >= budget)
+      throw new Error('Orçamento mensal esgotado')
+    return {
+      taskCode: task.code,
+      trelloCardId: confirmedCardId,
+      projectId: project.id,
+      projectAgents: project.availableAgents,
+      timeoutMs: this.config.PROJECT_EXECUTION_TIMEOUT_MS,
+      tokenLimit: this.config.PROJECT_TASK_MAX_TOKENS,
+      policy,
+      request,
+      projectTools: {
+        supervisor: this.gateway?.tools(project, AgentRoleEnum.SUPERVISOR),
+        reviewer: this.gateway?.tools(project, AgentRoleEnum.REVIEWER),
+      },
+      workspacePath: project.workspacePath,
+      context: project.knowledgeContext,
+      taskBudget: project.findSettingNumber('taskBudgetUsd') ?? this.config.PROJECT_TASK_BUDGET_USD,
+    }
+  }
+
+  async checkTokens(projectId: string, executionId: string, limit: number) {
+    if (limit && (await this.tasks.usage(projectId, new Date(0), executionId)).tokens >= limit) throw new Error('Orçamento de tokens esgotado')
+  }
+
+  async record(step: RecordProjectExecutionStepDTO, requesterId?: string) {
+    const linked = await this.tasks.findOneByExecutionTaskId(step.executionTaskId)
+    if (!linked) return
+    return this.unit.run(async () => {
+      const demand = await this.tasks.lockDemand(linked.demandId)
+      const current = demand.find((t) => t.id === linked.id)
+      if (!current || current.isClosed || current.status === Status.BLOCKED || current.executionTaskIds.at(-1) !== step.executionTaskId) return
+      const project = await this.projects.findOneById(current.projectId)
+      const target = step.stage === Stage.DEVELOPED && !step.goesToReview ? undefined : transitions[step.stage]
+      if (target && !current.canMoveTo(target)) return
+      const stepKey = [step.executionTaskId, step.stage, step.reviewRound ?? 0].join(':')
+      if ((step.reviewRound !== undefined || step.stage !== Stage.DEVELOPED) && !(await this.tracker.claimStep(current, stepKey))) return false
+      if (step.stage === Stage.COMPLETED || step.stage === Stage.FAILED || step.stage === Stage.BLOCKED || step.stage === Stage.DEVELOPED)
+        await this.tracker.recordActivity(
+          current,
+          step.stage === Stage.COMPLETED
+            ? TaskActivityTypeEnum.COMPLETED
+            : step.stage === Stage.DEVELOPED
+              ? TaskActivityTypeEnum.EXECUTION_LINKED
+              : TaskActivityTypeEnum.FAILED,
+          step.stage,
+          redactSecretText(
+            [stepKey, step.failureReason, step.resultSummary, step.changedFilesCount === undefined ? '' : String(step.changedFilesCount) + ' arquivos']
+              .filter(Boolean)
+              .join(' · '),
+          ).slice(0, 1500),
+        )
+      const reason = step.failureReason ?? 'Aguardando decisão do proprietário'
+      if (step.totalCostUsd || target === Status.DONE) {
+        current.recordResult(target === Status.DONE ? 'Execução concluída no NOUS.' : undefined, step.totalCostUsd)
+        if (target === Status.DONE) current.completeChecklist()
+        if (!target) await this.tasks.save(current)
+      }
+      if (target)
+        await this.tracker.transition([current], {
+          actor: step.stage,
+          summary: target === Status.BLOCKED ? reason : step.stage,
+          targetStatus: target,
+          blockedReason: reason,
+          withoutComment: true,
+        })
+      await this.tracker.enqueueCardComment(current, buildStepComment(current.code, step), stepKey)
+      await this.tracker.sendMessages(
+        {
+          projectEntity: project,
+          rootTaskEntity: current,
+          executionId: step.executionTaskId,
+          dedupePrefix: [step.executionTaskId, step.stage, step.reviewRound ?? 0].join(':'),
+        },
+        buildStageMessages(step),
+      )
+      if (target === Status.DONE && requesterId) await this.scheduleReady(project, demand, requesterId)
+      return true
+    })
+  }
+}

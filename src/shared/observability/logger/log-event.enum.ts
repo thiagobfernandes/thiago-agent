@@ -1,0 +1,70 @@
+export enum LogEventEnum {
+  APPLICATION_LOG = 'app.log',
+
+  HTTP_REQUEST_STARTED = 'http.request.started',
+  HTTP_REQUEST_FINISHED = 'http.request.finished',
+
+  JOB_STARTED = 'job.started',
+  JOB_FINISHED = 'job.finished',
+  JOB_FAILED = 'job.failed',
+
+  WORKFLOW_STARTED = 'workflow.started',
+  WORKFLOW_FINISHED = 'workflow.finished',
+  WORKFLOW_FAILED = 'workflow.failed',
+  TASK_FAILURE_PERSISTENCE_FAILED = 'task.failure_persistence.failed',
+
+  WHATSAPP_QR_RECEIVED = 'whatsapp.qr.received',
+  WHATSAPP_CONNECTION_OPENED = 'whatsapp.connection.opened',
+  WHATSAPP_CONNECTION_CLOSED = 'whatsapp.connection.closed',
+  WHATSAPP_CONNECTION_HANDLER_FAILED = 'whatsapp.connection.handler_failed',
+  WHATSAPP_CONTACT_PHONE_UNKNOWN = 'whatsapp.contact.phone_unknown',
+  WHATSAPP_CONTACT_SAVE_FAILED = 'whatsapp.contact.save_failed',
+  WHATSAPP_SENDER_REJECTED = 'whatsapp.sender.rejected',
+  WHATSAPP_MESSAGE_FAILED = 'whatsapp.message.failed',
+  WHATSAPP_DOCUMENT_REJECTED = 'whatsapp.document.rejected',
+  WHATSAPP_DOCUMENT_RECIPIENT_REJECTED = 'whatsapp.document.recipient_rejected',
+  WHATSAPP_MESSAGE_RECIPIENT_REJECTED = 'whatsapp.message.recipient_rejected',
+  WHATSAPP_STARTUP_ANNOUNCED = 'whatsapp.startup.announced',
+  WHATSAPP_STARTUP_ANNOUNCEMENT_FAILED = 'whatsapp.startup.announcement_failed',
+  WHATSAPP_STARTUP_PHONE_UNCONFIRMED = 'whatsapp.startup.phone_unconfirmed',
+  TASK_NOTIFICATION_FAILED = 'task.notification.failed',
+  TASK_ATTACHMENT_FAILED = 'task.attachment.failed',
+  TASK_MESSAGE_FAILED = 'task.message.failed',
+
+  APPLICATION_RESTART_SCHEDULED = 'application.restart.scheduled',
+  APPLICATION_RESTART_FAILED = 'application.restart.failed',
+
+  DOMAIN_EXCEPTION = 'domain.exception',
+
+  AGENT_EXECUTION_STARTED = 'agent.execution.started',
+  AGENT_SESSION_INITIALIZED = 'agent.session.initialized',
+  AGENT_TOOL_REQUESTED = 'agent.tool.requested',
+  AGENT_API_RETRY = 'agent.api.retry',
+  AGENT_EXECUTION_COMPLETED = 'agent.execution.completed',
+  AGENT_EXECUTION_FAILED = 'agent.execution.failed',
+
+  OUTBOX_TRIGGER_FAILED = 'outbox.trigger.failed',
+  OUTBOX_DELIVERY_FAILED = 'outbox.delivery.failed',
+  OUTBOX_DISPATCHED = 'outbox.dispatched',
+
+  PROJECT_TASK_TRANSITION_IGNORED = 'project.task.transition_ignored',
+  PROJECT_TRACKING_FAILED = 'project.tracking.failed',
+  PROJECT_DEMAND_PLANNED = 'project.demand.planned',
+  PROJECT_DEMAND_APPROVED = 'project.demand.approved',
+  PROJECT_BUDGET_EXCEEDED = 'project.budget.exceeded',
+  PROJECT_REPORT_FAILED = 'project.report.failed',
+  TRELLO_REQUEST_RETRY = 'trello.request.retry',
+  TRELLO_WEBHOOK_REJECTED = 'trello.webhook.rejected',
+  TRELLO_WEBHOOK_RECEIVED = 'trello.webhook.received',
+
+  AGENT_MESSAGE_SKIPPED = 'agent.message.skipped',
+  AGENT_MESSAGE_DELIVERY_FAILED = 'agent.message.delivery_failed',
+  SLACK_REQUEST_RETRY = 'slack.request.retry',
+  SLACK_SOCKET_CONNECTED = 'slack.socket.connected',
+  SLACK_SOCKET_CLOSED = 'slack.socket.closed',
+  SLACK_EVENT_REJECTED = 'slack.event.rejected',
+  SLACK_EVENT_FAILED = 'slack.event.failed',
+
+  AFTER_COMMIT_FAILED = 'transaction.after_commit.failed',
+  TELEMETRY_PERSISTENCE_FAILED = 'telemetry.persistence.failed',
+}

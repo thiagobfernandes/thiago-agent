@@ -1,0 +1,34 @@
+import { Module } from '@nestjs/common'
+import { AgentKitModule } from '../../shared/agent-kit/agent-kit.module.js'
+import { KnowledgeModule } from '../knowledge/index.js'
+import { ConversationalAgent } from './conversational/conversational.agent.js'
+import { DeveloperAgent } from './developer/developer.agent.js'
+import { DocumentationAgent } from './documentation/documentation.agent.js'
+import { FinalizerAgent } from './finalizer/finalizer.agent.js'
+import { LearningPathArchitectAgent } from './learning-path-architect/learning-path-architect.agent.js'
+import { LibraryAgentKnowledgeAdapter } from './knowledge/library-agent-knowledge.adapter.js'
+import { MastersAdvisorAgent } from './masters-advisor/masters-advisor.agent.js'
+import { ProjectManagerAgent } from './project-manager/project-manager.agent.js'
+import { ReviewerAgent } from './reviewer/reviewer.agent.js'
+import { StudyGuideAgent } from './study-guide/study-guide.agent.js'
+import { SupervisorAgent } from './supervisor/supervisor.agent.js'
+
+const agents = [
+  ConversationalAgent,
+  SupervisorAgent,
+  DeveloperAgent,
+  ReviewerAgent,
+  DocumentationAgent,
+  FinalizerAgent,
+  LearningPathArchitectAgent,
+  StudyGuideAgent,
+  MastersAdvisorAgent,
+  ProjectManagerAgent,
+]
+
+@Module({
+  imports: [AgentKitModule.register({ imports: [KnowledgeModule], agentKnowledgeAdapter: LibraryAgentKnowledgeAdapter })],
+  providers: agents,
+  exports: agents,
+})
+export class AgentsModule {}

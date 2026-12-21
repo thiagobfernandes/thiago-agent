@@ -1,0 +1,125 @@
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { tmpdir, homedir } from 'node:os'
+import path from 'node:path'
+import { z } from 'zod'
+import type { AgentDefinitionType } from '../domain/agent-definition.type.js'
+import { EMPTY_TOKEN_USAGE } from '../domain/agent-execution-metrics.type.js'
+import { buildExternalMcpServers } from './agent-mcp-servers.factory.js'
+import type { AgentMcpServersEnvironmentType } from './agent-mcp-servers-environment.schema.js'
+import { CodexRpcError, openCodexServer } from './codex-app-server.js'
+import { makeCodexTools } from './codex-tools.js'
+
+type LocalRun = {
+  prompt:string; instructions:string; workspace:string; skillsRoot:string; home?:string; model?:string; sessionId?:string
+  mcpEnvironment:AgentMcpServersEnvironmentType
+  onSession:(id:string,model:string)=>Promise<void>; onTool:(name:string)=>Promise<void>
+}
+const quota = z.object({
+  ordinaryUsageAllowed:z.boolean().nullish(),
+  rateLimits:z.object({rateLimitReachedType:z.string().nullish(),spendControlReached:z.boolean().nullish()}).optional(),
+})
+const messageItem=z.object({type:z.literal('agentMessage'),text:z.string(),phase:z.string().nullish()})
+const usage=z.object({tokenUsage:z.object({last:z.object({inputTokens:z.number(),cachedInputTokens:z.number(),outputTokens:z.number(),cacheWriteInputTokens:z.number().optional()})})})
+
+function mcpConfig(definition:AgentDefinitionType<unknown>,settings:AgentMcpServersEnvironmentType,env:NodeJS.ProcessEnv, inherited:Record<string,unknown>) {
+  const servers:Record<string,unknown>=Object.fromEntries(Object.keys(inherited).map(name=>[name,{enabled:false}]))
+  for(const [name,config] of Object.entries(buildExternalMcpServers(definition.mcpServers??[],settings))){
+    const id='thiago_agent_'+name
+    if(id in inherited) throw new Error('Reserved Codex MCP server name already exists: '+id)
+    const common={enabled:true,enabled_tools:definition.mcpServers?.find(s=>s.server===name)?.tools,default_tools_approval_mode:'approve'}
+    if(config.type==='http'){
+      const headers:Record<string,string>={}
+      for(const [header,value] of Object.entries(config.headers??{})){
+        const variable='THIAGO_MCP_'+name+'_'+header.replace(/-/g,'_')
+        env[variable]=value; headers[header]=variable
+      }
+      servers[id]={...common,url:config.url,env_http_headers:headers}
+    } else if (!config.type || config.type==='stdio') {
+      Object.assign(env,config.env)
+      servers[id]={...common,command:config.command,args:config.args,env_vars:Object.keys(config.env??{})}
+    }
+  }
+  return servers
+}
+
+export async function runLocalCodex<Output>(definition:AgentDefinitionType<Output>,run:LocalRun){
+  const workspace=await realpath(run.workspace)
+  const env:NodeJS.ProcessEnv={HOME:homedir(), PATH:process.env.PATH, CODEX_HOME:run.home??process.env.CODEX_HOME, XDG_RUNTIME_DIR:process.env.XDG_RUNTIME_DIR}
+  const tools=makeCodexTools(definition,workspace,run.skillsRoot)
+  // Resolve secret header / stdio environment references before starting the child.
+  const configured=mcpConfig(definition,run.mcpEnvironment,env,{})
+  const cwd=await mkdtemp(path.join(tmpdir(),'thiago-codex-'))
+  const server=openCodexServer(env,cwd)
+  try {
+    await server.request('initialize',{clientInfo:{name:'thiago_agent',version:'1'},capabilities:{experimentalApi:true}})
+    server.send({method:'initialized'})
+    const limits=await server.request('account/rateLimits/read',{}).catch((error:unknown)=>{
+      if(error instanceof CodexRpcError) return {}
+      throw error
+    })
+    const snapshot=quota.parse(limits)
+    if(snapshot.ordinaryUsageAllowed===false || (snapshot.ordinaryUsageAllowed!==true && (snapshot.rateLimits?.rateLimitReachedType || snapshot.rateLimits?.spendControlReached))) throw new Error('Codex usage limit reached')
+    const {config}=z.object({config:z.object({mcp_servers:z.record(z.string(),z.unknown()).nullish()})}).parse(await server.request('config/read',{includeLayers:false,cwd}))
+    const inherited=config.mcp_servers??{}
+    if(Object.keys(configured).some(name=>name in inherited)) throw new Error('Reserved Codex MCP name is already configured')
+    const mcp_servers={...Object.fromEntries(Object.keys(inherited).map(name=>[name,{enabled:false}])),...configured}
+    const web=definition.allowedTools.includes('WebSearch')
+    const common={
+      cwd, runtimeWorkspaceRoots:[], sandbox:'read-only', approvalPolicy:'never',modelProvider:'openai',model:run.model,
+      developerInstructions:run.instructions,config:{mcp_servers,web_search:web?'live':'disabled',project_doc_max_bytes:0},
+    }
+    const started=run.sessionId
+      ? await server.request('thread/resume',{...common,threadId:run.sessionId})
+      : await server.request('thread/start',{...common,environments:[],selectedCapabilityRoots:[],dynamicTools:Array.from(tools.values(),t=>t.spec)})
+    const {thread,model}=z.object({thread:z.object({id:z.string()}),model:z.string()}).parse(started)
+    const sessionId='codex:'+thread.id
+    await run.onSession(sessionId,model)
+    const schema=definition.outputSchema && z.toJSONSchema(definition.outputSchema)
+    await server.request('turn/start',{threadId:thread.id,environments:[],input:[{type:'text',text:run.prompt,text_elements:[]}], outputSchema:schema})
+    let answer:string|undefined
+    let turns=0
+    const tokenUsage={...EMPTY_TOKEN_USAGE}
+    for(;;){
+      const msg=await server.next()
+      const params=msg.params??{}
+      if(msg.id!==undefined && msg.method){
+        if(msg.method!=='item/tool/call' || params.threadId!==thread.id){
+          server.send({id:msg.id,error:{code:-32601,message:'Request not authorized by worker'}})
+          continue
+        }
+        const name=String(params.tool)
+        const tool=tools.get(name)
+        let text='Tool not declared for this role',success=false
+        if(tool){
+          await run.onTool(name)
+          try { const result=await tool.call(params.arguments); text=typeof result==='string'?result:JSON.stringify(result);success=true }
+          catch(error){ text=error instanceof Error?error.message:'Tool failed' }
+        }
+        server.send({id:msg.id,result:{success,contentItems:[{type:'inputText',text:text.slice(0,100000)}]}})
+        continue
+      }
+      if(params.threadId!==thread.id) continue
+      if(msg.method==='thread/tokenUsage/updated'){
+        const {last}=usage.parse(params).tokenUsage
+        tokenUsage.inputTokens+=Math.max(0,last.inputTokens-last.cachedInputTokens)
+        tokenUsage.cacheReadInputTokens+=last.cachedInputTokens
+        tokenUsage.cacheCreationInputTokens+=last.cacheWriteInputTokens??0
+        tokenUsage.outputTokens+=last.outputTokens
+        if(++turns>definition.maxTurns) throw new Error('Codex reached the agent turn limit')
+      }
+      if(msg.method==='item/completed'){
+        const parsed=messageItem.safeParse(params.item)
+        if(parsed.success && parsed.data.phase!=='commentary') answer=parsed.data.text
+        const mcp=z.object({type:z.literal('mcpToolCall'),tool:z.string()}).safeParse(params.item)
+        if(mcp.success) await run.onTool(mcp.data.tool)
+      }
+      if(msg.method==='turn/completed'){
+        const turn=z.object({status:z.string(),error:z.object({message:z.string()}).nullish()}).parse(params.turn)
+        if(turn.status!=='completed') throw new Error(turn.error?.message??'Codex turn '+turn.status)
+        if(answer===undefined) throw new Error('Codex returned no final answer')
+        const output=definition.outputSchema? definition.outputSchema.parse(JSON.parse(answer)):answer as Output
+        return {output,sessionId,turns:Math.max(1,turns),tokenUsage}
+      }
+    }
+  } finally {server.close();await rm(cwd,{recursive:true,force:true})}
+}

@@ -1,0 +1,38 @@
+[
+  {
+    "name": "Contexty",
+    "slug": "contexty",
+    "taskPrefix": "CTX",
+    "category": "personal",
+    "account": "personal"
+  },
+  {
+    "name": "Orbita",
+    "slug": "orbita",
+    "taskPrefix": "KRO",
+    "category": "professional",
+    "account": "work",
+    "repositories": ["orbita-api", "orbita-docs", "orbita-front"]
+  },
+  {
+    "name": "Nimbus",
+    "slug": "nimbus",
+    "taskPrefix": "SKY",
+    "category": "professional",
+    "account": "work"
+  },
+  {
+    "name": "tbfernandes",
+    "slug": "tbfernandes",
+    "taskPrefix": "TBF",
+    "category": "personal",
+    "account": "personal"
+  },
+  {
+    "name": "NOUS",
+    "slug": "nous",
+    "taskPrefix": "NOUS",
+    "category": "personal",
+    "account": "personal"
+  }
+]

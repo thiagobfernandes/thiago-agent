@@ -1,0 +1,124 @@
+# NOUS · Arquitetura operacional
+
+## O que muda no fluxo
+
+O caso de referência é uma auditoria de orbita-api, orbita-docs e orbita-front. Os três nomes pertencem ao mesmo projeto. O plano identifica o escopo antes da fila técnica. O aceite do proprietário libera a preparação do cartão e o worker verifica o vínculo antes de entregar a etapa ao agente.
+
+A implementação reaproveita Atlas, as transações TypeORM, a caixa de saída transacional, o adaptador do Trello e o grafo LangGraph. O backend decide projeto, permissões, conta e transições. As instruções em knowledge/global orientam o comportamento e a comunicação.
+
+## Projeto e permissões
+
+[ProjectResolver](../src/modules/project-management/application/services/project-resolver.service.ts) reúne PostgreSQL e catálogo local. Reconhece o nome, slug, prefixo, UUID, aliases, URL, diretório, repositórios e vínculo MCP. O contexto inclui o plano pendente e até quatro mensagens recentes do solicitante. Respostas como “continue” dispensam consulta remota. O diretório do worker só é usado como último recurso na entrada da fila.
+
+O cadastro do banco prevalece por slug. O catálogo local pode registrar um projeto ativo ausente sob demanda. Uma pausa no banco é preservada. Um resultado exclusivo do MCP precisa de vínculo local para receber permissões. Use aliases e repositories no [catálogo](../projects.example.json). Para atualizar cadastros existentes, revise e importe o catálogo local pelo fluxo de [gestão de projetos](gestao-projetos.md). O diretório de um projeto com vários clones deve conter as pastas cadastradas.
+
+| Categoria                 | Cartão      | Limite da etapa                                                                     |
+| ------------------------- | ----------- | ----------------------------------------------------------------------------------- |
+| Conversação               | Dispensado  | Resposta pessoal                                                                    |
+| Consulta                  | Dispensado  | Leitura e relatórios locais ou MCP conforme permissão                               |
+| Pesquisa simples          | Dispensado  | Fontes públicas                                                                     |
+| Gestão de projetos        | Obrigatório | Gestão do cartão e planejamento. Registro simples de cartão pode ocorrer sem modelo |
+| Auditoria de repositórios | Obrigatório | Leitura e Git restrito aos clones indicados                                         |
+| Desenvolvimento           | Obrigatório | Edição no workspace e scripts declarados                                            |
+| Revisão técnica           | Obrigatório | Leitura                                                                             |
+| Documentação              | Obrigatório | Escrita de Markdown                                                                 |
+| Infraestrutura            | Obrigatório | Mudanças locais dentro do escopo                                                    |
+| Prospecção                | Obrigatório | Pesquisa pública, sem envio automático                                              |
+
+A classificação de linguagem natural usa padrões em português. Um pedido ambíguo pode precisar de esclarecimento. A [política](../src/shared/agent-kit/application/services/policy-engine.ts) verifica o agente e o vínculo da execução antes de liberar ferramentas. A [seleção de conta](../src/shared/agent-kit/application/services/account-router.ts) exige projeto profissional, conta work, slug exato em AGENT_WORK_PROJECTS e etapa técnica aprovada. O padrão inclui orbita, nimbus e acme. A lista vazia desabilita o uso profissional. Os modelos usam AGENT_ECONOMY_MODEL, AGENT_STANDARD_MODEL opcional e ANTHROPIC_MODEL.
+
+O planejamento de projetos profissionais e a entrega confidencial usam processamento local. Operações gerenciais privadas sem tratamento local e prospecção confidencial ficam bloqueadas. Uma conta de trabalho sem diretório configurado falha. O caminho opcional de contingência por cota exige um perfil Codex profissional separado. Consulte o [mapa de acesso aos 33 contratos MCP](tbfernandes-tools.md).
+
+## Aprovação e recuperação
+
+O [Task Manager](../src/modules/project-management/application/services/task-manager.service.ts) identifica pedidos iguais no mesmo projeto e cartão de origem. O Atlas repete a verificação sob bloqueio de linha antes de reservar códigos. A deduplicação compara texto normalizado e demandas abertas. Paráfrases podem gerar propostas diferentes.
+
+O aceite vincula o proprietário por identificador resumido, horário, projeto, conta, diretório, repositórios, agentes, dependências, critérios, conteúdo e referências já existentes. Alterações materiais invalidam o vínculo. Operações sensíveis exigem o código explícito do plano. A autorização não concede ferramentas adicionais. Uma proposta legada aceita imediatamente pode ser reaproveitada preservando o texto. Uma execução legada já enfileirada exige histórico de aprovação e passa por restrições adicionais.
+
+O Trello recebe os cartões após aprovação. Um cartão ausente, arquivado ou no quadro errado impede a execução. O worker volta a verificar uma movimentação recém-solicitada após dois segundos. Falhas persistentes usam espera crescente. A caixa de saída mantém entregas obrigatórias pendentes com intervalo máximo de 15 minutos. A sincronização relê o estado atual e usa marcadores, versões e chaves de idempotência.
+
+A [migração 2026122000004](../src/modules/project-management/infrastructure/persistence/migrations/2026122000004-OperationalPolicy.ts) acrescenta project_tasks.operation e workflow_steps. O [diário](../src/modules/orchestration/application/workflows/workflow-journal.ts) salva resultados por execução, etapa e rodada. Na reentrega pelo BullMQ, o grafo recompõe as etapas concluídas. Uma escrita iniciada sem confirmação exige reconciliação humana. A retomada depende da reentrega do job. O diário contém resultados internos e precisa das mesmas proteções de acesso e retenção do banco.
+
+## Validação e pendências em 21/12/2026
+
+- A suíte completa passou com 529 testes em 55 arquivos antes do ajuste final de latência. Depois do ajuste, passaram 47 testes direcionados de projeto, execução e fila, incluindo a nova verificação de tempo.
+- O build, a análise estática e a inicialização em ambiente isolado passaram. A auditoria Git foi verificada com um clone temporário local. A atualização de um origin real continua sem validação.
+- O catálogo MCP foi conferido localmente. A leitura de dados do serviço, as contas reais, a migração e o fluxo com PostgreSQL, Redis, Trello e canais externos continuam sem homologação. O ambiente restringiu o acesso ao PostgreSQL com EPERM e não resolveu o DNS do Trello.
+- As sete atividades [NOUS-OPS-01 a NOUS-OPS-07](nous-operacoes-trello.json) ficaram pendentes de registro remoto. Nenhum ID real foi confirmado. A verificação em memória reutilizou os sete cartões na segunda passagem. O [comando de reconciliação](../scripts/nous-operacoes-trello.mjs) consulta apenas o quadro NOUS do workspace configurado. Após o build, npm run trello:operacoes faz a prévia e npm run trello:operacoes -- --apply registra os itens ausentes em revisão. O comando interrompe a operação em caso de ambiguidade e preserva cartões existentes.
+- Nenhum deploy, push ou alteração de esquema em banco real foi efetuado.
+
+## Arquivos adicionados ou alterados
+
+- `.env.example`
+- `CLAUDE.md`
+- `docs/arquitetura-operacional.md`
+- `docs/arquitetura.md`
+- `docs/estado-arquitetura-nous.md`
+- `docs/gestao-projetos.md`
+- `docs/nous-operacoes-trello.json`
+- `docs/tbfernandes-tools.md`
+- `knowledge/global/behavior.md`
+- `knowledge/global/communication.md`
+- `knowledge/global/security.md`
+- `knowledge/project-management/kanban.md`
+- `package.json`
+- `projects.example.json`
+- `projects.local.json`
+- `scripts/nous-operacoes-trello.mjs`
+- `src/modules/agents/learning-path-architect/learning-path-architect.definition.ts`
+- `src/modules/agents/study-guide/study-guide.definition.ts`
+- `src/modules/conversations/application/use-cases/handle-conversation-message.use-case.ts`
+- `src/modules/orchestration/application/dtos/execute-task.dto.ts`
+- `src/modules/orchestration/application/dtos/task-execution-output.dto.ts`
+- `src/modules/orchestration/application/use-cases/execute-task.use-case.spec.ts`
+- `src/modules/orchestration/application/use-cases/execute-task.use-case.ts`
+- `src/modules/orchestration/application/workflows/task-execution.workflow.spec.ts`
+- `src/modules/orchestration/application/workflows/task-execution.workflow.ts`
+- `src/modules/orchestration/application/workflows/workflow-journal.ts`
+- `src/modules/orchestration/infrastructure/orchestration-environment.schema.ts`
+- `src/modules/orchestration/infrastructure/queue/task-execution.processor.spec.ts`
+- `src/modules/orchestration/infrastructure/queue/task-execution.processor.ts`
+- `src/modules/orchestration/infrastructure/workflow-step.orm-entity.ts`
+- `src/modules/orchestration/orchestration.module.ts`
+- `src/modules/project-management/application/services/atlas.service.ts`
+- `src/modules/project-management/application/services/mcp-gateway.service.ts`
+- `src/modules/project-management/application/services/project-card.builder.ts`
+- `src/modules/project-management/application/services/project-execution-message.builder.ts`
+- `src/modules/project-management/application/services/project-execution.service.ts`
+- `src/modules/project-management/application/services/project-management.spec.ts`
+- `src/modules/project-management/application/services/project-resolver.service.ts`
+- `src/modules/project-management/application/services/project-snapshot.builder.ts`
+- `src/modules/project-management/application/services/project-task-tracker.service.ts`
+- `src/modules/project-management/application/services/task-manager.service.ts`
+- `src/modules/project-management/application/services/tbfernandes-task.outbox-handler.ts`
+- `src/modules/project-management/application/services/trello-card.outbox-handler.ts`
+- `src/modules/project-management/domain/entities/project-task.entity.ts`
+- `src/modules/project-management/domain/entities/project.entity.ts`
+- `src/modules/project-management/domain/ports/project-catalog.port.ts`
+- `src/modules/project-management/domain/ports/project.repository.port.ts`
+- `src/modules/project-management/domain/ports/strategic-tracker.port.ts`
+- `src/modules/project-management/infrastructure/local-project-catalog.ts`
+- `src/modules/project-management/infrastructure/nous.cli.ts`
+- `src/modules/project-management/infrastructure/persistence/migrations/2026122000004-OperationalPolicy.ts`
+- `src/modules/project-management/infrastructure/persistence/project-task.orm-entity.ts`
+- `src/modules/project-management/infrastructure/persistence/project.typeorm.repository.ts`
+- `src/modules/project-management/infrastructure/project-catalog.ts`
+- `src/modules/project-management/infrastructure/tbfernandes.adapter.ts`
+- `src/modules/project-management/project-management.module.ts`
+- `src/modules/tasks/application/use-cases/create-task.use-case.ts`
+- `src/shared/agent-kit/application/services/account-router.ts`
+- `src/shared/agent-kit/application/services/operation-policy.spec.ts`
+- `src/shared/agent-kit/application/services/policy-engine.ts`
+- `src/shared/agent-kit/domain/agent-mcp-server.ts`
+- `src/shared/agent-kit/domain/operation-policy.ts`
+- `src/shared/agent-kit/infrastructure/anthropic-environment.schema.ts`
+- `src/shared/agent-kit/infrastructure/claude-agent-sdk.runtime.spec.ts`
+- `src/shared/agent-kit/infrastructure/claude-agent-sdk.runtime.ts`
+- `src/shared/agent-kit/infrastructure/codex-tools.ts`
+- `src/shared/agent-kit/infrastructure/repository-audit.tool.spec.ts`
+- `src/shared/agent-kit/infrastructure/repository-audit.tool.ts`
+- `src/shared/agent-kit/infrastructure/secret-file.hook.ts`
+- `src/shared/application/secret-text.redactor.ts`
+- `src/shared/observability/context/correlation-context.ts`
+- `src/shared/outbox/application/services/outbox-dispatcher.service.spec.ts`
+- `src/shared/outbox/application/services/outbox-dispatcher.service.ts`

@@ -1,0 +1,343 @@
+import { TransientStepError, UncertainStepError } from '../workflows/workflow-journal.js'
+import { classifyRequest, policies } from '../../../../shared/agent-kit/domain/operation-policy.js'
+import { CardPendingError, AtlasService, ProjectExecutionService, ProjectExecutionStageEnum as Stage } from '../../../project-management/index.js'
+import { ExecutionTrackEnum } from '../../../agents/index.js'
+import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
+import { Injectable, Logger } from '@nestjs/common'
+import { AgentAccountEnum } from '../../../../shared/agent-kit/domain/agent-account.enum.js'
+import type { WorkflowStepType } from '../../../../shared/agent-kit/application/workflow/base.workflow.js'
+import { UnitOfWorkPort } from '../../../../shared/application/ports/unit-of-work.port.js'
+import { UseCasePort } from '../../../../shared/application/ports/use-case.port.js'
+import { ExceptionStatusEnum } from '../../../../shared/domain/enums/exception-status.enum.js'
+import { DomainException } from '../../../../shared/domain/exceptions/domain.exception.js'
+import { LogEventEnum } from '../../../../shared/observability/logger/log-event.enum.js'
+import type { DeveloperAttachmentType, DeveloperMessageType } from '../../../agents/index.js'
+import { FindTaskByIdUseCase, TaskStatusEnum, CompleteTaskUseCase, FailTaskUseCase, StartTaskUseCase } from '../../../tasks/index.js'
+import type { TaskOutputDTO } from '../../../tasks/index.js'
+import { TaskNotifierPort } from '../../domain/ports/task-notifier.port.js'
+import { ExecuteTaskDTO } from '../dtos/execute-task.dto.js'
+import { TaskExecutionOutputDTO } from '../dtos/task-execution-output.dto.js'
+import { MAX_REVIEW_ROUNDS, TaskExecutionWorkflow } from '../workflows/task-execution.workflow.js'
+import type { TaskExecutionStateType } from '../workflows/task-execution.state.js'
+import { buildTaskProgressText } from '../workflows/task-progress-message.builder.js'
+
+const UNKNOWN_FAILURE_REASON = 'unknown error'
+
+@Injectable()
+export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecutionOutputDTO> {
+  private readonly logger = new Logger(ExecuteTaskUseCase.name)
+
+  constructor(
+    private readonly taskExecutionWorkflow: TaskExecutionWorkflow,
+    private readonly startTaskUseCase: StartTaskUseCase,
+    private readonly completeTaskUseCase: CompleteTaskUseCase,
+    private readonly failTaskUseCase: FailTaskUseCase,
+    private readonly taskNotifier: TaskNotifierPort,
+    private readonly projects?: ProjectExecutionService,
+    private readonly unit?: UnitOfWorkPort,
+    private readonly atlas?: AtlasService,
+    private readonly findTask?: FindTaskByIdUseCase,
+  ) {}
+
+  async execute(executeTaskDTO: ExecuteTaskDTO): Promise<TaskExecutionOutputDTO> {
+    this.validateRequest(executeTaskDTO)
+    const current = await this.findTask?.execute(executeTaskDTO.taskId)
+    if (current && [TaskStatusEnum.COMPLETED, TaskStatusEnum.FAILED].includes(current.status))
+      return TaskExecutionOutputDTO.stored(current.id, current.result ?? current.failureReason ?? '', current.totalCostUsd, current.reviewApproved)
+    let confirmedCardId: string | undefined
+    try {
+      confirmedCardId = await this.projects?.confirmCard(executeTaskDTO.taskId)
+    } catch (error) {
+      if (!(error instanceof CardPendingError) && current) {
+        await this.projects?.record({
+          executionTaskId: current.id,
+          stage: Stage.BLOCKED,
+          failureReason: 'Verifique o escopo autorizado e a configuração do projeto.',
+        })
+      }
+      throw error
+    }
+    const taskOutputDTO = current?.status === TaskStatusEnum.RUNNING ? current : await this.startTaskUseCase.execute(executeTaskDTO.taskId)
+    try {
+      if (current?.status === TaskStatusEnum.RUNNING && !confirmedCardId) throw new UncertainStepError()
+      if (
+        !confirmedCardId &&
+        this.atlas &&
+        !policies[classifyRequest(taskOutputDTO.request)].card &&
+        (await this.atlas.privateContext())(taskOutputDTO.request)
+      )
+        throw Error('Dados restritos exigem contexto de projeto autorizado')
+      if (!confirmedCardId && this.atlas && policies[classifyRequest(taskOutputDTO.request)].card) {
+        const result = TaskExecutionOutputDTO.stored(
+          taskOutputDTO.id,
+          await this.atlas.proposeDevelopment(taskOutputDTO.request, taskOutputDTO.id, executeTaskDTO.workspacePath),
+        )
+        await this.completeTask(result)
+        await this.notifyRequesterSafely(taskOutputDTO, result.finalMessage)
+        return result
+      }
+      const taskExecutionOutputDTO = await this.runWorkflow(taskOutputDTO, executeTaskDTO, confirmedCardId, current?.status === TaskStatusEnum.RUNNING)
+
+      await this.notifyRequesterSafely(taskOutputDTO, taskExecutionOutputDTO.finalMessage)
+      await this.sendMessagesSafely(taskOutputDTO, taskExecutionOutputDTO.messages)
+      await this.sendAttachmentsSafely(taskOutputDTO, taskExecutionOutputDTO.attachments)
+      return taskExecutionOutputDTO
+    } catch (error) {
+      if (error instanceof CardPendingError || (error instanceof TransientStepError && (executeTaskDTO.retryCount ?? 0) < 3)) throw error
+      await this.failTaskSafely(taskOutputDTO.id, error)
+      await this.projects?.record({
+        executionTaskId: taskOutputDTO.id,
+        stage: Stage.FAILED,
+        failureReason: error instanceof UncertainStepError ? error.message : 'Falha durante a execução',
+      })
+      await this.notifyRequesterSafely(taskOutputDTO, TASK_FAILED_TEXT)
+      throw error
+    }
+  }
+
+  private validateRequest(executeTaskDTO: ExecuteTaskDTO): void {
+    if (!executeTaskDTO.workspacePath.trim()) {
+      throw new DomainException('execute-task', 'invalid payload', 'workspace path is required', ExceptionStatusEnum.BAD_REQUEST)
+    }
+  }
+
+  private async runWorkflow(
+    taskOutputDTO: TaskOutputDTO,
+    executeTaskDTO: ExecuteTaskDTO,
+    confirmedCardId?: string,
+    resuming = false,
+  ): Promise<TaskExecutionOutputDTO> {
+    const startedAt = Date.now()
+    const project = await this.projects?.context(taskOutputDTO.id, confirmedCardId)
+    if (confirmedCardId && !project) throw Error('Vínculo de execução perdido')
+    if (project && !resuming) {
+      await this.projects?.record({ executionTaskId: taskOutputDTO.id, stage: Stage.STARTED })
+      await this.notifyRequesterSafely(taskOutputDTO, '[' + project.taskCode + '] Cartão confirmado no Trello. Execução iniciada no NOUS.')
+    }
+    let track: ExecutionTrackEnum | undefined
+    let round = 0
+    let spent = 0
+    const account = AgentAccountEnum.PERSONAL
+    this.logger.log({ event: LogEventEnum.WORKFLOW_STARTED, message: 'task execution workflow started' })
+    const taskExecutionState = await CorrelationContext.run(
+      {
+        taskId: taskOutputDTO.id,
+        projectId: project?.projectId,
+        projectAgents: project?.projectAgents,
+        projectTools: project?.projectTools,
+        policy: project?.policy,
+        trelloCardId: project?.trelloCardId,
+      },
+      () =>
+        this.taskExecutionWorkflow.run(
+          {
+            trelloCardId: project?.trelloCardId,
+            taskId: taskOutputDTO.id,
+            request: [project?.request ?? taskOutputDTO.request, project?.context].filter(Boolean).join('\n'),
+            workspacePath: project?.workspacePath ?? executeTaskDTO.workspacePath,
+            account,
+          },
+          taskOutputDTO.id,
+          async (workflowStep) => {
+            let freshStep: boolean | undefined
+            if (project) {
+              if (project.timeoutMs && Date.now() - startedAt >= project.timeoutMs) throw new Error('Tempo de execução esgotado')
+              await this.projects?.checkTokens(project.projectId, taskOutputDTO.id, project.tokenLimit)
+              const update = workflowStep.stateUpdate
+              spent += update.totalCostUsd ?? 0
+              if (project.taskBudget && spent > project.taskBudget) throw new Error('Orçamento da tarefa esgotado')
+              const executionTaskId = taskOutputDTO.id
+              if (update.executionPlan) {
+                track = update.executionPlan.track
+                const count = update.executionPlan.blockingQuestions.length
+                const recorded = await this.projects?.record({
+                  executionTaskId,
+                  stage: count ? Stage.BLOCKED : update.questionRounds ? Stage.ANSWER : Stage.PLANNED,
+                  resultSummary: count
+                    ? update.executionPlan.blockingQuestions.join('\n')
+                    : [update.executionPlan.summary, ...(update.questionRounds ? update.executionPlan.steps.map((step) => step.detail) : [])].join('\n'),
+                  blockingQuestionsCount: count,
+                  totalCostUsd: count ? spent : undefined,
+                  details: count ? undefined : update.executionPlan.steps.map((planStep) => planStep.title + ' — ' + planStep.detail),
+                })
+                freshStep = recorded === true
+                if (!count && project.policy && recorded !== false) await this.projects?.confirmCard(executionTaskId, recorded === true)
+              } else if (update.developerReport) {
+                const changedFilesCount = update.developerReport.changedFiles.length
+                const goesToReview = changedFilesCount > 0 || (track !== ExecutionTrackEnum.RESEARCH && track !== ExecutionTrackEnum.TEXT_DELIVERY)
+                freshStep =
+                  (await this.projects?.record({
+                    executionTaskId,
+                    stage: update.developerReport.technicalQuestion ? Stage.QUESTION : Stage.DEVELOPED,
+                    reviewRound: round,
+                    resultSummary: update.developerReport.technicalQuestion ?? update.developerReport.summary,
+                    changedFilesCount,
+                    changedFiles: update.developerReport.changedFiles,
+                    goesToReview,
+                  })) === true
+              } else if (update.reviewVerdict) {
+                round = update.reviewRounds ?? round + 1
+                // A reprovação final é registrada com o encerramento, sem pedir outra correção.
+                if (update.reviewVerdict.approved || round < MAX_REVIEW_ROUNDS) {
+                  const recorded = await this.projects?.record({
+                    executionTaskId,
+                    stage: update.reviewVerdict.approved ? Stage.REVIEW_APPROVED : Stage.CHANGES_REQUESTED,
+                    reviewRound: round,
+                    reviewIssuesCount: update.reviewVerdict.issues.length,
+                    details: update.reviewVerdict.issues.map((issue) => (issue.file ? issue.file + ': ' : '') + issue.detail),
+                  })
+                  freshStep = recorded === true
+                  if (project.policy && recorded !== false) await this.projects?.confirmCard(executionTaskId, recorded === true)
+                }
+              } else if (update.documentationReport)
+                freshStep =
+                  (await this.projects?.record({
+                    executionTaskId,
+                    stage: Stage.DOCUMENTED,
+                    resultSummary: update.documentationReport.summary,
+                    changedFiles: update.documentationReport.updatedFiles,
+                  })) === true
+            }
+            // Na retomada, as etapas já registradas voltam do diário; só a etapa nova gera aviso.
+            if (!resuming || freshStep) await this.notifyProgress(taskOutputDTO, workflowStep, project?.taskCode)
+          },
+        ),
+    )
+    const taskExecutionOutputDTO = TaskExecutionOutputDTO.fromState(taskExecutionState)
+    if (
+      !project &&
+      this.atlas &&
+      taskExecutionState.executionPlan?.track === ExecutionTrackEnum.DEVELOPMENT &&
+      !taskExecutionState.developerReport &&
+      taskExecutionState.needsProjectPlan
+    ) {
+      taskExecutionOutputDTO.finalMessage = await this.atlas.proposeDevelopment(taskOutputDTO.request, taskOutputDTO.id)
+    }
+    if (project) {
+      taskExecutionOutputDTO.finalMessage = '[' + project.taskCode + '] ' + taskExecutionOutputDTO.finalMessage
+      taskExecutionOutputDTO.messages = []
+      taskExecutionOutputDTO.attachments = taskExecutionOutputDTO.attachments.filter((attachment) => !attachment.recipientPhone)
+    }
+    const finish = async () => {
+      await this.completeTask(taskExecutionOutputDTO)
+      if (project && !taskExecutionOutputDTO.awaitingAnswers) {
+        const rejected = taskExecutionOutputDTO.reviewApproved === false
+        await this.projects?.record(
+          {
+            executionTaskId: taskOutputDTO.id,
+            stage: rejected ? Stage.FAILED : Stage.COMPLETED,
+            resultSummary: rejected ? undefined : taskExecutionOutputDTO.finalMessage,
+            details: rejected ? taskExecutionOutputDTO.openReviewIssues.map((issue) => issue.detail) : undefined,
+            reviewRoundsExhausted: rejected,
+            reviewIssuesCount: taskExecutionOutputDTO.openReviewIssues.length,
+            totalCostUsd: taskExecutionOutputDTO.totalCostUsd,
+            failureReason: rejected ? 'Limite de revisões atingido com pendências' : undefined,
+          },
+          taskOutputDTO.requesterId,
+        )
+      }
+    }
+    if (this.unit) await this.unit.run(finish)
+    else await finish()
+    this.logWorkflowFinished(taskExecutionOutputDTO, Date.now() - startedAt)
+    return taskExecutionOutputDTO
+  }
+
+  private async notifyProgress(taskOutputDTO: TaskOutputDTO, workflowStep: WorkflowStepType<TaskExecutionStateType>, taskCode?: string): Promise<void> {
+    const progressText = buildTaskProgressText(workflowStep)
+    if (!progressText) return
+    await this.notifyRequesterSafely(taskOutputDTO, taskCode ? '[' + taskCode + '] ' + progressText : progressText)
+  }
+
+  private logWorkflowFinished(taskExecutionOutputDTO: TaskExecutionOutputDTO, durationMs: number): void {
+    this.logger.log({
+      event: LogEventEnum.WORKFLOW_FINISHED,
+      durationMs,
+      awaitingAnswers: taskExecutionOutputDTO.awaitingAnswers,
+      reviewApproved: taskExecutionOutputDTO.reviewApproved,
+      reviewRounds: taskExecutionOutputDTO.reviewRounds,
+      totalCostUsd: taskExecutionOutputDTO.totalCostUsd,
+    })
+  }
+
+  private async completeTask(taskExecutionOutputDTO: TaskExecutionOutputDTO): Promise<void> {
+    await this.completeTaskUseCase.execute({
+      taskId: taskExecutionOutputDTO.taskId,
+      result: taskExecutionOutputDTO.finalMessage,
+      reviewApproved: taskExecutionOutputDTO.reviewApproved,
+      totalCostUsd: taskExecutionOutputDTO.totalCostUsd,
+    })
+  }
+
+  // Falhar ao marcar FAILED não pode esconder o erro original, que é o que o chamador precisa ver.
+  private async failTaskSafely(taskId: string, error: unknown): Promise<void> {
+    this.logger.error({ event: LogEventEnum.WORKFLOW_FAILED, error })
+    try {
+      await this.failTaskUseCase.execute({ taskId, failureReason: extractFailureReason(error) })
+    } catch (failTaskError) {
+      this.logger.error({ event: LogEventEnum.TASK_FAILURE_PERSISTENCE_FAILED, error: failTaskError })
+    }
+  }
+
+  // A task já está gravada como concluída ou falha: um problema no canal de resposta não muda esse resultado.
+  private async notifyRequesterSafely(taskOutputDTO: TaskOutputDTO, text: string): Promise<void> {
+    try {
+      await this.taskNotifier.notify({ taskId: taskOutputDTO.id, origin: taskOutputDTO.origin, requesterId: taskOutputDTO.requesterId, text })
+    } catch (error) {
+      this.logger.error({ event: LogEventEnum.TASK_NOTIFICATION_FAILED, error })
+    }
+  }
+
+  // Sequencial para os textos chegarem na ordem da lista, antes dos anexos.
+  private async sendMessagesSafely(taskOutputDTO: TaskOutputDTO, developerMessages: DeveloperMessageType[]): Promise<void> {
+    for (const developerMessage of developerMessages) {
+      await this.sendMessageSafely(taskOutputDTO, developerMessage)
+    }
+  }
+
+  // A falha de um texto não pode impedir os próximos, os anexos nem mudar o resultado da task, que já está concluída.
+  private async sendMessageSafely(taskOutputDTO: TaskOutputDTO, developerMessage: DeveloperMessageType): Promise<void> {
+    try {
+      await this.taskNotifier.notifyMessage({
+        taskId: taskOutputDTO.id,
+        origin: taskOutputDTO.origin,
+        requesterId: taskOutputDTO.requesterId,
+        recipientPhone: developerMessage.recipientPhone,
+        text: developerMessage.text,
+      })
+    } catch (error) {
+      this.logger.error({ event: LogEventEnum.TASK_MESSAGE_FAILED, error })
+    }
+  }
+
+  // Sequencial para os PDFs chegarem na ordem da lista.
+  private async sendAttachmentsSafely(taskOutputDTO: TaskOutputDTO, developerAttachments: DeveloperAttachmentType[]): Promise<void> {
+    for (const developerAttachment of developerAttachments) {
+      await this.sendAttachmentSafely(taskOutputDTO, developerAttachment)
+    }
+  }
+
+  // A falha de um anexo não pode impedir os próximos nem mudar o resultado da task, que já está concluída.
+  private async sendAttachmentSafely(taskOutputDTO: TaskOutputDTO, developerAttachment: DeveloperAttachmentType): Promise<void> {
+    try {
+      await this.taskNotifier.notifyDocument({
+        taskId: taskOutputDTO.id,
+        origin: taskOutputDTO.origin,
+        requesterId: taskOutputDTO.requesterId,
+        filePath: developerAttachment.path,
+        fileName: developerAttachment.fileName,
+        caption: developerAttachment.caption,
+        recipientPhone: developerAttachment.recipientPhone,
+      })
+    } catch (error) {
+      this.logger.error({ event: LogEventEnum.TASK_ATTACHMENT_FAILED, error })
+    }
+  }
+}
+
+function extractFailureReason(error: unknown): string {
+  return error instanceof Error ? error.message : UNKNOWN_FAILURE_REASON
+}
+
+// O motivo técnico fica só na task (GET /tasks/:taskId): a mensagem ao solicitante não expõe detalhes internos.
+const TASK_FAILED_TEXT = 'Poxa, deu um problema no meio do caminho e não consegui terminar o que combinamos. Quer que eu tente de novo?'

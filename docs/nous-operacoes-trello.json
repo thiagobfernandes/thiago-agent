@@ -1,0 +1,44 @@
+[
+  {
+    "ref": "NOUS-OPS-01",
+    "title": "Resolver projetos e repositórios pelo contexto",
+    "acceptance": "Reconhecer vários repositórios do mesmo projeto, usar identificadores e fontes locais e MCP sem promover projeto pausado.",
+    "evidence": "project-resolver.service.ts e project-snapshot.builder.ts"
+  },
+  {
+    "ref": "NOUS-OPS-02",
+    "title": "Classificar operações e escolher a conta por etapa",
+    "acceptance": "Aplicar dez categorias e restringir Claude de trabalho a projetos e etapas técnicas autorizadas.",
+    "evidence": "operation-policy.ts e account-router.ts"
+  },
+  {
+    "ref": "NOUS-OPS-03",
+    "title": "Vincular autorização, escopo e permissões de ferramentas",
+    "acceptance": "Reutilizar aprovação válida e impedir uso em escopo divergente ou sem autorização.",
+    "evidence": "policy-engine.ts e task-manager.service.ts"
+  },
+  {
+    "ref": "NOUS-OPS-04",
+    "title": "Centralizar tarefas, cartões e evidências",
+    "acceptance": "Deduplicar demandas, confirmar o cartão antes da execução e registrar resultados e bloqueios.",
+    "evidence": "project-execution.service.ts e trello-card.outbox-handler.ts"
+  },
+  {
+    "ref": "NOUS-OPS-05",
+    "title": "Restringir o MCP TBFernandes por responsabilidade",
+    "acceptance": "Mapear os 33 contratos e expor somente leituras autorizadas e gravações de integração controladas.",
+    "evidence": "mcp-gateway.service.ts e docs/tbfernandes-tools.md"
+  },
+  {
+    "ref": "NOUS-OPS-06",
+    "title": "Persistir e recuperar execuções interrompidas",
+    "acceptance": "Retomar etapas salvas, reconciliar entregas e impedir repetição automática de efeitos incertos.",
+    "evidence": "workflow-journal.ts e migration 2026122000004"
+  },
+  {
+    "ref": "NOUS-OPS-07",
+    "title": "Atualizar diretrizes e validar fluxos do NOUS",
+    "acceptance": "Conferir cenários de regressão, segurança, indisponibilidade e documentar limitações.",
+    "evidence": "knowledge/global e docs/arquitetura-operacional.md"
+  }
+]

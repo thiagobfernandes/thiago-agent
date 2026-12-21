@@ -1,0 +1,64 @@
+import { AgentAccountEnum as Account } from '../../domain/agent-account.enum.js'
+import { AgentRoleEnum as Role } from '../../domain/agent-role.enum.js'
+import { Operation as Op, policies, classifyRequest, requiresSpecificApproval, type ExecutionPolicy } from '../../domain/operation-policy.js'
+import { AgentPermissionModeEnum } from '../../domain/agent-permission-mode.enum.js'
+import { AgentToolPresets } from '../../domain/agent-tool.js'
+import { routeAccount } from './account-router.js'
+import { applyPolicy } from './policy-engine.js'
+
+const settings = { AGENT_WORK_PROJECTS: 'orbita,nimbus', ANTHROPIC_MODEL: 'large', AGENT_STANDARD_MODEL: 'medium', AGENT_ECONOMY_MODEL: 'small' }
+const policy: ExecutionPolicy = {
+  slug: 'orbita',
+  operation: Op.Audit,
+  professional: true,
+  approved: true,
+  confidential: true,
+  complexity: 'medium',
+  repositories: ['orbita-api'],
+}
+const context = { projectId: 'p', taskId: 't', trelloCardId: 'c', projectAgents: ['developer'], policy }
+const def = {
+  role: Role.DEVELOPER,
+  name: 'dev',
+  systemPrompt: '',
+  maxTurns: 4,
+  permissionMode: AgentPermissionModeEnum.DONT_ASK,
+  allowedTools: AgentToolPresets.CODE_WRITE,
+}
+
+it.each([
+  ['Olá!', Op.Conversation, false],
+  ['Como está o deploy do Orbita?', Op.Query, false],
+  ['Pesquise referências sobre design', Op.Research, false],
+  ['Organize a sprint no Trello', Op.Management, true],
+  ['Git fetch nos três repos e compare origin/main sem deploy', Op.Audit, true],
+  ['Corrija o backend', Op.Development, true],
+  ['Revise o código', Op.Review, true],
+  ['Atualize a documentação', Op.Documentation, true],
+  ['Configure a infraestrutura', Op.Infrastructure, true],
+  ['Prospecte leads locais', Op.Prospecting, true],
+] as const)('classifies %s before granting tools', (text, op, card) => {
+  expect(classifyRequest(text)).toBe(op)
+  expect(policies[op].card).toBe(card)
+})
+
+it('routes each stage and never infers work permissions from a name', () => {
+  expect(routeAccount(Role.SUPERVISOR, policy, settings)).toEqual({ account: Account.WORK, model: 'medium' })
+  expect(routeAccount(Role.REVIEWER, policy, settings)).toEqual({ account: Account.WORK, model: 'large' })
+  expect(routeAccount(Role.FINALIZER, { ...policy, confidential: false }, settings)).toEqual({ account: Account.PERSONAL, model: 'small' })
+  expect(routeAccount(Role.PROJECT_MANAGER, undefined, settings).account).toBe(Account.PERSONAL)
+  expect(routeAccount(Role.DEVELOPER, { ...policy, professional: false, confidential: false }, settings).account).toBe(Account.PERSONAL)
+  expect(() => routeAccount(Role.DEVELOPER, { ...policy, slug: 'orbita-copy' }, settings)).toThrow('lista')
+  expect(() => routeAccount(Role.DEVELOPER, { ...policy, approved: false }, settings)).toThrow('aprovação')
+  expect(() => routeAccount(Role.DEVELOPER, { ...policy, operation: Op.Management }, settings)).toThrow('confidenciais')
+})
+it('denies writes outside the current task and removes audit write permissions', () => {
+  expect(() => applyPolicy(def, context, 'other')).toThrow('cartão')
+  expect(() => applyPolicy(def, { ...context, projectAgents: [] }, 't')).toThrow('Agente')
+  const tools = applyPolicy(def, context, 't').allowedTools
+  expect(tools).toContain('Read(./**)')
+  expect(tools.some((t) => /Edit|Write|Bash|Web/.test(t))).toBe(false)
+  expect(applyPolicy(def, { ...context, policy: { ...policy, operation: Op.Documentation } }, 't').allowedTools).toContain('Edit(./**/*.md)')
+  expect(requiresSpecificApproval('publique em produção')).toBe(true)
+  expect(requiresSpecificApproval('implemente sem deploy')).toBe(false)
+})

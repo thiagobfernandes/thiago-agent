@@ -1,0 +1,47 @@
+{
+  "api-and-interface-design": {
+    "origin": "https://github.com/addyosmani/agent-skills/tree/57d90c8b288b6d87787e6451f24af6e095ef4488/skills/api-and-interface-design",
+    "version": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "license": "MIT",
+    "mode": "original",
+    "sha256": "91b026fb496b392642980c399685ff2e686672899a0456c71cac59e5c5d1f9cd"
+  },
+  "code-simplification": {
+    "origin": "https://github.com/addyosmani/agent-skills/tree/57d90c8b288b6d87787e6451f24af6e095ef4488/skills/code-simplification",
+    "version": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "license": "MIT",
+    "mode": "original",
+    "sha256": "374e657e47c0f1043a54fb2bb345d3a3fd9496f7636b895014035dbe81a7522b"
+  },
+  "documentation-and-adrs": {
+    "origin": "https://github.com/addyosmani/agent-skills/tree/57d90c8b288b6d87787e6451f24af6e095ef4488/skills/documentation-and-adrs",
+    "version": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "license": "MIT",
+    "mode": "adapted",
+    "changes": "Retirado o script de git que detecta documento desatualizado: o Documentation Agent não tem Bash.",
+    "sha256": "ec01236f57e90ee49b464cc66120e44085cf310abf3e7b916ba39657372c4e0f"
+  },
+  "owasp-security": {
+    "origin": "https://github.com/agamm/claude-code-owasp/tree/1ae29cb22518560e3625d77f2ae64f61647d9201/.claude/skills/owasp-security",
+    "version": "1ae29cb22518560e3625d77f2ae64f61647d9201",
+    "license": "MIT",
+    "mode": "original",
+    "sha256": "14784a2cc99a6356f9575b1ddfeb5a21a16c51330427ec009329779199275b14"
+  },
+  "systematic-debugging": {
+    "origin": "https://github.com/obra/superpowers/tree/522986dabe61efd8bee711a6ffe30df679cf6195/skills/systematic-debugging",
+    "version": "522986dabe61efd8bee711a6ffe30df679cf6195",
+    "license": "MIT",
+    "mode": "adapted",
+    "changes": "Retirados a conversa com o parceiro humano e o exemplo .ts de outro projeto; referências a outras skills do pacote ajustadas.",
+    "sha256": "0788d9f0008b1c4d8e9347522f367a9c5950bd4ad1cf8706f7f0696c23f52e0e"
+  },
+  "test-driven-development": {
+    "origin": "https://github.com/obra/superpowers/tree/522986dabe61efd8bee711a6ffe30df679cf6195/skills/test-driven-development",
+    "version": "522986dabe61efd8bee711a6ffe30df679cf6195",
+    "license": "MIT",
+    "mode": "adapted",
+    "changes": "Descrição limitada a projetos com testes; a regra de apagar código vale só para o que foi escrito na própria task; exceções vão para o resumo em vez de pedir aprovação.",
+    "sha256": "57b10c8c7c2cee0f0375f043b43042d7155c57fa403502d21d9150000ac29f9e"
+  }
+}
