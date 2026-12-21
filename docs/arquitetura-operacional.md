@@ -39,6 +39,16 @@ O Trello recebe os cartões após aprovação. Um cartão ausente, arquivado ou 
 
 A [migração 2026122000004](../src/modules/project-management/infrastructure/persistence/migrations/2026122000004-OperationalPolicy.ts) acrescenta project_tasks.operation e workflow_steps. O [diário](../src/modules/orchestration/application/workflows/workflow-journal.ts) salva resultados por execução, etapa e rodada. Na reentrega pelo BullMQ, o grafo recompõe as etapas concluídas. Uma escrita iniciada sem confirmação exige reconciliação humana. A retomada depende da reentrega do job. O diário contém resultados internos e precisa das mesmas proteções de acesso e retenção do banco.
 
+### Falhas e retomada
+
+A [migração 2026122100000](../src/modules/project-management/infrastructure/persistence/migrations/2026122100000-TaskFailures.ts) cria `task_failures`, o histórico de falhas por execução: etapa (`node_key`), tipo, ação tomada, mensagem mascarada e quando foi resolvida.
+
+- **Etapa que falha com o processo vivo** sai do diário (a reserva é apagada) e roda de novo na próxima tentativa; as concluídas voltam do diário. Saída que parece credencial é mascarada antes de ir para o diário, em vez de descartar a etapa.
+- **Retentativa automática** ([classificador](../src/modules/orchestration/application/services/task-failure.classifier.ts)): saída fora do formato, integração fora do ar e erro do agente repetem sozinhos até 2 vezes (1 min e 5 min), só em execução com cartão confirmado (com diário). A task continua RUNNING e o dono recebe um aviso.
+- **Fica com o dono**: escopo/configuração, etapa interrompida por queda do app (pode ter deixado efeito) e revisão esgotada. O cartão vai para Bloqueado e a mensagem diz como retomar.
+- **Retomada** (`retoma NOUS-003`, `tenta de novo a NOUS-003`, só o dono): a **mesma** execução volta para a fila (`RequeueTaskUseCase`, FAILED ou concluída com revisão reprovada → QUEUED), o cartão volta para Desenvolvimento e o workflow continua pelo diário. Reservas sem resultado são liberadas. Se a revisão tinha esgotado, a conclusão sai do diário e o loop ganha mais `MAX_REVIEW_ROUNDS` rodadas. Tarefa esperando resposta às perguntas do plano não é retomada: segue pelo fluxo de perguntas.
+- Uso do modelo esgotado continua sendo pausa (não falha), como antes.
+
 ## Validação e pendências em 21/12/2026
 
 - A suíte completa passou com 529 testes em 55 arquivos antes do ajuste final de latência. Depois do ajuste, passaram 47 testes direcionados de projeto, execução e fila, incluindo a nova verificação de tempo.

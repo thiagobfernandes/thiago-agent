@@ -14,6 +14,8 @@ export const TaskExecutionState = Annotation.Root({
   reviewVerdict: Annotation<ReviewVerdictType | undefined>(),
   questionRounds: Annotation<number>({ reducer: (_current, next) => next, default: () => 0 }),
   reviewRounds: Annotation<number>({ reducer: (_current, next) => next, default: () => 0 }),
+  // Retomada de uma revisão esgotada ganha novas rodadas a partir das que já aconteceram.
+  reviewRoundLimit: Annotation<number | undefined>(),
   documentationReport: Annotation<DocumentationReportType | undefined>(),
   learningRoadmapReport: Annotation<LearningRoadmapReportType | undefined>(),
   finalMessage: Annotation<string>(),

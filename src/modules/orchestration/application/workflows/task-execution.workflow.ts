@@ -285,7 +285,7 @@ function routeAfterDevelopment(state: TaskExecutionStateType): TaskExecutionNode
 
 function routeAfterReview(state: TaskExecutionStateType): TaskExecutionNodeEnum {
   if (isReviewApproved(state)) return TaskExecutionNodeEnum.DOCUMENTATION
-  if (state.reviewRounds >= MAX_REVIEW_ROUNDS) return TaskExecutionNodeEnum.FINALIZER
+  if (state.reviewRounds >= (state.reviewRoundLimit ?? MAX_REVIEW_ROUNDS)) return TaskExecutionNodeEnum.FINALIZER
   return TaskExecutionNodeEnum.DEVELOPER
 }
 

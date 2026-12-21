@@ -6,7 +6,7 @@ import { CreateTaskUseCase } from './create-task.use-case.js'
 it('persists managed work without dispatching it and preserves immediate intake for classification', async () => {
   const unit = { run: async (fn: () => Promise<unknown>) => fn(), afterCommit: async (fn: () => Promise<void>) => fn() }
   const repository = { save: vi.fn(async (value) => value) }
-  const queue = { enqueue: vi.fn() }
+  const queue = { enqueue: vi.fn(), enqueueResume: vi.fn() }
   const create = new CreateTaskUseCase(unit as UnitOfWorkPort, repository as unknown as TaskRepositoryPort, queue)
   const input = { origin: TaskOriginEnum.API, request: 'Contexty' }
   await create.execute(input, 'after-card')

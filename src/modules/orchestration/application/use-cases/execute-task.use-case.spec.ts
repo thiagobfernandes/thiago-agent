@@ -10,6 +10,14 @@ import type { TaskExecutionStateType } from '../workflows/task-execution.state.j
 import type { TaskExecutionWorkflow } from '../workflows/task-execution.workflow.js'
 import { ExecuteTaskUseCase } from './execute-task.use-case.js'
 import { AgentUsageLimitError } from '../../../../shared/agent-kit/domain/agent-usage-limit.error.js'
+import { ExceptionStatusEnum } from '../../../../shared/domain/enums/exception-status.enum.js'
+import { DomainException } from '../../../../shared/domain/exceptions/domain.exception.js'
+import { TaskFailureActionEnum } from '../../domain/enums/task-failure-action.enum.js'
+import { TaskFailureKindEnum } from '../../domain/enums/task-failure-kind.enum.js'
+import { MAX_AUTOMATIC_RETRIES } from '../builders/task-failure-message.builder.js'
+import { TaskRetryScheduledError } from '../errors/task-retry-scheduled.error.js'
+import type { TaskFailureLogService } from '../services/task-failure-log.service.js'
+import type { WorkflowJournal } from '../workflows/workflow-journal.js'
 
 const FINAL_MESSAGE = 'Pronto, o PDF está saindo aí.'
 
@@ -46,6 +54,7 @@ function buildFinalState(attachments?: DeveloperAttachmentType[], messages?: Dev
     questionRounds: 0,
     reviewVerdict: { approved: true, issues: [] },
     reviewRounds: 1,
+    reviewRoundLimit: undefined,
     documentationReport: undefined,
     learningRoadmapReport: undefined,
     finalMessage: FINAL_MESSAGE,
@@ -302,4 +311,98 @@ it('should pause instead of failing and warn once with the resume time when the 
   expect(texts.filter((text) => text.includes('limite de uso'))).toEqual([
     '[NOUS-002] Bati no limite de uso do modelo no meio da tarefa. Ela ficou pausada, sem perder o que já foi feito, e eu retomo sozinho de onde parou às 17:01 do dia 21/12.',
   ])
+})
+
+function buildRecoveryScenario(failureLogOverrides: Partial<Record<'countAutomaticRetries' | 'countByKind' | 'countAll', number>> = {}) {
+  const projects = {
+    confirmCard: vi.fn().mockResolvedValue('card'),
+    context: vi.fn().mockResolvedValue({ taskCode: 'NOUS-003', trelloCardId: 'card', workspacePath: '/tmp/workspace' }),
+    record: vi.fn(async () => true),
+    checkTokens: vi.fn(),
+  }
+  const { taskNotifier, taskExecutionWorkflow, startTaskUseCase, failTaskUseCase } = buildExecuteTaskUseCase(
+    undefined,
+    undefined,
+    projects as unknown as ProjectExecutionService,
+  )
+  const completeTaskUseCase = { execute: vi.fn(async () => buildTaskOutputDTO()) }
+  const findTask = { execute: vi.fn(async () => buildTaskOutputDTO()) }
+  const journal = { releaseUnfinished: vi.fn(), reopenReview: vi.fn() }
+  const failureLog = {
+    record: vi.fn(),
+    resolveAll: vi.fn(),
+    countAutomaticRetries: vi.fn(async () => failureLogOverrides.countAutomaticRetries ?? 0),
+    countByKind: vi.fn(async () => failureLogOverrides.countByKind ?? 0),
+    countAll: vi.fn(async () => failureLogOverrides.countAll ?? 0),
+  }
+  const executeTaskUseCase = new ExecuteTaskUseCase(
+    taskExecutionWorkflow as unknown as TaskExecutionWorkflow,
+    startTaskUseCase as unknown as StartTaskUseCase,
+    completeTaskUseCase as unknown as CompleteTaskUseCase,
+    failTaskUseCase as unknown as FailTaskUseCase,
+    taskNotifier,
+    projects as unknown as ProjectExecutionService,
+    undefined,
+    undefined,
+    findTask as unknown as FindTaskByIdUseCase,
+    journal as unknown as WorkflowJournal,
+    failureLog as unknown as TaskFailureLogService,
+  )
+  const texts = () => taskNotifier.notify.mock.calls.map(([notification]) => notification.text)
+  return { executeTaskUseCase, taskExecutionWorkflow, failTaskUseCase, projects, journal, failureLog, texts }
+}
+
+const invalidOutputError = new DomainException('run-agent-developer', 'invalid structured output', 'result: required', ExceptionStatusEnum.INTERNAL)
+
+it('should schedule an automatic retry without failing the task when an agent returns an invalid output', async () => {
+  const { executeTaskUseCase, taskExecutionWorkflow, failTaskUseCase, projects, failureLog, texts } = buildRecoveryScenario()
+  taskExecutionWorkflow.run.mockRejectedValue(invalidOutputError)
+
+  const error = await executeTaskUseCase.execute(executeTaskDTO).catch((caught: unknown) => caught)
+
+  expect(error).toBeInstanceOf(TaskRetryScheduledError)
+  expect((error as TaskRetryScheduledError).delayMs).toBe(60_000)
+  expect(failTaskUseCase.execute).not.toHaveBeenCalled()
+  expect(projects.record).not.toHaveBeenCalledWith(expect.objectContaining({ stage: 'failed' }))
+  expect(failureLog.record).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: TaskFailureKindEnum.INVALID_OUTPUT, action: TaskFailureActionEnum.AUTO_RETRY }),
+  )
+  expect(texts().at(-1)).toContain('tentativa 1 de 2')
+})
+
+it('should block the task and tell the owner how to resume after the automatic retries run out', async () => {
+  const { executeTaskUseCase, taskExecutionWorkflow, failTaskUseCase, projects, failureLog, texts } = buildRecoveryScenario({
+    countAutomaticRetries: MAX_AUTOMATIC_RETRIES,
+    countAll: 2,
+  })
+  taskExecutionWorkflow.run.mockRejectedValue(invalidOutputError)
+
+  await expect(executeTaskUseCase.execute(executeTaskDTO)).rejects.toBe(invalidOutputError)
+
+  expect(failTaskUseCase.execute).toHaveBeenCalled()
+  expect(failureLog.record).toHaveBeenCalledWith(expect.objectContaining({ action: TaskFailureActionEnum.AWAITING_OWNER }))
+  expect(projects.record).toHaveBeenCalledWith(expect.objectContaining({ stage: 'failed', attempt: 2 }))
+  expect(texts().at(-1)).toContain('manda "retoma NOUS-003"')
+})
+
+it('should not retry on its own a failure of scope or configuration', async () => {
+  const { executeTaskUseCase, taskExecutionWorkflow, failureLog } = buildRecoveryScenario()
+  taskExecutionWorkflow.run.mockRejectedValue(new Error('Execução fora do escopo aprovado'))
+
+  await expect(executeTaskUseCase.execute(executeTaskDTO)).rejects.toThrow('fora do escopo')
+
+  expect(failureLog.record).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: TaskFailureKindEnum.CONFIGURATION, action: TaskFailureActionEnum.AWAITING_OWNER }),
+  )
+})
+
+it('should release unfinished steps, reopen the review and grant new review rounds when the owner resumes', async () => {
+  const { executeTaskUseCase, taskExecutionWorkflow, journal, texts } = buildRecoveryScenario({ countByKind: 1 })
+
+  await executeTaskUseCase.execute({ ...executeTaskDTO, resumeRequested: true, reopenReview: true })
+
+  expect(journal.releaseUnfinished).toHaveBeenCalledWith('task-1')
+  expect(journal.reopenReview).toHaveBeenCalledWith('task-1')
+  expect(taskExecutionWorkflow.run).toHaveBeenCalledWith(expect.objectContaining({ reviewRoundLimit: 6 }), 'task-1', expect.any(Function))
+  expect(texts()).toContain('[NOUS-003] Retomando a correção das pendências da revisão. As etapas já concluídas não rodam de novo.')
 })
