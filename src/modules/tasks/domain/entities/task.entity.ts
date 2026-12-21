@@ -105,6 +105,22 @@ export class TaskEntity extends BaseEntity<TaskPropsType> {
     this.finish()
   }
 
+  // Retomada pedida pelo dono: falhou, ou terminou com a revisão reprovada. O diário de etapas guarda o que já foi feito.
+  requeue(): void {
+    const reviewRejected = this.props.status === TaskStatusEnum.COMPLETED && this.props.reviewApproved === false
+    if (this.props.status !== TaskStatusEnum.FAILED && !reviewRejected) {
+      throw new DomainException('requeue-task', 'invalid status', `task ${this.props.id} is ${this.props.status}`, ExceptionStatusEnum.CONFLICT)
+    }
+    this.props.status = TaskStatusEnum.QUEUED
+    this.props.failureReason = undefined
+    this.props.finishedAt = undefined
+    this.touch()
+  }
+
+  get isReviewRejected(): boolean {
+    return this.props.status === TaskStatusEnum.COMPLETED && this.props.reviewApproved === false
+  }
+
   private validateTransition(operation: string, allowedStatuses: TaskStatusEnum[]): void {
     if (!allowedStatuses.includes(this.props.status)) {
       throw new DomainException(operation, 'invalid status', `task ${this.props.id} is ${this.props.status}`, ExceptionStatusEnum.CONFLICT)

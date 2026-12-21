@@ -123,7 +123,8 @@ function setup() {
   const messages = { execute: vi.fn(), findMany: vi.fn() }
   const tracker = new ProjectTaskTrackerService(mock(tasks), mock(activities), mock(outbox), mock(messages))
   const create = { execute: vi.fn(async () => ({ id: crypto.randomUUID() })) }
-  const executions = new ProjectExecutionService(mock(unit), mock(projects), mock(tasks), tracker, mock(create), board)
+  const requeue = { execute: vi.fn() }
+  const executions = new ProjectExecutionService(mock(unit), mock(projects), mock(tasks), tracker, mock(create), board, undefined, undefined, mock(requeue))
   const agent = { execute: vi.fn(async () => ({ output: { projectSlug: 'contexty', tasks: [plan, second] } })) }
   const mentions = new AgentMentionSubscriptionService()
   const gateway = new McpGateway(mock({ read: async () => [] }))
@@ -147,7 +148,25 @@ function setup() {
   const events = new TrelloEventService(mock(unit), mock(projects), mock(tasks), mock(activities), mock(outbox))
   const registry = new OutboxHandlerRegistry()
   new TrelloCardOutboxHandler(registry, board, mock(projects), mock(tasks), mock(outbox), mock(activities)).onModuleInit()
-  return { atlas, board, provision, project, projects, registry, tasks, rows, events, activities, agent, create, executions, outbox, messages, mentions }
+  return {
+    atlas,
+    board,
+    provision,
+    project,
+    projects,
+    registry,
+    tasks,
+    rows,
+    events,
+    activities,
+    agent,
+    create,
+    executions,
+    outbox,
+    messages,
+    mentions,
+    requeue,
+  }
 }
 beforeEach(() => {
   vi.stubEnv('PROJECT_MANAGEMENT_ENABLED', 'true').stubEnv('AGENT_PROJECT_MANAGER_ENABLED', 'true')
@@ -328,6 +347,35 @@ it('escalates a final rejection and keeps dependent work on hold', async () => {
   expect(next.executionTaskIds).toHaveLength(0)
   expect(create.execute).toHaveBeenCalledTimes(1)
   expect(messages.execute).toHaveBeenCalledWith(expect.objectContaining({ type: 'ESCALATION', recipientAgentId: 'conversational', requiresResponse: true }))
+})
+
+it('resumes the same execution of a blocked task when the owner asks, without creating another task', async () => {
+  const { atlas, rows, executions, create, requeue } = setup()
+  await atlas.handle('Atlas planeje login Contexty', 'plan', 'owner')
+  await atlas.handle('aprovo CTX-001', 'approval', 'owner')
+  const [first] = [...rows.values()]
+  const executionTaskId = first.executionTaskIds[0]
+  await executions.record({ executionTaskId, stage: Stage.PLANNED })
+  await executions.record({ executionTaskId, stage: Stage.FAILED, failureReason: 'Falha durante a execução' }, 'owner')
+  expect(first.status).toBe(Status.BLOCKED)
+
+  expect(await atlas.handle('tenta de novo a CTX-001 aí', 'resume', 'owner')).toContain('CTX-001 retomada')
+
+  expect(requeue.execute).toHaveBeenCalledWith(executionTaskId)
+  expect(first.status).toBe(Status.IN_DEVELOPMENT)
+  expect(first.executionTaskIds).toEqual([executionTaskId])
+  expect(create.execute).toHaveBeenCalledTimes(1)
+})
+
+it('refuses to resume a task that is not blocked or comes from someone other than the owner', async () => {
+  const { atlas, requeue } = setup()
+  await atlas.handle('Atlas planeje login Contexty', 'plan', 'owner')
+  await atlas.handle('aprovo CTX-001', 'approval', 'owner')
+
+  expect(await atlas.handle('retoma CTX-001', undefined, 'outra-pessoa')).toContain('somente para o proprietário')
+  expect(await atlas.handle('retoma CTX-001', 'resume', 'owner')).toContain('não está bloqueada')
+  expect((await atlas.handle('retomou a CTX-001?', 'resume', 'owner')) ?? '').not.toContain('retomada')
+  expect(requeue.execute).not.toHaveBeenCalled()
 })
 
 it('discovers a sole workspace but stops before writing if the selection is ambiguous', async () => {

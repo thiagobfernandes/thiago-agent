@@ -1,4 +1,4 @@
-import { TransientStepError, UncertainStepError } from '../workflows/workflow-journal.js'
+import { TransientStepError, UncertainStepError, WorkflowJournal, findFailedNode } from '../workflows/workflow-journal.js'
 import { classifyRequest, policies } from '../../../../shared/agent-kit/domain/operation-policy.js'
 import { CardPendingError, AtlasService, ProjectExecutionService, ProjectExecutionStageEnum as Stage } from '../../../project-management/index.js'
 import { ExecutionTrackEnum } from '../../../agents/index.js'
@@ -22,6 +22,20 @@ import { TaskExecutionOutputDTO } from '../dtos/task-execution-output.dto.js'
 import { MAX_REVIEW_ROUNDS, TaskExecutionWorkflow } from '../workflows/task-execution.workflow.js'
 import type { TaskExecutionStateType } from '../workflows/task-execution.state.js'
 import { buildTaskProgressText } from '../workflows/task-progress-message.builder.js'
+import { TaskFailureActionEnum } from '../../domain/enums/task-failure-action.enum.js'
+import { TaskFailureKindEnum } from '../../domain/enums/task-failure-kind.enum.js'
+import { TaskRetryScheduledError } from '../errors/task-retry-scheduled.error.js'
+import {
+  MAX_AUTOMATIC_RETRIES,
+  buildAutomaticRetryDelay,
+  buildAutomaticRetryText,
+  buildAwaitingOwnerText,
+  buildResumeStartedText,
+} from '../builders/task-failure-message.builder.js'
+import { TaskFailureLogService } from '../services/task-failure-log.service.js'
+import { AUTO_RETRYABLE_FAILURES, classifyTaskFailure, describeTaskFailure } from '../services/task-failure.classifier.js'
+
+type RunWorkflowOptionsType = { confirmedCardId?: string; resuming: boolean; attempt: number; reviewRoundLimit: number }
 
 const UNKNOWN_FAILURE_REASON = 'unknown error'
 
@@ -39,6 +53,8 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
     private readonly unit?: UnitOfWorkPort,
     private readonly atlas?: AtlasService,
     private readonly findTask?: FindTaskByIdUseCase,
+    private readonly journal?: WorkflowJournal,
+    private readonly failureLog?: TaskFailureLogService,
   ) {}
 
   async execute(executeTaskDTO: ExecuteTaskDTO): Promise<TaskExecutionOutputDTO> {
@@ -60,6 +76,7 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
       throw error
     }
     const taskOutputDTO = current?.status === TaskStatusEnum.RUNNING ? current : await this.startTaskUseCase.execute(executeTaskDTO.taskId)
+    const attempt = (await this.failureLog?.countAll(taskOutputDTO.id)) ?? 0
     try {
       if (current?.status === TaskStatusEnum.RUNNING && !confirmedCardId) throw new UncertainStepError()
       if (
@@ -78,7 +95,9 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
         await this.notifyRequesterSafely(taskOutputDTO, result.finalMessage)
         return result
       }
-      const taskExecutionOutputDTO = await this.runWorkflow(taskOutputDTO, executeTaskDTO, confirmedCardId, current?.status === TaskStatusEnum.RUNNING)
+      const resuming = current?.status === TaskStatusEnum.RUNNING || Boolean(executeTaskDTO.resumeRequested)
+      const reviewRoundLimit = await this.prepareResume(taskOutputDTO, executeTaskDTO, confirmedCardId)
+      const taskExecutionOutputDTO = await this.runWorkflow(taskOutputDTO, executeTaskDTO, { confirmedCardId, resuming, attempt, reviewRoundLimit })
 
       await this.notifyRequesterSafely(taskOutputDTO, taskExecutionOutputDTO.finalMessage)
       await this.sendMessagesSafely(taskOutputDTO, taskExecutionOutputDTO.messages)
@@ -90,14 +109,63 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
         throw error
       }
       if (error instanceof CardPendingError || (error instanceof TransientStepError && (executeTaskDTO.retryCount ?? 0) < 3)) throw error
+      const failureKind = classifyTaskFailure(error)
+      const taskRetryScheduledError = await this.scheduleAutomaticRetry(taskOutputDTO, error, failureKind, confirmedCardId)
+      if (taskRetryScheduledError) throw taskRetryScheduledError
       await this.failTaskSafely(taskOutputDTO.id, error)
+      await this.recordFailureSafely(taskOutputDTO.id, error, failureKind, TaskFailureActionEnum.AWAITING_OWNER)
       await this.projects?.record({
         executionTaskId: taskOutputDTO.id,
         stage: Stage.FAILED,
-        failureReason: error instanceof UncertainStepError ? error.message : 'Falha durante a execução',
+        failureReason: error instanceof UncertainStepError ? error.message : 'Falha durante a execução · ' + describeTaskFailure(failureKind),
+        attempt,
       })
-      await this.notifyRequesterSafely(taskOutputDTO, TASK_FAILED_TEXT)
+      const taskCode = await this.findTaskCode(taskOutputDTO.id, confirmedCardId)
+      await this.notifyRequesterSafely(taskOutputDTO, taskCode ? buildAwaitingOwnerText(failureKind, taskCode) : TASK_FAILED_TEXT)
       throw error
+    }
+  }
+
+  // Só execução com diário (cartão confirmado) repete sozinha: as etapas concluídas voltam do diário e só a que falhou roda de novo.
+  private async scheduleAutomaticRetry(
+    taskOutputDTO: TaskOutputDTO,
+    error: unknown,
+    failureKind: TaskFailureKindEnum,
+    confirmedCardId?: string,
+  ): Promise<TaskRetryScheduledError | undefined> {
+    if (!this.failureLog || !confirmedCardId || !AUTO_RETRYABLE_FAILURES.has(failureKind)) return undefined
+    const previousRetries = await this.failureLog.countAutomaticRetries(taskOutputDTO.id)
+    if (previousRetries >= MAX_AUTOMATIC_RETRIES) return undefined
+    await this.recordFailureSafely(taskOutputDTO.id, error, failureKind, TaskFailureActionEnum.AUTO_RETRY)
+    this.logger.warn({ event: LogEventEnum.TASK_AUTOMATIC_RETRY_SCHEDULED, failureKind, retry: previousRetries + 1, error })
+    const taskCode = await this.findTaskCode(taskOutputDTO.id, confirmedCardId)
+    await this.notifyRequesterSafely(taskOutputDTO, buildAutomaticRetryText(failureKind, previousRetries + 1, taskCode))
+    return new TaskRetryScheduledError(buildAutomaticRetryDelay(previousRetries))
+  }
+
+  // Retomada pedida pelo dono: reservas sem resultado (etapa interrompida) saem do diário e, se a revisão tinha esgotado,
+  // a conclusão também sai para o loop de correção continuar. Cada revisão esgotada libera mais MAX_REVIEW_ROUNDS rodadas.
+  private async prepareResume(taskOutputDTO: TaskOutputDTO, executeTaskDTO: ExecuteTaskDTO, confirmedCardId?: string): Promise<number> {
+    const exhaustedReviews = (await this.failureLog?.countByKind(taskOutputDTO.id, TaskFailureKindEnum.REVIEW_EXHAUSTED)) ?? 0
+    if (!executeTaskDTO.resumeRequested) return MAX_REVIEW_ROUNDS * (1 + exhaustedReviews)
+    await this.journal?.releaseUnfinished(taskOutputDTO.id)
+    if (executeTaskDTO.reopenReview) await this.journal?.reopenReview(taskOutputDTO.id)
+    const taskCode = await this.findTaskCode(taskOutputDTO.id, confirmedCardId)
+    if (taskCode) await this.notifyRequesterSafely(taskOutputDTO, buildResumeStartedText(taskCode, Boolean(executeTaskDTO.reopenReview)))
+    return MAX_REVIEW_ROUNDS * (1 + exhaustedReviews)
+  }
+
+  private async findTaskCode(taskId: string, confirmedCardId?: string): Promise<string | undefined> {
+    const project = await this.projects?.context(taskId, confirmedCardId).catch(() => undefined)
+    return project?.taskCode
+  }
+
+  // O histórico de falhas é apoio à retomada: se não gravar, a falha original continua sendo tratada.
+  private async recordFailureSafely(taskId: string, error: unknown, kind: TaskFailureKindEnum, action: TaskFailureActionEnum): Promise<void> {
+    try {
+      await this.failureLog?.record({ taskId, nodeKey: findFailedNode(error), kind, action, error })
+    } catch (recordError) {
+      this.logger.error({ event: LogEventEnum.TASK_FAILURE_PERSISTENCE_FAILED, error: recordError })
     }
   }
 
@@ -123,9 +191,9 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
   private async runWorkflow(
     taskOutputDTO: TaskOutputDTO,
     executeTaskDTO: ExecuteTaskDTO,
-    confirmedCardId?: string,
-    resuming = false,
+    runWorkflowOptions: RunWorkflowOptionsType,
   ): Promise<TaskExecutionOutputDTO> {
+    const { confirmedCardId, resuming, attempt, reviewRoundLimit } = runWorkflowOptions
     const startedAt = Date.now()
     const project = await this.projects?.context(taskOutputDTO.id, confirmedCardId)
     if (confirmedCardId && !project) throw Error('Vínculo de execução perdido')
@@ -155,6 +223,7 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
             request: [project?.request ?? taskOutputDTO.request, project?.context].filter(Boolean).join('\n'),
             workspacePath: project?.workspacePath ?? executeTaskDTO.workspacePath,
             account,
+            reviewRoundLimit,
           },
           taskOutputDTO.id,
           async (workflowStep) => {
@@ -197,7 +266,7 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
               } else if (update.reviewVerdict) {
                 round = update.reviewRounds ?? round + 1
                 // A reprovação final é registrada com o encerramento, sem pedir outra correção.
-                if (update.reviewVerdict.approved || round < MAX_REVIEW_ROUNDS) {
+                if (update.reviewVerdict.approved || round < reviewRoundLimit) {
                   const recorded = await this.projects?.record({
                     executionTaskId,
                     stage: update.reviewVerdict.approved ? Stage.REVIEW_APPROVED : Stage.CHANGES_REQUESTED,
@@ -234,6 +303,8 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
     }
     if (project) {
       taskExecutionOutputDTO.finalMessage = '[' + project.taskCode + '] ' + taskExecutionOutputDTO.finalMessage
+      if (taskExecutionOutputDTO.reviewApproved === false && !taskExecutionOutputDTO.awaitingAnswers)
+        taskExecutionOutputDTO.finalMessage += '\n\nSe quiser que eu continue corrigindo, manda "retoma ' + project.taskCode + '".'
       taskExecutionOutputDTO.messages = []
       taskExecutionOutputDTO.attachments = taskExecutionOutputDTO.attachments.filter((attachment) => !attachment.recipientPhone)
     }
@@ -251,9 +322,18 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
             reviewIssuesCount: taskExecutionOutputDTO.openReviewIssues.length,
             totalCostUsd: taskExecutionOutputDTO.totalCostUsd,
             failureReason: rejected ? 'Limite de revisões atingido com pendências' : undefined,
+            attempt,
           },
           taskOutputDTO.requesterId,
         )
+        if (rejected)
+          await this.failureLog?.record({
+            taskId: taskOutputDTO.id,
+            kind: TaskFailureKindEnum.REVIEW_EXHAUSTED,
+            action: TaskFailureActionEnum.AWAITING_OWNER,
+            error: 'Limite de revisões atingido com pendências',
+          })
+        else await this.failureLog?.resolveAll(taskOutputDTO.id)
       }
     }
     if (this.unit) await this.unit.run(finish)

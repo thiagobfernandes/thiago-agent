@@ -7,7 +7,9 @@ import { redactSecretText } from '../../../../shared/application/secret-text.red
 import { Injectable } from '@nestjs/common'
 import { UnitOfWorkPort } from '../../../../shared/application/ports/unit-of-work.port.js'
 import { createEnvironment } from '../../../../shared/infrastructure/configuration/environment.configuration.js'
-import { CreateTaskUseCase, TaskOriginEnum } from '../../../tasks/index.js'
+import { ExceptionStatusEnum } from '../../../../shared/domain/enums/exception-status.enum.js'
+import { DomainException } from '../../../../shared/domain/exceptions/domain.exception.js'
+import { CreateTaskUseCase, RequeueTaskUseCase, TaskOriginEnum } from '../../../tasks/index.js'
 import type { ProjectEntity } from '../../domain/entities/project.entity.js'
 import type { ProjectTaskEntity } from '../../domain/entities/project-task.entity.js'
 import { ProjectExecutionStageEnum as Stage } from '../../domain/enums/project-execution-stage.enum.js'
@@ -51,7 +53,49 @@ export class ProjectExecutionService {
     private readonly board: ProjectBoardPort,
     private readonly gateway?: McpGateway,
     private readonly repositoryHostTools?: RepositoryHostToolsService,
+    private readonly requeueTask?: RequeueTaskUseCase,
   ) {}
+
+  // Retomada pedida pelo dono: a mesma execução volta para a fila e continua pelo diário de etapas, sem abrir outra tarefa.
+  async resume(blocked: ProjectTaskEntity): Promise<string> {
+    return this.unit.run(async () => {
+      const demand = await this.tasks.lockDemand(blocked.demandId)
+      const task = demand.find((demandTask) => demandTask.id === blocked.id)
+      if (!task || task.projectId !== blocked.projectId) return 'Não encontrei ' + blocked.code + ' neste projeto.'
+      if (task.status !== Status.BLOCKED) return task.code + ' não está bloqueada (estado atual: ' + task.status + ').'
+      const project = await this.projects.findOneById(task.projectId)
+      if (!project.isActive || (!project.workspacePath && (!task.operation || policies[task.operation.category].technical)))
+        return 'O projeto de ' + task.code + ' não está ativo ou não tem diretório autorizado. A tarefa continua bloqueada.'
+      const executionId = task.executionTaskIds.at(-1)
+      if (!executionId || !this.requeueTask) return task.code + ' não tem execução para retomar. A tarefa continua bloqueada.'
+      const requeued = await this.requeueExecution(executionId)
+      if (!requeued) return task.code + ' está esperando resposta às perguntas do plano, não uma retomada. Responde as perguntas que eu sigo.'
+      await this.tracker.transition([task], {
+        actor: 'owner',
+        targetStatus: Status.IN_DEVELOPMENT,
+        summary: 'Retomada autorizada pelo proprietário',
+        withoutComment: true,
+      })
+      await this.tracker.recordActivity(task, TaskActivityTypeEnum.EXECUTION_LINKED, 'owner', 'Retomada da execução ' + executionId)
+      await this.tracker.enqueueCardComment(
+        task,
+        task.code + ' · Retomada autorizada pelo proprietário. Continua de onde parou.',
+        'resume:' + executionId + ':v' + task.version,
+      )
+      return task.code + ' retomada. Assim que o cartão chegar em Desenvolvimento eu continuo de onde parou.'
+    })
+  }
+
+  // Só falha ou revisão esgotada voltam para a fila; execução esperando respostas segue pelo fluxo de perguntas.
+  private async requeueExecution(executionId: string): Promise<boolean> {
+    try {
+      await this.requeueTask?.execute(executionId)
+      return true
+    } catch (error) {
+      if (error instanceof DomainException && error.status === ExceptionStatusEnum.CONFLICT) return false
+      throw error
+    }
+  }
 
   async approve(root: ProjectTaskEntity, requesterId: string, explicitCode?: string) {
     return this.unit.run(async () => {
@@ -204,7 +248,7 @@ export class ProjectExecutionService {
       const project = await this.projects.findOneById(current.projectId)
       const target = step.stage === Stage.DEVELOPED && !step.goesToReview ? undefined : transitions[step.stage]
       if (target && !current.canMoveTo(target)) return
-      const stepKey = [step.executionTaskId, step.stage, step.reviewRound ?? 0].join(':')
+      const stepKey = [step.executionTaskId, step.stage, step.reviewRound ?? 0, ...(step.attempt ? ['attempt' + step.attempt] : [])].join(':')
       if ((step.reviewRound !== undefined || step.stage !== Stage.DEVELOPED) && !(await this.tracker.claimStep(current, stepKey))) return false
       if (step.stage === Stage.COMPLETED || step.stage === Stage.FAILED || step.stage === Stage.BLOCKED || step.stage === Stage.DEVELOPED)
         await this.tracker.recordActivity(

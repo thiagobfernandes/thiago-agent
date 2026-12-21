@@ -1,5 +1,7 @@
 import { TypeOrmModule } from '@nestjs/typeorm'
 import { WorkflowStepOrmEntity } from './infrastructure/workflow-step.orm-entity.js'
+import { TaskFailureOrmEntity } from './infrastructure/task-failure.orm-entity.js'
+import { TaskFailureLogService } from './application/services/task-failure-log.service.js'
 import { WorkflowJournal } from './application/workflows/workflow-journal.js'
 import { OutboxModule } from '../../shared/outbox/index.js'
 import { ProjectManagementModule } from '../project-management/index.js'
@@ -19,7 +21,7 @@ import { TaskExecutionProcessor } from './infrastructure/queue/task-execution.pr
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([WorkflowStepOrmEntity]),
+    TypeOrmModule.forFeature([WorkflowStepOrmEntity, TaskFailureOrmEntity]),
     BullModule.registerQueue({ name: REPORT_QUEUE }),
     OutboxModule,
     AgentCommunicationModule,
@@ -32,6 +34,7 @@ import { TaskExecutionProcessor } from './infrastructure/queue/task-execution.pr
   providers: [
     ProjectReportProcessor,
     WorkflowJournal,
+    TaskFailureLogService,
     TaskExecutionWorkflow,
     ExecuteTaskUseCase,
     TaskExecutionProcessor,

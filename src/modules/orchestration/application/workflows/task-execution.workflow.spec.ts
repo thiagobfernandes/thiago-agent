@@ -195,11 +195,14 @@ describe('Trello development gate', () => {
   })
 })
 
-function journalFixture() {
-  const store = new Map<string, unknown>()
+function journalFixture(store = new Map<string, unknown>()) {
   const manager = {
     query: async (sql: string, args: string[]) => {
       const key = args[0] + ':' + args[1]
+      if (sql.startsWith('DELETE')) {
+        if (store.get(key) === null) store.delete(key)
+        return []
+      }
       if (sql.startsWith('SELECT')) return [{ result: store.get(key) }]
       if (sql.startsWith('INSERT')) {
         if (store.has(key)) return []
@@ -241,15 +244,19 @@ it('restarts after a lost progress acknowledgement without rerunning a completed
   expect(await run(false)).toEqual(['reviewer', 'documentation', 'finalizer'])
   expect(await run(false)).toEqual([])
 })
-it('allows retry of a read, stops an uncertain write and rejects secrets in the journal', async () => {
-  const journal = journalFixture()
+it('reruns a step that failed in process, stops a write interrupted by a crash and masks secrets in the journal', async () => {
+  const store = new Map<string, unknown>([['t:crashed', null]])
+  const journal = journalFixture(store)
   const fail = vi.fn().mockRejectedValue(Object.assign(Error('offline'), { status: 503 }))
   await expect(journal.run('t', 'read', false, fail)).rejects.toThrow(TransientStepError)
   expect(await journal.run('t', 'read', false, async () => ({ finalMessage: 'ok' }))).toEqual({ finalMessage: 'ok' })
   await expect(journal.run('t', 'write', true, fail)).rejects.toThrow('offline')
-  await expect(journal.run('t', 'write', true, fail)).rejects.toThrow(UncertainStepError)
+  expect(await journal.run('t', 'write', true, async () => ({ finalMessage: 'refeito' }))).toEqual({ finalMessage: 'refeito' })
+  await expect(journal.run('t', 'crashed', true, fail)).rejects.toThrow(UncertainStepError)
   expect(fail).toHaveBeenCalledTimes(2)
-  await expect(journal.run('t', 'secret', false, async () => ({ finalMessage: 'token=abc' }))).rejects.toThrow('credencial')
+  const secret = await journal.run('t', 'secret', false, async () => ({ finalMessage: 'token=abc' }))
+  expect(secret.finalMessage).not.toContain('abc')
+  expect(store.get('t:secret')).toEqual(secret)
 })
 it('forces an audit into read-only delivery without sending its contents to a personal finalizer', async () => {
   const { workflow, callOrder } = buildFakeAgents([], ExecutionTrackEnum.DEVELOPMENT, [], journalFixture())

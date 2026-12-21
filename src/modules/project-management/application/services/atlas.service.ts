@@ -55,6 +55,8 @@ const historyQuery = /\b(?:hist[oó]rico|conversas?|mensagens?)\b.*\b([a-z][a-z0
 const command = /^@?atlas(?:[,:\s]+|$)/i
 // Aspas e pontuação aparecem quando o dono copia o código da própria mensagem do Atlas.
 const approval = /^(?:aprovo|aprovar|aprovado)\s+["'“”‘’]?([A-Z][A-Z0-9]{1,5}-\d{3,})["'“”‘’]?[.!]?["'“”‘’]?$/i
+// Retomada exige o código da tarefa e um verbo de retomar; pergunta ("retomou a NOUS-003?") não conta.
+const resumeCommand = /\b(?:retom[ae]r?|continu[ae]r?|tent[ae]r? (?:de novo|novamente))\b[^?]*?\b([A-Z][A-Z0-9]{1,5}-\d{3,})\b[^?]*$/i
 const planning =
   /\b(?:planeje|planeja|planejar|crie|cria|criar|implemente|implementa|implementar|organize|organizar|corrija|corrige|corrigir|adicione|adiciona|adicionar|desenvolva|desenvolver|ajuste|ajusta|conserte|faça|faz)\b/i
 const statusQuery =
@@ -148,6 +150,15 @@ export class AtlasService implements OnModuleInit {
     )
   }
 
+  private async resume(code: string): Promise<string> {
+    const prefix = code.split('-')[0]
+    const project = (await this.projects.findAllActive()).find((activeProject) => activeProject.taskPrefix.toUpperCase() === prefix)
+    if (!project) return 'Não achei projeto ativo com o código ' + code + '.'
+    const [[task]] = await this.tasks.findMany({ filter: { projectId: project.id, code } })
+    if (!task || task.projectId !== project.id || task.code !== code) return 'Não encontrei ' + code + ' no projeto ' + project.name + '.'
+    return this.executions.resume(task)
+  }
+
   private async history(project: ProjectEntity, code: string) {
     const [[task]] = await this.tasks.findMany({ filter: { projectId: project.id, code } })
     if (!task || task.projectId !== project.id || task.code !== code) return 'Não encontrei essa tarefa no projeto.'
@@ -177,12 +188,16 @@ export class AtlasService implements OnModuleInit {
     const directCode = approval.exec(request)?.[1].toUpperCase()
     const shortcut = !directCode && pending && turn?.approval
     const historyCode = historyQuery.exec(request)?.[1].toUpperCase()
+    const resumeCode = resumeCommand.exec(request)?.[1].toUpperCase()
     const automatic = /fluxo.*autom[aá]tico|autom[aá]tico.*trello|trello.*autom[aá]tico/i.test(request) && request.endsWith('?')
     const boardQuery = automatic || (/trello/i.test(request) && /configurad|vinculad|ativad|habilitad|conectad/i.test(request) && !planning.test(request))
     if (!directCode && /^(?:aprovo|aprovar|aprovado)\b.*\b[A-Z][A-Z0-9]{1,5}-\d{3,}\b/is.test(request))
       return 'Nenhum plano foi aprovado. Para confirmar, envie só “aprovo” e o código da tarefa principal.'
     if (!this.enabled || !ownerMessageId)
-      return routed || explicit || directCode || historyCode || pending ? 'Gestão de projetos disponível somente para o proprietário autorizado.' : undefined
+      return routed || explicit || directCode || historyCode || resumeCode || pending
+        ? 'Gestão de projetos disponível somente para o proprietário autorizado.'
+        : undefined
+    if (resumeCode && !directCode) return this.resume(resumeCode)
     if (shortcut && !pending.code) return 'Ainda falta definir o plano. Nenhuma execução foi liberada.'
     if (shortcut && !turn.immediate) return 'Pra confirmar esse plano, envie “aprovo ' + pending.code + '”.'
     const code = directCode ?? (shortcut ? pending.code : undefined)
