@@ -27,7 +27,7 @@ O cadastro do banco prevalece por slug. O catálogo local pode registrar um proj
 
 A classificação de linguagem natural usa padrões em português. Um pedido ambíguo pode precisar de esclarecimento. A [política](../src/shared/agent-kit/application/services/policy-engine.ts) verifica o agente e o vínculo da execução antes de liberar ferramentas. A [seleção de conta](../src/shared/agent-kit/application/services/account-router.ts) exige projeto profissional, conta work, slug exato em AGENT_WORK_PROJECTS e etapa técnica aprovada. O padrão inclui orbita, nimbus e acme. A lista vazia desabilita o uso profissional. Os modelos usam AGENT_ECONOMY_MODEL, AGENT_STANDARD_MODEL opcional e ANTHROPIC_MODEL.
 
-O planejamento de projetos profissionais e a entrega confidencial usam processamento local. Operações gerenciais privadas sem tratamento local e prospecção confidencial ficam bloqueadas. Uma conta de trabalho sem diretório configurado falha. O caminho opcional de contingência por cota exige um perfil Codex profissional separado. Consulte o [mapa de acesso aos 33 contratos MCP](tbfernandes-tools.md).
+O Atlas planeja projetos profissionais na conta de trabalho (`routePlanningAccount`: só o Atlas, só projeto com slug em AGENT_WORK_PROJECTS; planejar não executa nada). Se a conta de trabalho não responder, o plano cai para o processamento local (`project.planning.fallback`). Projeto pessoal marcado como confidencial e a entrega confidencial continuam locais. O plano escolhe a complexidade (low, medium, high) e ela vale na política no lugar do padrão da operação: abaixo de high, Supervisor e Reviewer usam `AGENT_SUPPORT_MODEL`. Pedido de análise que a regex não reconhece (verifique, confira, analise...) vira auditoria, só leitura, a não ser que o James diga que é desenvolvimento. Operações gerenciais privadas sem tratamento local e prospecção confidencial ficam bloqueadas. Uma conta de trabalho sem diretório configurado falha. O caminho opcional de contingência por cota exige um perfil Codex profissional separado. Consulte o [mapa de acesso aos 33 contratos MCP](tbfernandes-tools.md).
 
 ## Aprovação e recuperação
 
@@ -38,6 +38,12 @@ O aceite vincula o proprietário por identificador resumido, horário, projeto, 
 O Trello recebe os cartões após aprovação. Um cartão ausente, arquivado ou no quadro errado impede a execução. O worker volta a verificar uma movimentação recém-solicitada após dois segundos. Falhas persistentes usam espera crescente. A caixa de saída mantém entregas obrigatórias pendentes com intervalo máximo de 15 minutos. A sincronização relê o estado atual e usa marcadores, versões e chaves de idempotência.
 
 A [migração 2026122000004](../src/modules/project-management/infrastructure/persistence/migrations/2026122000004-OperationalPolicy.ts) acrescenta project_tasks.operation e workflow_steps. O [diário](../src/modules/orchestration/application/workflows/workflow-journal.ts) salva resultados por execução, etapa e rodada. Na reentrega pelo BullMQ, o grafo recompõe as etapas concluídas. Uma escrita iniciada sem confirmação exige reconciliação humana. A retomada depende da reentrega do job. O diário contém resultados internos e precisa das mesmas proteções de acesso e retenção do banco.
+
+### Demanda existente e cancelamento
+
+- Mensagem que cita o código de uma demanda aberta é sobre ela: plano esperando aprovação é revisado com o complemento; demanda bloqueada ou em andamento recebe orientação (`retoma`/`cancela`) em vez de virar tarefa nova. Demanda concluída não volta: o pedido abre outra.
+- O "sim" (ou "pode seguir") aprova o plano pendente a qualquer momento, desde que seja a mesma versão; operações sensíveis continuam exigindo `aprovo CÓDIGO`.
+- `cancela ORB-011 e ORB-012` (só o dono) cancela demandas paradas (backlog, aguardando aprovação, a fazer sem execução, bloqueada). Em desenvolvimento, revisão ou documentação é recusado até terminar ou bloquear.
 
 ### Falhas e retomada
 

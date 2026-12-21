@@ -3,7 +3,7 @@ import { AgentRoleEnum as Role } from '../../domain/agent-role.enum.js'
 import { Operation as Op, policies, classifyRequest, requiresSpecificApproval, type ExecutionPolicy } from '../../domain/operation-policy.js'
 import { AgentPermissionModeEnum } from '../../domain/agent-permission-mode.enum.js'
 import { AgentToolPresets } from '../../domain/agent-tool.js'
-import { routeAccount } from './account-router.js'
+import { routeAccount, routePlanningAccount } from './account-router.js'
 import { applyPolicy } from './policy-engine.js'
 
 const settings = { AGENT_WORK_PROJECTS: 'orbita,nimbus', ANTHROPIC_MODEL: 'large', AGENT_STANDARD_MODEL: 'medium', AGENT_ECONOMY_MODEL: 'small' }
@@ -71,4 +71,11 @@ it('denies writes outside the current task and removes audit write permissions',
   expect(applyPolicy(def, { ...context, policy: { ...policy, operation: Op.Documentation } }, 't').allowedTools).toContain('Edit(./**/*.md)')
   expect(requiresSpecificApproval('publique em produção')).toBe(true)
   expect(requiresSpecificApproval('implemente sem deploy')).toBe(false)
+})
+
+it('plans a professional project on the work account only for the Atlas and only for listed projects', () => {
+  expect(routePlanningAccount(Role.PROJECT_MANAGER, { slug: 'orbita', professional: true }, settings).account).toBe(Account.WORK)
+  expect(routePlanningAccount(Role.PROJECT_MANAGER, { slug: 'pessoal', professional: false }, settings).account).toBe(Account.PERSONAL)
+  expect(() => routePlanningAccount(Role.PROJECT_MANAGER, { slug: 'orbita-copy', professional: true }, settings)).toThrow('lista')
+  expect(() => routePlanningAccount(Role.DEVELOPER, { slug: 'orbita', professional: true }, settings)).toThrow('exclusivo do Atlas')
 })

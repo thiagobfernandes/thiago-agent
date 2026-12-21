@@ -29,6 +29,19 @@ export function routeAccount(role: Role, scope: ExecutionPolicy | undefined, set
   return { account, model }
 }
 
+export type PlanningProjectType = { slug: string; professional: boolean }
+
+// O Atlas planeja projeto profissional na conta de trabalho: o pedido confidencial nunca vai para a conta pessoal.
+// Só o Atlas e só projeto da lista profissional; planejar não executa nada, por isso não exige a aprovação da demanda.
+export function routePlanningAccount(role: Role, planning: PlanningProjectType, settings: ModelSettings, economy = false, override?: string) {
+  if (role !== Role.PROJECT_MANAGER) throw new Error('Planejamento de projeto é exclusivo do Atlas')
+  const route = routeAccount(role, undefined, settings, economy, override)
+  if (!planning.professional) return route
+  const permitted = settings.AGENT_WORK_PROJECTS.split(',').map((slug) => slug.trim().toLowerCase())
+  if (!permitted.includes(planning.slug)) throw new Error('Projeto fora da lista profissional autorizada')
+  return { ...route, account: Account.WORK }
+}
+
 // Plano e revisão custavam quase tanto quanto o próprio desenvolvimento. Só a complexidade alta mantém o modelo principal.
 // Revisão sem projeto (complexidade desconhecida) também continua no principal.
 function routeSupportModel(role: Role, scope: ExecutionPolicy | undefined, settings: ModelSettings): string | undefined {

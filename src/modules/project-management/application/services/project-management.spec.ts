@@ -5,6 +5,7 @@ import { ConversationMessageEntity } from '../../../conversations/domain/entitie
 import { ConversationOrmEntity } from '../../../conversations/infrastructure/persistence/conversation.orm-entity.js'
 import { createHmac } from 'node:crypto'
 import { AgentAccountEnum } from '../../../../shared/agent-kit/domain/agent-account.enum.js'
+import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
 import { AgentRoleEnum } from '../../../../shared/agent-kit/domain/agent-role.enum.js'
 import { OutboxHandlerRegistry, OutboxMessageEntity } from '../../../../shared/outbox/index.js'
 import { AgentMentionSubscriptionService } from '../../../agent-communication/index.js'
@@ -998,6 +999,23 @@ it('plans a confidential audit locally, confirms once, and shows the full owner 
     }),
   )
   expect(await executions.confirmCard(task.executionTaskIds[0])).toBe(task.externalReferences.trello?.cardId)
+})
+
+it('plans a professional development on the work account and falls back to the local plan when it is unavailable', async () => {
+  const { atlas, agent, project } = setup()
+  project.redefine({ ...project.toProps(), category: ProjectCategoryEnum.PROFESSIONAL, account: AgentAccountEnum.WORK })
+  let planningProject: unknown
+  agent.execute.mockImplementationOnce(async () => {
+    planningProject = CorrelationContext.get().planningProject
+    return { output: { projectSlug: 'contexty', tasks: [plan], complexity: 'medium' } } as never
+  })
+
+  expect(await atlas.handle('Atlas implemente o login no Contexty', 'p1', 'owner')).toContain('Plano pro Contexty')
+  expect(agent.execute).toHaveBeenCalledWith(expect.anything(), { account: AgentAccountEnum.WORK })
+  expect(planningProject).toEqual({ slug: 'contexty', professional: true })
+
+  agent.execute.mockRejectedValueOnce(new Error('conta de trabalho sem configuração'))
+  expect(await atlas.handle('Atlas implemente o logout no Contexty', 'p2', 'owner')).toContain('implemente o logout no Contexty')
 })
 
 it('keeps an immediately approved legacy scope without asking James or the planner again', async () => {

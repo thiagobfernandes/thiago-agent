@@ -5,16 +5,19 @@ import { AgentRoleEnum } from '../../../../shared/agent-kit/domain/agent-role.en
 import { AgentAccountEnum } from '../../../../shared/agent-kit/domain/agent-account.enum.js'
 import { classifyRequest, policies, Operation } from '../../../../shared/agent-kit/domain/operation-policy.js'
 import { createHash } from 'node:crypto'
-import { Injectable, OnModuleInit } from '@nestjs/common'
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common'
 import { OutboxService } from '../../../../shared/outbox/index.js'
 import { UnitOfWorkPort } from '../../../../shared/application/ports/unit-of-work.port.js'
 import { redactSecretText } from '../../../../shared/application/secret-text.redactor.js'
 import { createEnvironment } from '../../../../shared/infrastructure/configuration/environment.configuration.js'
+import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
+import { LogEventEnum } from '../../../../shared/observability/logger/log-event.enum.js'
 import { AgentMentionSubscriptionService, AgentMessageRepositoryPort } from '../../../agent-communication/index.js'
 import { ProjectIntentEnum, ProjectManagerAgent, ProjectManagerModeEnum as Mode } from '../../../agents/index.js'
 import type { BoardCardType } from '../../domain/types/project-board.type.js'
 import type { ProjectEntity } from '../../domain/entities/project.entity.js'
 import type { ProjectTaskEntity } from '../../domain/entities/project-task.entity.js'
+import { ProjectCategoryEnum } from '../../domain/enums/project-category.enum.js'
 import { ProjectTaskStatusEnum as Status } from '../../domain/enums/project-task-status.enum.js'
 import { TaskActivityTypeEnum } from '../../domain/enums/task-activity-type.enum.js'
 import { ProjectBoardPort } from '../../domain/ports/project-board.port.js'
@@ -68,6 +71,7 @@ const statusQuery =
 
 @Injectable()
 export class AtlasService implements OnModuleInit {
+  private readonly logger = new Logger(AtlasService.name)
   private readonly config = createEnvironment(ProjectManagementEnvironmentSchema)
   constructor(
     private readonly unit: UnitOfWorkPort,
@@ -343,6 +347,16 @@ export class AtlasService implements OnModuleInit {
     if (referenced) return this.continueDemand(project, referenced, request, ownerMessageId, requesterId, turn)
     return this.ask(project, request, ownerMessageId, requesterId, Boolean(plan || resume), undefined, undefined, turn, resume ? pending.rootId : undefined)
   }
+  // Projeto profissional planeja na conta de trabalho. Se ela não responder (sem configuração, limite), o plano local segura a demanda.
+  private async planOnWorkAccount<Output>(project: ProjectEntity, runPlanner: () => Promise<Output>, localOutput: () => Output): Promise<Output> {
+    try {
+      return await CorrelationContext.run({ planningProject: { slug: project.slug, professional: true } }, runPlanner)
+    } catch (error) {
+      this.logger.warn({ event: LogEventEnum.PROJECT_PLANNING_FALLBACK, message: 'professional planning fell back to the local plan', error })
+      return localOutput()
+    }
+  }
+
   // Mensagem que cita uma demanda que ainda não terminou é sobre ela, não um pedido novo.
   private async findReferencedDemand(project: ProjectEntity, request: string): Promise<ProjectTaskEntity | undefined> {
     const codes = [...new Set(request.match(DEMAND_CODE) ?? [])].filter((code) => code.startsWith(project.taskPrefix.toUpperCase() + '-'))
@@ -445,22 +459,35 @@ export class AtlasService implements OnModuleInit {
     if (prior) return prior
     if (record.sensitive && !plan) return this.report(project, request)
     const reuse = turn?.legacyApproval && !record.specific && !card && !ownerDeliveryKey
+    const professional = isProfessional(project)
+    const localOutput = () => ({
+      projectSlug: project.slug,
+      tasks: [TaskManager.localPlan(request, record)],
+      questions: undefined,
+      risks: undefined,
+      reply: '',
+      complexity: undefined,
+    })
+    const runPlanner = async () =>
+      (
+        await this.agent.execute(
+          {
+            mode: plan ? Mode.PLAN : Mode.ANSWER,
+            request,
+            projects: [toProjectSnapshot(project)],
+            tasks: toTaskSnapshots(tasks.slice(-40)),
+            recentActivities: [],
+            tools: card || ownerDeliveryKey ? [] : [...trelloTools(this.board, project), ...this.gateway.tools(project, AgentRoleEnum.PROJECT_MANAGER)],
+          },
+          { account: professional ? AgentAccountEnum.WORK : AgentAccountEnum.PERSONAL },
+        )
+      ).output
     const output =
-      record.sensitive || reuse || record.cardOnly || record.category === Operation.Audit
-        ? { projectSlug: project.slug, tasks: [TaskManager.localPlan(request, record)], questions: undefined, risks: undefined, reply: '' }
-        : (
-            await this.agent.execute(
-              {
-                mode: plan ? Mode.PLAN : Mode.ANSWER,
-                request,
-                projects: [toProjectSnapshot(project)],
-                tasks: toTaskSnapshots(tasks.slice(-40)),
-                recentActivities: [],
-                tools: card || ownerDeliveryKey ? [] : [...trelloTools(this.board, project), ...this.gateway.tools(project, AgentRoleEnum.PROJECT_MANAGER)],
-              },
-              { account: AgentAccountEnum.PERSONAL },
-            )
-          ).output
+      (record.sensitive && !professional) || reuse || record.cardOnly || record.category === Operation.Audit
+        ? localOutput()
+        : professional
+          ? await this.planOnWorkAccount(project, runPlanner, localOutput)
+          : await runPlanner()
     if (ownerDeliveryKey && output.questions?.length) {
       await this.outbox.enqueue({
         target: 'owner',
@@ -592,3 +619,7 @@ function buildApprovalHint(code: string, shortApproval: boolean): string {
 }
 
 const CANCELABLE_STATUSES: readonly Status[] = [Status.BACKLOG, Status.PLANNING, Status.AWAITING_APPROVAL, Status.TODO, Status.BLOCKED]
+
+function isProfessional(project: ProjectEntity): boolean {
+  return project.category === ProjectCategoryEnum.PROFESSIONAL && project.account === AgentAccountEnum.WORK
+}
