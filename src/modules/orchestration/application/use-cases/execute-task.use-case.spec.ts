@@ -9,6 +9,7 @@ import type { TaskNotifierPort } from '../../domain/ports/task-notifier.port.js'
 import type { TaskExecutionStateType } from '../workflows/task-execution.state.js'
 import type { TaskExecutionWorkflow } from '../workflows/task-execution.workflow.js'
 import { ExecuteTaskUseCase } from './execute-task.use-case.js'
+import { AgentUsageLimitError } from '../../../../shared/agent-kit/domain/agent-usage-limit.error.js'
 
 const FINAL_MESSAGE = 'Pronto, o PDF está saindo aí.'
 
@@ -261,4 +262,44 @@ it('should notify only the new steps when a project task resumes after the card 
   const texts = taskNotifier.notify.mock.calls.map(([notification]) => notification.text)
   expect(texts.some((text) => text.includes('Plano montado'))).toBe(false)
   expect(texts).toContain('[KRO-001] Revisão ok! Vou só atualizar a documentação e já te conto o resultado.')
+})
+
+it('should pause instead of failing and warn once with the resume time when the model hits the usage limit', async () => {
+  const projects = {
+    confirmCard: vi.fn().mockResolvedValue('card'),
+    context: vi.fn().mockResolvedValue({ taskCode: 'NOUS-002', trelloCardId: 'card', workspacePath: '/tmp/workspace' }),
+    record: vi.fn(async () => true),
+    checkTokens: vi.fn(),
+  }
+  const { taskNotifier, taskExecutionWorkflow, startTaskUseCase, failTaskUseCase } = buildExecuteTaskUseCase(
+    undefined,
+    undefined,
+    projects as unknown as ProjectExecutionService,
+  )
+  const completeTaskUseCase = { execute: vi.fn(async () => buildTaskOutputDTO()) }
+  taskExecutionWorkflow.run.mockRejectedValue(new AgentUsageLimitError(new Date('2026-12-21T20:00:00Z')))
+  const findTask = { execute: vi.fn(async () => buildTaskOutputDTO()) }
+  const executeTaskUseCase = new ExecuteTaskUseCase(
+    taskExecutionWorkflow as unknown as TaskExecutionWorkflow,
+    startTaskUseCase as unknown as StartTaskUseCase,
+    completeTaskUseCase as unknown as CompleteTaskUseCase,
+    failTaskUseCase as unknown as FailTaskUseCase,
+    taskNotifier,
+    projects as unknown as ProjectExecutionService,
+    undefined,
+    undefined,
+    findTask as unknown as FindTaskByIdUseCase,
+  )
+  vi.useFakeTimers({ now: new Date('2026-12-21T17:00:00Z'), toFake: ['Date'] })
+
+  await expect(executeTaskUseCase.execute(executeTaskDTO)).rejects.toBeInstanceOf(AgentUsageLimitError)
+  await expect(executeTaskUseCase.execute({ ...executeTaskDTO, pausedForUsageLimit: true })).rejects.toBeInstanceOf(AgentUsageLimitError)
+  vi.useRealTimers()
+
+  expect(failTaskUseCase.execute).not.toHaveBeenCalled()
+  expect(projects.record).not.toHaveBeenCalledWith(expect.objectContaining({ stage: 'failed' }))
+  const texts = taskNotifier.notify.mock.calls.map(([notification]) => notification.text)
+  expect(texts.filter((text) => text.includes('limite de uso'))).toEqual([
+    '[NOUS-002] Bati no limite de uso do modelo no meio da tarefa. Ela ficou pausada, sem perder o que já foi feito, e eu retomo sozinho de onde parou às 17:01 do dia 21/12.',
+  ])
 })

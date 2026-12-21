@@ -19,6 +19,7 @@ import { AgentToolPresets, allowCommand, defineAgentTool } from '../domain/agent
 import { ClaudeAgentSdkRuntime } from './claude-agent-sdk.runtime.js'
 
 import { runLocalCodex } from './codex-local.runtime.js'
+import { AgentUsageLimitError } from '../domain/agent-usage-limit.error.js'
 vi.mock('./codex-local.runtime.js', () => ({ runLocalCodex: vi.fn() }))
 
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
@@ -544,7 +545,7 @@ describe('Codex quota fallback', () => {
   it('ends the attempt when the fallback also rejects the request', async () => {
     primary([buildResultMessage({ subtype: 'success', is_error: true, api_error_status: 429, result: 'rate limited' })], 30)
     vi.mocked(runLocalCodex).mockRejectedValueOnce(new Error('Codex usage limit reached'))
-    await expect(buildRuntime().run(reviewerDefinition, { prompt: 'p' })).rejects.toThrow('Codex usage limit reached')
+    await expect(buildRuntime().run(reviewerDefinition, { prompt: 'p' })).rejects.toBeInstanceOf(AgentUsageLimitError)
     expect(query).toHaveBeenCalledTimes(1)
   })
 
@@ -552,11 +553,15 @@ describe('Codex quota fallback', () => {
     primary(
       [
         { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Write' }] } },
-        { type: 'rate_limit_event', rate_limit_info: { status: 'rejected' } },
+        { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 1_800_000_000 } },
       ],
       10,
     )
-    await expect(buildRuntime().run(reviewerDefinition, { prompt: 'p' })).rejects.toThrow('after tool use')
+    const usageLimitError = await buildRuntime()
+      .run(reviewerDefinition, { prompt: 'p' })
+      .catch((error: unknown) => error)
+    expect(usageLimitError).toBeInstanceOf(AgentUsageLimitError)
+    expect((usageLimitError as AgentUsageLimitError).resetsAt).toEqual(new Date(1_800_000_000_000))
     primary([buildResultMessage({ subtype: 'success', is_error: true, result: 'Authentication failed' })], 10)
     await expect(buildRuntime().run(reviewerDefinition, { prompt: 'p' })).rejects.toThrow('Authentication failed')
     expect(query).toHaveBeenCalledTimes(2)

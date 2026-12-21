@@ -4,6 +4,8 @@ import { CardPendingError, AtlasService, ProjectExecutionService, ProjectExecuti
 import { ExecutionTrackEnum } from '../../../agents/index.js'
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
 import { Injectable, Logger } from '@nestjs/common'
+import { AgentUsageLimitError } from '../../../../shared/agent-kit/domain/agent-usage-limit.error.js'
+import { buildUsageLimitPauseText } from '../builders/usage-limit-pause-message.builder.js'
 import { AgentAccountEnum } from '../../../../shared/agent-kit/domain/agent-account.enum.js'
 import type { WorkflowStepType } from '../../../../shared/agent-kit/application/workflow/base.workflow.js'
 import { UnitOfWorkPort } from '../../../../shared/application/ports/unit-of-work.port.js'
@@ -83,6 +85,10 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
       await this.sendAttachmentsSafely(taskOutputDTO, taskExecutionOutputDTO.attachments)
       return taskExecutionOutputDTO
     } catch (error) {
+      if (error instanceof AgentUsageLimitError) {
+        await this.notifyUsageLimitPause(taskOutputDTO, executeTaskDTO, error, confirmedCardId)
+        throw error
+      }
       if (error instanceof CardPendingError || (error instanceof TransientStepError && (executeTaskDTO.retryCount ?? 0) < 3)) throw error
       await this.failTaskSafely(taskOutputDTO.id, error)
       await this.projects?.record({
@@ -93,6 +99,19 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
       await this.notifyRequesterSafely(taskOutputDTO, TASK_FAILED_TEXT)
       throw error
     }
+  }
+
+  // A tarefa continua RUNNING e o cartão fica onde está: a fila retoma quando o limite libera. Avisa só na primeira pausa.
+  private async notifyUsageLimitPause(
+    taskOutputDTO: TaskOutputDTO,
+    executeTaskDTO: ExecuteTaskDTO,
+    usageLimitError: AgentUsageLimitError,
+    confirmedCardId?: string,
+  ): Promise<void> {
+    this.logger.warn({ event: LogEventEnum.TASK_USAGE_LIMIT_PAUSED, resetsAt: usageLimitError.resetsAt?.toISOString() })
+    if (executeTaskDTO.pausedForUsageLimit) return
+    const project = await this.projects?.context(taskOutputDTO.id, confirmedCardId).catch(() => undefined)
+    await this.notifyRequesterSafely(taskOutputDTO, buildUsageLimitPauseText(usageLimitError.resetsAt, new Date(), project?.taskCode))
   }
 
   private validateRequest(executeTaskDTO: ExecuteTaskDTO): void {
