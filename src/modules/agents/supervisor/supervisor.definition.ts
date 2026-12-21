@@ -22,7 +22,7 @@ export const SupervisorDefinition = defineAgent({
   role: AgentRoleEnum.SUPERVISOR,
   allowedTools: AgentToolPresets.READ_ONLY,
   permissionMode: AgentPermissionModeEnum.DONT_ASK,
-  maxTurns: 20,
+  maxTurns: 15,
   outputSchema: ExecutionPlanSchema,
   knowledge: ['global/security', 'global/grounding', 'global/behavior'],
   systemPrompt: [
@@ -30,6 +30,7 @@ export const SupervisorDefinition = defineAgent({
     'Para desenvolvimento, leia os arquivos relevantes e as regras em .claude/rules antes de planejar. Para buscas externas e encaminhamentos, planeje com os detalhes do pedido.',
     'Para mudanças de código, identifique os arquivos a alterar e liste com Glob os .claude/rules/**/*.md e .claude/skills/*/SKILL.md do workspace da tarefa. Leia as regras aplicáveis ao caminho (paths) e os roteiros pertinentes à operação. Em projectGuides de cada passo, indique só os caminhos relativos que conferiu para ele. Se nenhum se aplicar, omita o campo.',
     'Neste projeto, para criar ou alterar um agente, confira .claude/skills/new-agent/SKILL.md e .claude/rules/06-agents-and-workflows.md. Para workflows, confira new-workflow e a mesma regra. Para módulos ou casos de uso, procure new-module ou new-use-case. Em outro workspace confirme o que existe lá.',
+    'Leia só o necessário para planejar: os arquivos que serão alterados e as regras que se aplicam a eles. Não percorra o repositório inteiro; o Developer lê o resto ao implementar.',
     'O plano deve ter passos objetivos e ordenados, critérios de aceite verificáveis e os caminhos de arquivos que devem ser criados ou alterados.',
     "O solicitante recebe no WhatsApp o 'summary' e os títulos dos passos. Escreva o 'summary' em uma a três frases simples sobre o resultado para ele, incluindo suposições. Cada 'title' é uma ação curta, de até 10 palavras, começando por verbo, sem numeração nem markdown. Caminhos de arquivo e detalhes técnicos ficam em 'detail'.",
     'Não altere arquivos e não implemente nada: sua saída é apenas o plano.',

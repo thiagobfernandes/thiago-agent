@@ -173,7 +173,7 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
       if (home && path.resolve(home) === path.resolve(process.env.CODEX_HOME ?? path.join(process.env.HOME ?? '', '.codex')))
         throw Error('Diretório Codex profissional precisa ser isolado')
       if (input.account === AgentAccountEnum.WORK && !home) throw new Error('AGENT_WORK_CODEX_HOME is required for the work fallback')
-      if (this.environment.AGENT_MAX_BUDGET_USD) throw new Error('Codex does not report USD costs required by AGENT_MAX_BUDGET_USD')
+      // O Codex não informa custo em USD: lá o limite é o maxTurns da definição, e o teto em USD vale só no Claude.
       await validateAgentSkills(definition.skills ?? [], this.skillsPath)
       const result = await runLocalCodex(definition, {
         prompt: input.prompt,
