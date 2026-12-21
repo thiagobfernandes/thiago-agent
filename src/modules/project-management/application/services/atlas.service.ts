@@ -14,6 +14,7 @@ import { AgentMentionSubscriptionService, AgentMessageRepositoryPort } from '../
 import { ProjectIntentEnum, ProjectManagerAgent, ProjectManagerModeEnum as Mode } from '../../../agents/index.js'
 import type { BoardCardType } from '../../domain/types/project-board.type.js'
 import type { ProjectEntity } from '../../domain/entities/project.entity.js'
+import type { ProjectTaskEntity } from '../../domain/entities/project-task.entity.js'
 import { ProjectTaskStatusEnum as Status } from '../../domain/enums/project-task-status.enum.js'
 import { TaskActivityTypeEnum } from '../../domain/enums/task-activity-type.enum.js'
 import { ProjectBoardPort } from '../../domain/ports/project-board.port.js'
@@ -53,6 +54,7 @@ const adjustment = /\b(?:mas|ajust[ae]|mud[ae]|troc[ae]|inclu[ai]|acrescent[ae]|
 const qualifiedApproval = /^(?:sim|ok|fechado|pode seguir)[,\s]+mas\b/i
 const cancelCommand =
   /^(?:cancel[ae]r?|descart[ae]r?|arquiv[ae]r?)\s+(?:as? |os? )?(?:demandas? |tarefas? )?((?:[A-Z][A-Z0-9]{1,5}-\d{3,}(?:\s*,\s*|\s+e\s+|\s+)?)+)[.!]*$/i
+const DEMAND_CODE = /\b[A-Z][A-Z0-9]{1,5}-\d{3,}\b/g
 const historyQuery = /\b(?:hist[oó]rico|conversas?|mensagens?)\b.*\b([a-z][a-z0-9]{1,5}-\d{3,})\b/i
 const command = /^@?atlas(?:[,:\s]+|$)/i
 // Aspas e pontuação aparecem quando o dono copia o código da própria mensagem do Atlas.
@@ -338,8 +340,38 @@ export class AtlasService implements OnModuleInit {
     }
     if (!plan && !resume && statusQuery.test(request) && !/trello/i.test(request)) return this.report(project, request)
     if (!plan && !resume && pending && !explicit) return
+    const referenced = !resume && plan ? await this.findReferencedDemand(project, request) : undefined
+    if (referenced) return this.continueDemand(project, referenced, request, ownerMessageId, requesterId, turn)
     return this.ask(project, request, ownerMessageId, requesterId, Boolean(plan || resume), undefined, undefined, turn, resume ? pending.rootId : undefined)
   }
+  // Mensagem que cita uma demanda que ainda não terminou é sobre ela, não um pedido novo.
+  private async findReferencedDemand(project: ProjectEntity, request: string): Promise<ProjectTaskEntity | undefined> {
+    const codes = [...new Set(request.match(DEMAND_CODE) ?? [])].filter((code) => code.startsWith(project.taskPrefix.toUpperCase() + '-'))
+    if (codes.length !== 1) return undefined
+    const [[root]] = await this.tasks.findMany({ filter: { projectId: project.id, code: codes[0] } })
+    return root?.isDemandRoot && root.projectId === project.id && !root.isClosed ? root : undefined
+  }
+
+  private async continueDemand(
+    project: ProjectEntity,
+    root: ProjectTaskEntity,
+    request: string,
+    ownerMessageId: string,
+    requesterId: string,
+    turn?: AtlasTurn,
+  ): Promise<string> {
+    if (root.status === Status.AWAITING_APPROVAL && !root.externalReferences.trello) {
+      const demand = await this.tasks.findManyByDemand(root.id)
+      const original = demand.map((task) => describeTask(task, demand)).join('\n\n')
+      return this.ask(project, original + '\nComplemento do proprietário: ' + request, ownerMessageId, requesterId, true, undefined, undefined, turn, root.id)
+    }
+    if (root.status === Status.BLOCKED)
+      return (
+        root.code + ' está parada. Se quiser que eu continue de onde parou, manda “retoma ' + root.code + '”; se não precisa mais, “cancela ' + root.code + '”.'
+      )
+    return root.code + ' ainda está em andamento, então não abri outra demanda. Quando ela terminar, me fala o que mais precisa que eu monto o próximo plano.'
+  }
+
   private async discardPending(rootId: string, projectId: string) {
     const prior = await this.tasks.lockDemand(rootId)
     if (!prior.length || prior.some((t) => t.projectId !== projectId || t.status !== Status.AWAITING_APPROVAL || t.externalReferences.trello)) return false

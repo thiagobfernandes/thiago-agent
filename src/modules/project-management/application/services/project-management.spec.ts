@@ -383,6 +383,34 @@ it('cancels stopped demands on an owner command and refuses one that is running'
   expect(first.status).toBe(Status.CANCELED)
 })
 
+it('treats a message that cites an open demand as part of it instead of opening another one', async () => {
+  const { atlas, rows, executions, agent } = setup()
+  await atlas.handle('Atlas planeje login Contexty', 'plan', 'owner')
+  await atlas.handle('aprovo CTX-001', 'approval', 'owner')
+  const [first] = [...rows.values()]
+  await executions.record({ executionTaskId: first.executionTaskIds[0], stage: Stage.PLANNED })
+  const before = rows.size
+
+  expect(await atlas.handle('[CTX-001] verifique os próximos passos', 'm1', 'owner', routedPlan)).toContain('CTX-001 ainda está em andamento')
+
+  await executions.record({ executionTaskId: first.executionTaskIds[0], stage: Stage.FAILED, failureReason: 'Falha' }, 'owner')
+  expect(await atlas.handle('tá mas cadê os detalhes da CTX-001?', 'm2', 'owner', routedPlan)).toContain('“retoma CTX-001”')
+  expect(rows.size).toBe(before)
+  expect(agent.execute).toHaveBeenCalledTimes(1)
+})
+
+it('revises the plan still waiting for approval when a message cites it', async () => {
+  const { atlas, rows, agent } = setup()
+  await atlas.handle('Atlas planeje login Contexty', 'plan', 'owner')
+  const [original] = [...rows.values()]
+
+  expect(await atlas.handle('CTX-001 inclui o logout também', 'm1', 'owner', routedPlan)).toContain('Plano pro Contexty')
+
+  expect(agent.execute).toHaveBeenCalledTimes(2)
+  expect(JSON.stringify(agent.execute.mock.calls[1])).toContain('Complemento do proprietário: CTX-001 inclui o logout também')
+  expect(original.status).toBe(Status.CANCELED)
+})
+
 it('refuses to resume a task that is not blocked or comes from someone other than the owner', async () => {
   const { atlas, requeue } = setup()
   await atlas.handle('Atlas planeje login Contexty', 'plan', 'owner')

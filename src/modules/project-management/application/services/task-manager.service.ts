@@ -35,7 +35,7 @@ export class TaskManager {
       category,
       cardOnly,
       auditRepositories,
-      fingerprint: digest([project.id, cardId, request.trim().normalize('NFC').replace(/\r\n/g, '\n')]),
+      fingerprint: digest([project.id, cardId, normalizeForFingerprint(request)]),
       sensitive: this.sensitive(project),
       specific: requiresSpecificApproval(request),
       fetch: category === Operation.Audit && /\bgit fetch\b/i.test(request) && !/\b(?:sem|nao|não|evite)\b[^.\n]*\bfetch\b/i.test(request),
@@ -179,4 +179,11 @@ function buildLocalPlanTitle(request: string): string {
       ?.trim() ?? ''
   if (firstSentence.length <= LOCAL_PLAN_TITLE_LIMIT) return firstSentence
   return firstSentence.slice(0, LOCAL_PLAN_TITLE_LIMIT - 1).trimEnd() + '…'
+}
+
+// Pedido repetido com outra pontuação, acento ou caixa é o mesmo pedido.
+function normalizeForFingerprint(request: string): string {
+  return normalizeForMatch(request)
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
 }
