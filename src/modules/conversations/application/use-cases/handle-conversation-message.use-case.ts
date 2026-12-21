@@ -47,7 +47,6 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     await this.conversationHistory.appendMessage({ conversationId: conversationEntity.id, role: ConversationMessageRoleEnum.REQUESTER, text })
     const { ownerMessageId } = handleConversationMessageDTO
     const pending = conversationEntity.pendingProject
-    const last = recentMessages.at(-1)
     let change: AtlasTurn['pending'] | null | undefined
     const turn: AtlasTurn = {
       pending,
@@ -56,7 +55,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
         .slice(-4)
         .reverse()
         .map((message) => message.text),
-      immediate: Boolean(last && !last.isFromRequester() && last.text === conversationEntity.pendingPlan),
+      immediate: isPlanStillInView(recentMessages, conversationEntity.pendingPlan),
       approval: isExplicitApproval(text),
       change: (value) => {
         change = value ?? null
@@ -94,7 +93,14 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     if (!ownerMessageId && (restricted?.(text) || (conversationEntity.pendingPlan && restricted?.(conversationEntity.pendingPlan))))
       return replyManaged(RESTRICTED_CONTEXT_REPLY)
     const safeHistory = this.buildSafeHistory(recentMessages, restricted, ownerMessageId)
-    const initialDecision = await this.decideNextStep(conversationEntity, safeHistory, text, ownerMessageId ? await this.atlas?.projectNames() : undefined)
+    const initialDecision = await this.decideNextStep(conversationEntity, safeHistory, text, {
+      projects: ownerMessageId ? await this.atlas?.projectNames() : undefined,
+      trustApproval: Boolean(ownerMessageId),
+    })
+    if (pending && ownerMessageId && (initialDecision.approvesPlan || initialDecision.action === ConversationActionEnum.EXECUTE)) {
+      const approvalReply = await this.atlas?.handle(text, ownerMessageId, requesterId, { ...turn, approval: true, commandsOnly: true })
+      if (approvalReply) return replyManaged(approvalReply)
+    }
     if (initialDecision.action === ConversationActionEnum.PROJECT) {
       const intent = initialDecision.projectIntent ?? ProjectIntentEnum.PLAN
       const projectReply = await this.atlas?.handle(text, ownerMessageId, requesterId, {
@@ -137,7 +143,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     conversationEntity: ConversationEntity,
     recentMessages: ConversationMessageEntity[],
     text: string,
-    projects?: string[],
+    { projects, trustApproval }: { projects?: string[]; trustApproval: boolean },
   ): Promise<ConversationDecisionType> {
     const agentExecutionResult = await this.conversationalAgent.execute({
       message: text,
@@ -146,7 +152,8 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
       projects,
     })
     const decision = agentExecutionResult.output
-    if (decision.action === ConversationActionEnum.EXECUTE && conversationEntity.pendingPlan && !isExplicitApproval(text)) {
+    // Para o dono, a aprovação é o James quem entende ("pode seguir, e aprovo"); para os demais, só as frases fixas.
+    if (decision.action === ConversationActionEnum.EXECUTE && conversationEntity.pendingPlan && !trustApproval && !isExplicitApproval(text)) {
       return {
         action: ConversationActionEnum.REPLY,
         reply: 'O plano continua em aberto. Se estiver tudo certo com essa versão, manda “pode seguir”. Se quiser mudar algo, me diz o ajuste.',
@@ -211,6 +218,14 @@ function mapConversationTurn(conversationMessageEntity: ConversationMessageEntit
 }
 
 // A decisão do modelo sozinha não autoriza o efeito. Uma ressalva depois do aceite exige outra rodada.
+// A aprovação curta vale enquanto o plano ainda está entre as últimas mensagens; um "sim" antigo não aprova um plano esquecido.
+const PLAN_VIEW_WINDOW = 6
+
+function isPlanStillInView(recentMessages: ConversationMessageEntity[], pendingPlan?: string): boolean {
+  if (!pendingPlan) return false
+  return recentMessages.slice(-PLAN_VIEW_WINDOW).some((message) => !message.isFromRequester() && message.text === pendingPlan)
+}
+
 function isExplicitApproval(text: string): boolean {
   const normalized = text.normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase()
   return /^(?:(?:sim|ok|beleza|fechado)[,\s]+)?(?:sim|ok|aprovado|aprovo(?: o plano)?|confirmo|fechado|bora|manda (?:ver|bala)|pode (?:seguir|executar|comecar|implementar)|segue(?: o plano)?|👍)[.!\s👍]*$/u.test(

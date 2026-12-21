@@ -604,17 +604,42 @@ it('should keep decisions from a legacy plan and accept the next owner confirmat
   expect(await executions.confirmCard(executionId)).toBe(task.externalReferences.trello?.cardId)
 })
 
-it('should resolve a missing project from a short answer and reject a stale shortcut or a guest', async () => {
+it('should resolve a missing project from a short answer, reject a guest and accept the owner shortcut while the plan is in view', async () => {
   const { atlas, agent, create } = setup()
   const { send } = ownerChat(atlas)
   expect((await send('Crie um endpoint de login')).reply).toContain('qual projeto')
   expect((await send('Contexty')).reply).toContain('CTX-001')
   expect(agent.execute).toHaveBeenCalledWith(expect.objectContaining({ request: expect.stringContaining('endpoint de login') }), expect.anything())
   expect((await send('pode seguir', false)).reply).toContain('proprietário')
-  expect((await send('pode seguir')).reply).toContain('aprovo CTX-001')
   expect(create.execute).not.toHaveBeenCalled()
-  expect((await send('aprovo CTX-001')).reply).toContain('aprovado')
-  expect(create.execute).toHaveBeenCalledTimes(1)
+  expect((await send('pode seguir')).reply).toContain('CTX-001 aprovado')
+})
+
+it('should approve the pending plan when James reads a free-form approval from the owner', async () => {
+  const { atlas } = setup()
+  const { send, james } = ownerChat(atlas)
+  await send('Crie login no Contexty')
+  james.execute.mockResolvedValueOnce({ output: { action: ConversationActionEnum.EXECUTE, reply: 'Bora!' } } as never)
+  expect((await send('pode seguir, e aprovo')).reply).toContain('CTX-001 aprovado')
+})
+
+it('should approve the pending plan when James routes to the project but flags the message as an approval', async () => {
+  const { atlas } = setup()
+  const { send, james } = ownerChat(atlas)
+  await send('Crie login no Contexty')
+  james.execute.mockResolvedValueOnce({ output: { action: ConversationActionEnum.PROJECT, reply: 'Fechou', approvesPlan: true } } as never)
+  expect((await send('manda bala nisso aí')).reply).toContain('CTX-001 aprovado')
+})
+
+it('should ask for the plan code when the short approval comes long after the plan', async () => {
+  const { atlas } = setup()
+  const { send, james } = ownerChat(atlas)
+  await send('Crie login no Contexty')
+  for (const message of ['oi', 'tudo bem?', 'e aí']) {
+    james.execute.mockResolvedValueOnce({ output: { action: ConversationActionEnum.REPLY, reply: 'oi!' } } as never)
+    await send(message)
+  }
+  expect((await send('pode seguir')).reply).toContain('aprovo CTX-001')
 })
 
 it('should replace a proposal without approving its earlier version on a qualified yes', async () => {
