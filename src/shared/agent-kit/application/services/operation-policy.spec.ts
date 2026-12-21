@@ -52,6 +52,16 @@ it('routes each stage and never infers work permissions from a name', () => {
   expect(() => routeAccount(Role.DEVELOPER, { ...policy, approved: false }, settings)).toThrow('aprovação')
   expect(() => routeAccount(Role.DEVELOPER, { ...policy, operation: Op.Management }, settings)).toThrow('confidenciais')
 })
+it('moves planning and review to the support model except on high complexity', () => {
+  const supportSettings = { ...settings, AGENT_SUPPORT_MODEL: 'support' }
+  expect(routeAccount(Role.SUPERVISOR, policy, supportSettings).model).toBe('support')
+  expect(routeAccount(Role.SUPERVISOR, undefined, supportSettings).model).toBe('support')
+  expect(routeAccount(Role.REVIEWER, policy, supportSettings).model).toBe('support')
+  expect(routeAccount(Role.REVIEWER, { ...policy, complexity: 'high' }, supportSettings).model).toBe('large')
+  expect(routeAccount(Role.SUPERVISOR, { ...policy, complexity: 'high' }, supportSettings).model).toBe('large')
+  expect(routeAccount(Role.REVIEWER, undefined, supportSettings).model).toBe('large')
+  expect(routeAccount(Role.DEVELOPER, policy, supportSettings).model).toBe('medium')
+})
 it('denies writes outside the current task and removes audit write permissions', () => {
   expect(() => applyPolicy(def, context, 'other')).toThrow('cartão')
   expect(() => applyPolicy(def, { ...context, projectAgents: [] }, 't')).toThrow('Agente')
