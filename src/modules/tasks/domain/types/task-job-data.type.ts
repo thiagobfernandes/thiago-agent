@@ -1,1 +1,1 @@
-export type TaskJobDataType = { taskId: string }
+export type TaskJobDataType = { taskId: string; pausedForUsageLimit?: boolean }

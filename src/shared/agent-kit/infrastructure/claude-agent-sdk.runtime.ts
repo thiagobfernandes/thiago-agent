@@ -26,7 +26,8 @@ import { AgentMcpServersEnvironmentSchema } from './agent-mcp-servers-environmen
 import { buildExternalMcpServers, buildExternalMcpToolRules } from './agent-mcp-servers.factory.js'
 import { buildAgentSkillOptions, SKILL_TOOL_NAME, validateAgentSkills } from './agent-skills.factory.js'
 import { AnthropicEnvironmentSchema } from './anthropic-environment.schema.js'
-import { ClaudeQuotaExhausted, queryAfterQuotaCheck, reportsQuotaRejection } from './claude-quota.js'
+import { AgentUsageLimitError } from '../domain/agent-usage-limit.error.js'
+import { ClaudeQuotaExhausted, extractRejectionResetsAt, queryAfterQuotaCheck, reportsQuotaRejection } from './claude-quota.js'
 import { runLocalCodex } from './codex-local.runtime.js'
 import { buildDestructiveCommandHooks } from './destructive-command.hook.js'
 import { buildSecretFileHooks } from './secret-file.hook.js'
@@ -93,11 +94,23 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
       return verify(await this.runAttempt(definition, input, claudeModel, AgentProviderEnum.ANTHROPIC))
     } catch (error) {
       if (!(error instanceof ClaudeQuotaExhausted)) throw error
-      if (input.sessionId) throw new Error('Claude usage limit reached in a resumed Claude session; start a new task for Codex')
-      if (account === AgentAccountEnum.WORK && !this.environment.AGENT_WORK_CODEX_HOME) {
-        throw new Error('Claude usage limit reached; AGENT_WORK_CODEX_HOME is required for the work fallback')
-      }
-      return verify(await this.runAttempt(definition, input, codexModel, AgentProviderEnum.CODEX))
+      // Sem como cair no Codex (sessão do Claude retomada, conta de trabalho sem login do Codex), a tarefa pausa até o limite liberar.
+      if (input.sessionId || (account === AgentAccountEnum.WORK && !this.environment.AGENT_WORK_CODEX_HOME)) throw new AgentUsageLimitError(error.resetsAt)
+      return verify(await this.runCodexFallback(definition, input, codexModel, error.resetsAt))
+    }
+  }
+
+  private async runCodexFallback<Output>(
+    definition: AgentDefinitionType<Output>,
+    input: AgentExecutionInputType,
+    codexModel: string | undefined,
+    claudeResetsAt?: Date,
+  ) {
+    try {
+      return await this.runAttempt(definition, input, codexModel, AgentProviderEnum.CODEX)
+    } catch (error) {
+      if (error instanceof Error && /usage limit/i.test(error.message)) throw new AgentUsageLimitError(claudeResetsAt)
+      throw error
     }
   }
 
@@ -269,8 +282,9 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
     let requestedTool = false
     for await (const message of stream) {
       if (reportsQuotaRejection(message)) {
-        if (requestedTool) throw new Error('Claude usage limit reached after tool use; execution stopped to avoid repeating actions')
-        throw new ClaudeQuotaExhausted()
+        // Depois de usar ferramenta, não troca de motor no meio: a tarefa pausa e a etapa recomeça quando o limite liberar.
+        if (requestedTool) throw new AgentUsageLimitError(extractRejectionResetsAt(message))
+        throw new ClaudeQuotaExhausted(extractRejectionResetsAt(message))
       }
       if (message.type === 'assistant' && this.extractRequestedTools(message).length) requestedTool = true
       if (message.type === 'result') {

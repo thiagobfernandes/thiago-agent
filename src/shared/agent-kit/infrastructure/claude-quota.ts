@@ -2,9 +2,16 @@ import { query, USAGE_LIMIT_ERROR_PREFIXES } from '@anthropic-ai/claude-agent-sd
 import type { Options, SDKControlGetUsageResponse, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 
 export class ClaudeQuotaExhausted extends Error {
-  constructor() {
+  constructor(readonly resetsAt?: Date) {
     super('Claude usage limit reached')
   }
+}
+
+// O SDK manda resetsAt em segundos; aceita milissegundos também, por segurança.
+export function extractRejectionResetsAt(message: SDKMessage): Date | undefined {
+  if (message.type !== 'rate_limit_event' || !message.rate_limit_info.resetsAt) return undefined
+  const resetsAt = message.rate_limit_info.resetsAt
+  return new Date(resetsAt < 1e12 ? resetsAt * 1000 : resetsAt)
 }
 
 export function reportsQuotaRejection(message: SDKMessage): boolean {
@@ -19,11 +26,24 @@ export function reportsQuotaRejection(message: SDKMessage): boolean {
 }
 
 export function planExhausted(usage: SDKControlGetUsageResponse, model: string): boolean {
+  return findExhaustedWindows(usage, model).length > 0
+}
+
+// Com mais de uma janela esgotada, vale a que libera por último.
+export function findPlanResetsAt(usage: SDKControlGetUsageResponse, model: string): Date | undefined {
+  const resets = findExhaustedWindows(usage, model)
+    .map((window) => (window.resets_at ? Date.parse(window.resets_at) : NaN))
+    .filter((time) => !Number.isNaN(time))
+  return resets.length ? new Date(Math.max(...resets)) : undefined
+}
+
+function findExhaustedWindows(usage: SDKControlGetUsageResponse, model: string) {
   const limits = usage.rate_limits
-  if (!usage.rate_limits_available || !limits || limits.extra_usage?.is_enabled) return false
+  if (!usage.rate_limits_available || !limits || limits.extra_usage?.is_enabled) return []
   const modelWindow = model.includes('opus') ? limits.seven_day_opus : model.includes('sonnet') ? limits.seven_day_sonnet : undefined
-  return [limits.five_hour, limits.seven_day, modelWindow].some(
-    (window) => window?.utilization != null && window.utilization >= 100 && (!window.resets_at || Date.parse(window.resets_at) > Date.now()),
+  return [limits.five_hour, limits.seven_day, modelWindow].filter(
+    (window): window is NonNullable<typeof window> =>
+      window?.utilization != null && window.utilization >= 100 && (!window.resets_at || Date.parse(window.resets_at) > Date.now()),
   )
 }
 
@@ -47,7 +67,7 @@ export async function* queryAfterQuotaCheck(prompt: string, options: Options) {
       timeout,
       session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }).catch(() => undefined),
     ])
-    if (usage && planExhausted(usage, options.model ?? '')) throw new ClaudeQuotaExhausted()
+    if (usage && planExhausted(usage, options.model ?? '')) throw new ClaudeQuotaExhausted(findPlanResetsAt(usage, options.model ?? ''))
     release(true)
     yield* session
   } finally {

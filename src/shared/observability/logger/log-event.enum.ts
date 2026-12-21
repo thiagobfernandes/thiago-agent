@@ -7,6 +7,8 @@ export enum LogEventEnum {
   JOB_STARTED = 'job.started',
   JOB_FINISHED = 'job.finished',
   JOB_FAILED = 'job.failed',
+  JOB_DELAYED_USAGE_LIMIT = 'job.usage_limit.delayed',
+  TASK_USAGE_LIMIT_PAUSED = 'task.usage_limit.paused',
 
   WORKFLOW_STARTED = 'workflow.started',
   WORKFLOW_FINISHED = 'workflow.finished',
