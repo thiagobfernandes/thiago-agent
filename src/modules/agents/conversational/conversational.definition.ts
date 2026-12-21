@@ -22,6 +22,12 @@ const ConversationDecisionSchema = z.object({
     .string()
     .optional()
     .describe("Só na ação 'project': o identificador antes dos dois-pontos do projeto escolhido em 'Projetos cadastrados'. Vazio se não der para saber qual."),
+  approvesPlan: z
+    .boolean()
+    .optional()
+    .describe(
+      "true quando a mensagem aprova o plano em discussão do jeito que está, com qualquer palavra ('pode seguir, e aprovo', 'manda bala', 'fechou'). false se pedir ajuste, tiver dúvida ou não houver plano.",
+    ),
   development: z.boolean().optional().describe('Marque true em propostas de desenvolvimento de software, automações, skills, scripts e regras dos agentes.'),
 })
 
