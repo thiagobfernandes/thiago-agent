@@ -8,6 +8,8 @@ import { ProjectCategoryEnum } from '../enums/project-category.enum.js'
 import { ProjectPriorityEnum } from '../enums/project-priority.enum.js'
 import { ProjectStatusEnum } from '../enums/project-status.enum.js'
 import { ProjectIntegrationsType, TrelloProjectIntegrationType } from '../types/project-integrations.type.js'
+import type { RepositoryHostType } from '../types/repository-host.type.js'
+import { RepositoryAuthenticationEnum } from '../enums/repository-authentication.enum.js'
 
 export type ProjectPropsType = {
   id: string
@@ -118,6 +120,19 @@ export class ProjectEntity extends BaseEntity<ProjectPropsType> {
     return Array.isArray(this.settings.aliases)
       ? this.settings.aliases.filter((value): value is string => typeof value === 'string' && value.trim().length >= 2)
       : []
+  }
+
+  get repositoryHost(): RepositoryHostType | undefined {
+    const repositoryHost = this.settings.repositoryHost as Partial<RepositoryHostType> | undefined
+    if (!repositoryHost?.provider || !repositoryHost.organization) return undefined
+    if (!repositoryHost.tokenEnv && repositoryHost.authentication !== RepositoryAuthenticationEnum.GH_CLI) return undefined
+    return repositoryHost as RepositoryHostType
+  }
+
+  get hostRepositories(): string[] {
+    if (this.repositories.length > 0) return this.repositories
+    const defaultRepository = this.repositoryHost?.defaultRepository
+    return defaultRepository ? [defaultRepository] : []
   }
 
   get repositories(): string[] {

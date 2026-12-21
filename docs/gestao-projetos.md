@@ -68,6 +68,24 @@ Cada transição recebe uma versão. Se várias etapas ocorrerem entre duas sinc
 
 Com `AGENT_COMMUNICATION_ENABLED=true`, envie `histórico NOUS-001` pelo WhatsApp do proprietário. O Atlas mostra até 12 mensagens recentes da tarefa, em ordem cronológica, com remetente, destinatário e tipo. Cada subtarefa tem seu próprio código. O banco guarda resumos de até 1.500 caracteres, com filtragem de credenciais reconhecidas e de blocos de código cercados por três crases. A consulta exibe até 210 caracteres por mensagem. Trello e Slack recebem textos de andamento separados. Os limites de mensagens por demanda e de rodadas por par podem encurtar o histórico.
 
+## Acesso aos repositórios
+
+Cada projeto declara em `projects.local.json` onde está o git (`repositoryHost`) e o **nome** da variável do token (`tokenEnv`). O valor do token fica só no `.env`, que os agentes não conseguem ler.
+
+| Projeto | Servidor | Organização / projeto | Variável |
+|---|---|---|---|
+| Orbita | Forgejo (`git.exemplo.com.br`) | exemplo | `ORBITA_ACCESS_TOKEN` |
+| Nimbus (`~/dev/nimbus`, com `nimbus-telemetria` dentro), Nimbus Telemetria | Azure DevOps | exemplo-org / nimbus | `NIMBUS_ACCESS_TOKEN` |
+| Acme | Azure DevOps | AcmeGroup / APPCloud | `ACME_ACCESS_TOKEN` |
+| Contexty | Azure DevOps | contexty / Contexty | `CONTEXTY_ACCESS_TOKEN` |
+| tbfernandes | GitHub | thiagobfernandes | sem token: usa o login do `gh` (`authentication: gh_cli`) |
+
+Com o token preenchido e o app reiniciado, Supervisor, Developer e Reviewer das tarefas do projeto ganham a ferramenta `list_open_pull_requests`. O agente escolhe só o repositório, entre os do projeto (`repositories` ou `defaultRepository`); servidor, organização e token ficam com o NOUS (`RepositoryHostHttpAdapter`). Sem token, a ferramenta não aparece.
+
+Por enquanto é só leitura. Commit, push e abertura de PR ainda não existem: a próxima etapa é uma entrega controlada pelo NOUS (branch `nous/<código>`, PR, nunca push direto na `main`, nunca merge), só em tarefa aprovada.
+
+Validado só com respostas simuladas nos testes; a primeira chamada real acontece quando os tokens forem preenchidos.
+
 ## Trello
 
 Configure uma [chave e um token de acesso](https://developer.atlassian.com/cloud/trello/guides/rest-api/authorization/) em `.env` com `TRELLO_ENABLED=true`, `TRELLO_KEY` e `TRELLO_TOKEN`. Use leitura para inspeção e escrita para provisionar ou atualizar cartões. O comando de inspeção lista os workspaces e os quadros do membro. Defina `TRELLO_WORKSPACE_ID` com o ID retornado e faça a prévia conectada.

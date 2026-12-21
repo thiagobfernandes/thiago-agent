@@ -1,5 +1,6 @@
 import { policies } from '../../../../shared/agent-kit/domain/operation-policy.js'
 import { McpGateway } from './mcp-gateway.service.js'
+import { RepositoryHostToolsService } from './repository-host-tools.service.js'
 import { AgentRoleEnum } from '../../../../shared/agent-kit/domain/agent-role.enum.js'
 import { TaskManager } from './task-manager.service.js'
 import { redactSecretText } from '../../../../shared/application/secret-text.redactor.js'
@@ -49,6 +50,7 @@ export class ProjectExecutionService {
     private readonly create: CreateTaskUseCase,
     private readonly board: ProjectBoardPort,
     private readonly gateway?: McpGateway,
+    private readonly repositoryHostTools?: RepositoryHostToolsService,
   ) {}
 
   async approve(root: ProjectTaskEntity, requesterId: string, explicitCode?: string) {
@@ -174,13 +176,18 @@ export class ProjectExecutionService {
       policy,
       request,
       projectTools: {
-        supervisor: this.gateway?.tools(project, AgentRoleEnum.SUPERVISOR),
-        reviewer: this.gateway?.tools(project, AgentRoleEnum.REVIEWER),
+        supervisor: [...(this.gateway?.tools(project, AgentRoleEnum.SUPERVISOR) ?? []), ...this.findRepositoryTools(project, AgentRoleEnum.SUPERVISOR)],
+        developer: this.findRepositoryTools(project, AgentRoleEnum.DEVELOPER),
+        reviewer: [...(this.gateway?.tools(project, AgentRoleEnum.REVIEWER) ?? []), ...this.findRepositoryTools(project, AgentRoleEnum.REVIEWER)],
       },
       workspacePath: project.workspacePath,
       context: project.knowledgeContext,
       taskBudget: project.findSettingNumber('taskBudgetUsd') ?? this.config.PROJECT_TASK_BUDGET_USD,
     }
+  }
+
+  private findRepositoryTools(project: ProjectEntity, role: AgentRoleEnum) {
+    return this.repositoryHostTools?.tools(project, role) ?? []
   }
 
   async checkTokens(projectId: string, executionId: string, limit: number) {

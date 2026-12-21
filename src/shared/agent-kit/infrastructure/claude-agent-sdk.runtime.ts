@@ -66,6 +66,7 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
       definition = {
         ...definition,
         customTools: [
+          ...(definition.customTools ?? []),
           {
             ...tool,
             handle: async (args) => {

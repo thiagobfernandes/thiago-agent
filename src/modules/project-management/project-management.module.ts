@@ -1,5 +1,8 @@
 import { ProjectResolver } from './application/services/project-resolver.service.js'
 import { McpGateway } from './application/services/mcp-gateway.service.js'
+import { RepositoryHostToolsService } from './application/services/repository-host-tools.service.js'
+import { RepositoryHostPort } from './domain/ports/repository-host.port.js'
+import { RepositoryHostHttpAdapter } from './infrastructure/repository-host/repository-host.http.adapter.js'
 import { ProjectCatalogPort } from './domain/ports/project-catalog.port.js'
 import { LocalProjectCatalog } from './infrastructure/local-project-catalog.js'
 import { AgentsModule } from '../agents/index.js'
@@ -42,6 +45,8 @@ import { TrelloBoardAdapter } from './infrastructure/trello/trello-board.adapter
   providers: [
     TrelloBoardAdapter,
     McpGateway,
+    RepositoryHostToolsService,
+    { provide: RepositoryHostPort, useClass: RepositoryHostHttpAdapter },
     ProjectResolver,
     { provide: ProjectCatalogPort, useClass: LocalProjectCatalog },
     AtlasService,
