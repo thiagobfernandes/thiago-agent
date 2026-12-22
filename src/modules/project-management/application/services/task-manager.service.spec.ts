@@ -85,6 +85,14 @@ describe('TaskManager.policy', () => {
     expect(TaskManager.policy(project, approve()).complexity).toBe('high')
   })
 
+  it('should mark the external effect asked explicitly, apart from the complexity', () => {
+    const [task] = buildPlan(project, [plannedTask], [1], 'project_manager')
+    task.setOperation({ ...TaskManager.identify(project, 'Implemente o filtro e publique em produção'), complexity: 'low' })
+    TaskManager.authorize(project, task, 'owner')
+    expect(TaskManager.policy(project, task)).toMatchObject({ complexity: 'low', externalEffect: true })
+    expect(TaskManager.policy(project, approve('low')).externalEffect).toBe(false)
+  })
+
   it('should block an approved operation whose category an older version serialized', () => {
     const [task] = buildPlan(project, [plannedTask], [1], 'project_manager')
     task.setOperation({ ...TaskManager.identify(project, 'Implemente o filtro'), category: 'feature' as Operation })

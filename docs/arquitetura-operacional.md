@@ -101,6 +101,15 @@ A [migração 2026122100000](../src/modules/project-management/infrastructure/pe
   - uma reconciliação (soma dos jobs = total das execuções).
 
   Sessão retomada conta só a diferença, porque o SDK informa o acumulado.
+- **Modelo por complexidade e risco** ([RM-021](nous/decisoes.md#rm-021)), em `model-policy.ts`. A escolha acontece depois de conta, aprovação e lista profissional, e não mexe em ferramentas nem permissões.
+  - Supervisor e Reviewer:
+    - complexidade baixa ou média usa o `AGENT_SUPPORT_MODEL`;
+    - complexidade alta usa o `ANTHROPIC_MODEL`;
+    - efeito externo pedido explicitamente (deploy, publicar, excluir, enviar a terceiros) em projeto profissional também usa o `ANTHROPIC_MODEL`, porque risco é medido separado de esforço.
+  - Developer e Documentation ficam no `ANTHROPIC_MODEL`. Trocar o modelo deles é experimento separado (`AGENT_DEVELOPER_MODEL_BY_COMPLEXITY`, desligado), e mesmo ligado nunca desce ao econômico.
+  - Tarefa sem complexidade no plano fica no padrão conservador da operação (desenvolvimento = alta).
+  - `AGENT_MODEL_POLICY=principal` desliga a política.
+  - Cada execução grava em `agent_executions.metadata` a decisão (`modelDecision`: política, complexidade, motivo) e, se cair no Codex, o motivo (`fallbackReason`).
 - **`maxTurns`**: `npm run agents:check-max-turns` confere o SDK instalado contra uma API falsa local, sem custo. O limite é respeitado e, no corte, `num_turns` vem como limite + 1. Cada execução grava o `maxTurns` com que rodou, e o relatório compara (`turnLimits`).
 
 ## Validação e pendências em 21/12/2026

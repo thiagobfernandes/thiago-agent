@@ -77,6 +77,8 @@ export type ExecutionPolicy = {
   confidential: boolean
   operation: Operation
   complexity: Rules['complexity']
+  // Pedido com efeito externo que exige aprovação específica (deploy, publicar, excluir, enviar a terceiros).
+  externalEffect?: boolean
   approved: boolean
   cardOnly?: boolean
   fetch?: boolean

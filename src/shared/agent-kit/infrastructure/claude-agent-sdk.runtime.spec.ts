@@ -522,6 +522,9 @@ describe('Codex quota fallback', () => {
     expect(close).toHaveBeenCalledOnce()
     expect(tracker.fail).toHaveBeenCalledOnce()
     expect(tracker.start.mock.calls.map(([props]) => props.provider)).toEqual(['anthropic', 'codex'])
+    expect(tracker.start.mock.calls.map(([props]) => props.metadata.fallbackReason)).toEqual([undefined, 'claude_quota_exhausted'])
+    expect(tracker.start.mock.calls[1][0].metadata.modelDecision).toEqual(tracker.start.mock.calls[0][0].metadata.modelDecision)
+    expect(tracker.start.mock.calls[0][0].metadata.modelDecision).toMatchObject({ policy: 'complexity', reason: expect.any(String) })
     expect(query).toHaveBeenCalledTimes(1)
     expect(runLocalCodex).toHaveBeenCalledWith(
       structuredReviewerDefinition,

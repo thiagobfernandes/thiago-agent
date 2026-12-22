@@ -43,9 +43,9 @@ it.each([
 })
 
 it('routes each stage and never infers work permissions from a name', () => {
-  expect(routeAccount(Role.SUPERVISOR, policy, settings)).toEqual({ account: Account.WORK, model: 'medium' })
-  expect(routeAccount(Role.REVIEWER, policy, settings)).toEqual({ account: Account.WORK, model: 'large' })
-  expect(routeAccount(Role.FINALIZER, { ...policy, confidential: false }, settings)).toEqual({ account: Account.PERSONAL, model: 'small' })
+  expect(routeAccount(Role.SUPERVISOR, policy, settings)).toMatchObject({ account: Account.WORK, model: 'medium' })
+  expect(routeAccount(Role.REVIEWER, policy, settings)).toMatchObject({ account: Account.WORK, model: 'large' })
+  expect(routeAccount(Role.FINALIZER, { ...policy, confidential: false }, settings)).toMatchObject({ account: Account.PERSONAL, model: 'small' })
   expect(routeAccount(Role.PROJECT_MANAGER, undefined, settings).account).toBe(Account.PERSONAL)
   expect(routeAccount(Role.DEVELOPER, { ...policy, professional: false, confidential: false }, settings).account).toBe(Account.PERSONAL)
   expect(() => routeAccount(Role.DEVELOPER, { ...policy, slug: 'orbita-copy' }, settings)).toThrow('lista')
@@ -60,7 +60,8 @@ it('moves planning and review to the support model except on high complexity', (
   expect(routeAccount(Role.REVIEWER, { ...policy, complexity: 'high' }, supportSettings).model).toBe('large')
   expect(routeAccount(Role.SUPERVISOR, { ...policy, complexity: 'high' }, supportSettings).model).toBe('large')
   expect(routeAccount(Role.REVIEWER, undefined, supportSettings).model).toBe('large')
-  expect(routeAccount(Role.DEVELOPER, policy, supportSettings).model).toBe('medium')
+  // RM-021: o Developer fica no principal; trocar o modelo dele é experimento separado (model-policy.spec.ts).
+  expect(routeAccount(Role.DEVELOPER, policy, supportSettings).model).toBe('large')
 })
 it('denies writes outside the current task and removes audit write permissions', () => {
   expect(() => applyPolicy(def, context, 'other')).toThrow('cartão')

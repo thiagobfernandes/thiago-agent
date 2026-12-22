@@ -173,7 +173,9 @@ export class TaskManager {
       repositories: project.repositories,
       auditRepositories: op.auditRepositories,
       withdrawnRepositories: op.withdrawnRepositories,
+      // Tarefa sem complexidade do plano (anterior ao contrato do RM-009) fica no padrão conservador da operação.
       complexity: op.complexity ?? rules.complexity,
+      externalEffect: op.specific,
       fetch: op.fetch,
     }
   }

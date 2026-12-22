@@ -4,6 +4,7 @@ import { Operation } from '../domain/operation-policy.js'
 import { INVALID_STRUCTURED_OUTPUT } from '../domain/agent-output.error.js'
 import { applyPolicy } from '../application/services/policy-engine.js'
 import { routeAccount, routeContextProjectAccount } from '../application/services/account-router.js'
+import type { ModelDecisionType } from '../domain/model-decision.type.js'
 import path from 'node:path'
 import { createSdkMcpServer, ModelUsage, Options, SDKAssistantMessage, SDKMessage, SDKResultMessage, tool } from '@anthropic-ai/claude-agent-sdk'
 import { Injectable } from '@nestjs/common'
@@ -38,6 +39,10 @@ import { buildUndeclaredMcpToolHooks } from './undeclared-mcp-tool.hook.js'
 const CUSTOM_TOOLS_SERVER_NAME = 'agent-tools'
 const DIRECTORIES_SEPARATOR = ','
 const MAX_SKILL_NAME_LENGTH = 80
+// O Claude esgotou o limite de uso e a etapa caiu no Codex, na mesma conta e com as mesmas permissões.
+const CLAUDE_QUOTA_FALLBACK = 'claude_quota_exhausted'
+
+type AttemptRoutingType = { model?: string; provider: AgentProviderEnum; decision?: ModelDecisionType; fallbackReason?: string }
 
 type RequestedToolType = { toolName: string; skillName?: string }
 
@@ -86,44 +91,52 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
       if (audit?.fetch && repositories.some((repository) => !verified.has(repository))) throw Error('Faltam evidências do fetch dos repositórios autorizados')
       return result
     }
-    const { account, model: claudeModel } = projectScope.contextProject
+    const {
+      account,
+      model: claudeModel,
+      decision,
+    } = projectScope.contextProject
       ? routeContextProjectAccount(definition.role, projectScope.contextProject, this.environment, definition.economyModel, definition.model)
       : routeAccount(definition.role, projectScope.policy, this.environment, definition.economyModel, definition.model)
     if (input.account && input.account !== account) throw Error('Conta solicitada fora do escopo autorizado')
     input = { ...input, account }
     if (projectScope.policy?.confidential && definition.role === 'finalizer') throw Error('Entrega confidencial exige resumo local')
     const codexModel = (definition.economyModel && this.environment.AGENT_CODEX_ECONOMY_MODEL) || this.environment.AGENT_CODEX_MODEL
-    if (input.sessionId?.startsWith('codex:')) return verify(await this.runAttempt(definition, input, codexModel, AgentProviderEnum.CODEX))
+    if (input.sessionId?.startsWith('codex:'))
+      return verify(await this.runAttempt(definition, input, { model: codexModel, provider: AgentProviderEnum.CODEX, decision }))
     try {
-      return verify(await this.runAttempt(definition, input, claudeModel, AgentProviderEnum.ANTHROPIC))
+      return verify(await this.runAttempt(definition, input, { model: claudeModel, provider: AgentProviderEnum.ANTHROPIC, decision }))
     } catch (error) {
       if (!(error instanceof ClaudeQuotaExhausted)) throw error
       // Sem como cair no Codex (sessão do Claude retomada, conta de trabalho sem login do Codex), a tarefa pausa até o limite liberar.
       if (input.sessionId || (account === AgentAccountEnum.WORK && !this.environment.AGENT_WORK_CODEX_HOME)) throw new AgentUsageLimitError(error.resetsAt)
-      return verify(await this.runCodexFallback(definition, input, codexModel, error.resetsAt))
+      return verify(
+        await this.runCodexFallback(
+          definition,
+          input,
+          { model: codexModel, provider: AgentProviderEnum.CODEX, decision, fallbackReason: CLAUDE_QUOTA_FALLBACK },
+          error.resetsAt,
+        ),
+      )
     }
   }
 
   private async runCodexFallback<Output>(
     definition: AgentDefinitionType<Output>,
     input: AgentExecutionInputType,
-    codexModel: string | undefined,
+    attemptRouting: AttemptRoutingType,
     claudeResetsAt?: Date,
   ) {
     try {
-      return await this.runAttempt(definition, input, codexModel, AgentProviderEnum.CODEX)
+      return await this.runAttempt(definition, input, attemptRouting)
     } catch (error) {
       if (error instanceof Error && /usage limit/i.test(error.message)) throw new AgentUsageLimitError(claudeResetsAt)
       throw error
     }
   }
 
-  private async runAttempt<Output>(
-    definition: AgentDefinitionType<Output>,
-    input: AgentExecutionInputType,
-    model: string | undefined,
-    provider: AgentProviderEnum,
-  ) {
+  private async runAttempt<Output>(definition: AgentDefinitionType<Output>, input: AgentExecutionInputType, attemptRouting: AttemptRoutingType) {
+    const { model, provider } = attemptRouting
     const agentExecutionEntity = await this.agentExecutionTracker.start({
       taskId: input.taskId ?? CorrelationContext.get().taskId,
       agentId: definition.name,
@@ -145,6 +158,8 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
         structuredOutput: Boolean(definition.outputSchema),
         resumed: Boolean(input.sessionId),
         account: input.account ?? AgentAccountEnum.PERSONAL,
+        modelDecision: attemptRouting.decision,
+        fallbackReason: attemptRouting.fallbackReason,
       },
     })
     const correlationContext = {
