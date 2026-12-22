@@ -695,4 +695,49 @@ describe('TaskExecutionWorkflow handoff limits and resumption (RM-025)', () => {
     const finalState = await agents.workflow.run(workflowInput, 'cost')
     expect(finalState.technicalHandoffs[0].answer).toMatchObject({ costUsd: 0.1, executionId: 'execution-id' })
   })
+
+  it('saída da fase 6 (percurso 3): pergunta, resposta gravada, queda, retomada, revisão e conclusão com registro e contagem de chamadas', async () => {
+    const store = new Map<string, unknown>()
+    const journal = journalFixture(store)
+    const first = scripted(journal)
+    first.developerOutputs.push(question('B-tree ou GIN?'))
+    let supervisorSteps = 0
+    await expect(
+      runDurable(first.workflow, ({ nodeName }) => {
+        if (nodeName === 'supervisor' && ++supervisorSteps === 2) throw Error('processo caiu depois de gravar a resposta')
+      }),
+    ).rejects.toThrow('processo caiu')
+    expect(first.callOrder).toEqual(['supervisor', 'developer', 'supervisor'])
+
+    const resumed = scripted(journal)
+    resumed.reviewer.execute.mockImplementationOnce(async () => {
+      resumed.callOrder.push('reviewer')
+      return buildResult({ approved: false, issues: [{ file: 'src/a.ts', detail: 'faltou o teste do índice' }] }, 0.1) as never
+    })
+    const finalState = await runDurable(resumed.workflow)
+
+    expect(resumed.supervisor.execute).not.toHaveBeenCalled()
+    expect(resumed.developer.execute).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ supervisorAnswer: expect.objectContaining({ answer: 'Use B-tree.' }) }),
+      expect.anything(),
+    )
+    expect(resumed.callOrder).toEqual(['developer', 'reviewer', 'developer', 'reviewer', 'documentation', 'finalizer'])
+    expect(finalState.technicalHandoffs).toEqual([
+      expect.objectContaining({
+        from: 'developer',
+        to: 'supervisor',
+        question: 'B-tree ou GIN?',
+        status: 'answered',
+        effect: 'developer_continues',
+        answer: expect.objectContaining({ outcome: 'decision', answer: 'Use B-tree.', costUsd: 0.1 }),
+      }),
+    ])
+    expect(finalState.reviewRounds).toBe(2)
+    expect(finalState.reviewVerdict?.approved).toBe(true)
+    expect(finalState.developerReport?.changedFiles).toEqual(['src/a.ts'])
+    expect(finalState.finalMessage).toContain('Pronto')
+    expect([...store.values()].every((entry) => entry !== null)).toBe(true)
+    expect(first.callOrder.length + resumed.callOrder.length).toBe(9)
+  })
 })
