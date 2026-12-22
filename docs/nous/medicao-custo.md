@@ -45,6 +45,16 @@ npm run agents:check-max-turns -- 15                       # conferência do max
 - Leia o custo desconhecido antes de concluir: com muitas execuções no Codex ou interrompidas, o total conhecido subestima o gasto.
 - Registre o resultado observado mesmo quando não houver economia.
 
+### Revisão e verificação (RM-023)
+
+Para ver se menos rodadas de revisão vieram com perda de cobertura, compare por job de código:
+
+- `reviewerReturns` (retornos do Reviewer ao Developer) e custo por job concluído;
+- regressões: jobs reabertos ou com nova revisão aprovada depois da conclusão (`revision`), e pendências deixadas na mensagem final;
+- `skills`: quantas execuções do Developer abriram `receiving-code-review` e `verification-before-completion`.
+
+A situação da verificação (validada, com falha, incompleta) aparece no aviso da mensagem final e no `developerReport` do diário do workflow (`workflow_steps`). O relatório de custo ainda não a agrega, então use uma consulta manual por enquanto. Não conclua nada com menos de 10 jobs de código por janela.
+
 ## Limite de turnos do Supervisor (passo 4)
 
 | Hipótese | Resultado |

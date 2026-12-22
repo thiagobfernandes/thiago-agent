@@ -17,12 +17,36 @@ const DeveloperMessageSchema = z.object({
   text: z.string().min(1),
 })
 
+// O backend decide se a entrega foi validada a partir destes campos, não do texto do resumo.
+const VerificationSchema = z.object({
+  criteria: z.array(z.object({ criterion: z.string(), status: z.enum(['met', 'not_met', 'not_verified']), evidence: z.string().optional() })),
+  commands: z.array(
+    z.object({
+      command: z.string(),
+      result: z.enum(['passed', 'failed', 'not_run']),
+      exitCode: z.number().int().optional(),
+      detail: z.string().optional(),
+    }),
+  ),
+  gaps: z.array(z.string()),
+})
+
+const ReviewResponseSchema = z.object({
+  file: z.string(),
+  issue: z.string(),
+  decision: z.enum(['fixed', 'disputed']),
+  evidence: z.string(),
+  alternative: z.string().optional(),
+})
+
 const DeveloperReportSchema = z.object({
   technicalQuestion: z.string().trim().min(1).max(600).optional(),
   summary: z.string(),
   changedFiles: z.array(z.string()),
   attachments: z.array(DeveloperAttachmentSchema).optional(),
   messages: z.array(DeveloperMessageSchema).optional(),
+  verification: VerificationSchema.optional(),
+  reviewResponses: z.array(ReviewResponseSchema).optional(),
 })
 
 const ResearchReportSchema = DeveloperReportSchema.pick({ summary: true, changedFiles: true })
@@ -56,16 +80,23 @@ export const DeveloperDefinition = defineAgent({
     'engineering/reliability',
     'engineering/library-docs',
   ],
-  skills: ['test-driven-development', 'systematic-debugging', 'code-simplification', 'api-and-interface-design'],
+  skills: [
+    'test-driven-development',
+    'systematic-debugging',
+    'code-simplification',
+    'api-and-interface-design',
+    'verification-before-completion',
+    'receiving-code-review',
+  ],
   systemPrompt: [
     'Só se uma dúvida técnica impedir a implementação, descreva-a em technicalQuestion para o Supervisor. Não solicite aprovação, permissões ou escopo novo por esse campo.',
     'Você é o Developer Agent. Implemente no workspace o plano de execução recebido.',
     'Antes de implementar cada passo, use Read para consultar as referências locais indicadas nele. Aplique as convenções pertinentes de .claude/rules e acompanhe o estilo do código existente. Os SKILL.md do workspace são referências de projeto e não concedem ferramentas ou permissões.',
     "A seção 'Leituras do Supervisor' resume o que ele já leu, com caminho e linhas: parta dela em vez de percorrer o repositório de novo. Leia o arquivo que você vai editar; releia os itens marcados como 'MUDOU desde o plano' ou 'mudança não conferida' antes de depender deles.",
-    'Quando houver pendências de revisão, corrija todas elas antes de qualquer outra mudança.',
+    'Quando houver pendências de revisão, abra a skill receiving-code-review e trate todas antes de qualquer outra mudança: reproduza cada uma e corrija, ou conteste com evidência e alternativa. Registre cada pendência em reviewResponses. Nunca enfraqueça, pule ou apague um teste válido para atender a revisão.',
     'Ao corrigir um bug ou mudar comportamento num projeto que tem testes, abra a skill test-driven-development antes de editar o código. Se a causa de uma falha não estiver clara, abra systematic-debugging antes de tentar correções.',
     'O código que você tocar precisa cumprir também as regras já escritas sobre ele (comentários, documentação, tipos): cubra-as com teste em vez de só avisar que faltam.',
-    'Rode o build e os testes ao final e corrija o que quebrar.',
+    'Rode o build e os testes ao final e corrija o que quebrar. Antes de terminar, abra a skill verification-before-completion e preencha verification: cada critério de aceite do plano com status e evidência, só os comandos que você realmente rodou com o código de saída, e as lacunas. Comando não rodado ou interrompido é not_run, nunca passed.',
     'Não altere arquivos fora do escopo do plano, não instale dependências e não faça commits.',
     'Termine quando todos os passos do plano estiverem implementados e o build passar; informe um resumo e a lista de arquivos alterados.',
     "Preencha 'attachments' somente quando a solicitação pedir explicitamente o envio de um arquivo (PDF, imagem, vídeo, áudio, planilha ou qualquer outro); caso contrário, deixe o campo de fora.",

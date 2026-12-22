@@ -1,4 +1,5 @@
 import { AgentOutputType } from '../../../shared/agent-kit/domain/agent-definition.type.js'
+import type { DeveloperVerificationType, ReviewResponseType } from '../developer/developer.types.js'
 import type { ExecutionPlanType } from '../supervisor/supervisor.types.js'
 import { ReviewerDefinition } from './reviewer.definition.js'
 
@@ -7,6 +8,8 @@ export type ReviewerInputType = {
   executionPlan: ExecutionPlanType
   developerSummary: string
   changedFiles: string[]
+  developerVerification?: DeveloperVerificationType
+  reviewResponses?: ReviewResponseType[]
 }
 export type ReviewVerdictType = AgentOutputType<typeof ReviewerDefinition>
 export type ReviewIssueType = ReviewVerdictType['issues'][number]

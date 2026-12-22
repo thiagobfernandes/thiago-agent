@@ -91,6 +91,19 @@ A [migração 2026122100000](../src/modules/project-management/infrastructure/pe
 - **Consultar, corrigir e esquecer** ([RM-019](nous/decisoes.md#rm-019)): a intenção `memory` do James (`list`, `explain`, `forget`, `correct`) vai para o `MemoryControlService`, que responde só com a memória que a rodada pode ver (mesmas regras de conta e escopo), cada item com código curto (`#a1b2c3`), origem legível ("você disse em 22/12", "tirado de um resumo"), escopo e data. Corrigir grava a versão nova e mantém a antiga como substituída. Esquecer é em dois passos, como `aprovo CÓDIGO`: o James só propõe, e quem apaga é o comando exato `esquece #código`, tratado antes de qualquer interpretação. Código de outra conta, de outro projeto ou inexistente recebe a mesma resposta ("Não achei esse item na memória desta conversa."). Quem não é o dono recebe "Não guardo memória de conversa para este contato.". Ao esquecer ou corrigir: todas as versões do item saem da memória; os resumos que vieram dele ou cobrem a mensagem de origem perdem o texto (a linha fica como marca, para o intervalo não ser resumido de novo); a mensagem de origem sai do contexto dos agentes (histórico do James e resumos); e uma lápide com a impressão digital do fato, sem o conteúdo, em `memory_tombstones`, impede o resumo de reimportá-lo. As conversas sobre a memória (pedido e resposta) também ficam fora do contexto dos agentes. Com `CONVERSATION_MEMORY_ENABLED=false`, nada entra no prompt nem é gravado, mas o dono ainda consulta e apaga; corrigir avisa que a memória está desligada.
 - **Apagar memória ≠ apagar histórico, arquivos ou tarefas.** Esquecer tira o item da memória do assistente e dos resumos, e a mensagem de origem do contexto dos agentes. As mensagens continuam em `conversation_messages` (histórico operacional da conversa), e tarefas, planos, aprovações, atividades, cartões, arquivos e telemetria não mudam. Para apagar histórico de conversa ou dados operacionais é preciso outro procedimento, fora do WhatsApp.
 
+## Verificação e resposta à revisão
+
+[RM-023](nous/decisoes.md#rm-023):
+
+- **Relatório do Developer.** O Developer de código devolve `verification`:
+  - cada critério de aceite como `met`, `not_met` ou `not_verified`, com a evidência;
+  - os comandos que rodou, como `passed`, `failed` ou `not_run`, com o código de saída;
+  - as lacunas.
+- **Situação calculada pelo backend.** O `assessDeveloperVerification` calcula a situação: validada, com falha ou incompleta. Código de saída diferente de zero vence o "passed" declarado. Relatório sem `verification` conta como incompleto.
+- **Aviso na mensagem final.** Se a entrega não estiver validada, o workflow acrescenta "⚠️ Entrega não totalmente validada: …" ou "⚠️ Verificação com falha: …". O aviso vale também no caminho confidencial sem modelo. O Finalizer é instruído a não dizer que está tudo testado.
+- **Resposta à revisão.** O Developer responde a cada ponto em `reviewResponses`, como `fixed` ou `disputed`, com evidência e alternativa. O Reviewer recebe isso e a verificação declarada.
+- **Divergência que persiste.** Se o Developer contestou e o Reviewer mantém um ponto no mesmo arquivo, a execução para. O responsável recebe uma pergunta com as duas posições, pelo mesmo caminho das dúvidas técnicas bloqueantes. As rodadas continuam limitadas por `MAX_REVIEW_ROUNDS` e pelo teto de custo.
+
 ## Custo e medição
 
 - **Relatório somente leitura** ([RM-020](nous/decisoes.md#rm-020), [como rodar e comparar janelas](nous/medicao-custo.md)): `npm run costs:report -- --from=AAAA-MM-DD --to=AAAA-MM-DD` agrega `agent_executions` por demanda, revisão aprovada, job, agente, modelo e rodada, numa transação `READ ONLY`. Mostra:

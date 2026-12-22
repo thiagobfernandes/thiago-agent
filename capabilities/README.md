@@ -19,7 +19,7 @@ A associação entre agente e skill fica na definição, ao lado das ferramentas
 
 | Agente | Skills | Medição com o modelo real |
 |---|---|---|
-| Developer (código) | `test-driven-development`, `systematic-debugging`, `code-simplification`, `api-and-interface-design` | A primeira passou a deixar teste de regressão onde antes não havia; as outras não foram medidas |
+| Developer (código) | `test-driven-development`, `systematic-debugging`, `code-simplification`, `api-and-interface-design`, `verification-before-completion`, `receiving-code-review` | A primeira passou a deixar teste de regressão onde antes não havia; as outras não foram medidas (as duas últimas entraram na RM-023) |
 | Reviewer | `owasp-security` | Mesmas falhas principais, mais constante nas secundárias |
 
 `documentation-and-adrs` está na biblioteca, mas nenhum agente a declara: o Documentation já acertava sem ela, e ela aumentava o custo.

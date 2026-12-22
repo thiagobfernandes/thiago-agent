@@ -19,7 +19,8 @@ import {
   ReviewerAgent,
   SupervisorAgent,
 } from '../../../agents/index.js'
-import type { DocumentationReportType, ReviewIssueType } from '../../../agents/index.js'
+import type { DocumentationReportType, ReviewIssueType, ReviewVerdictType } from '../../../agents/index.js'
+import { assessDeveloperVerification, buildVerificationNote } from './developer-verification.js'
 import { WorkspaceSnapshotPort } from '../../domain/ports/workspace-snapshot.port.js'
 import { TaskExecutionState, TaskExecutionStateType } from './task-execution.state.js'
 
@@ -101,7 +102,12 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
         }
         if (node === TaskExecutionNodeEnum.FINALIZER && policy.confidential)
           return {
-            finalMessage: [state.developerReport?.summary, ...extractOpenReviewIssues(state).map((issue) => issue.detail), state.documentationReport?.summary]
+            finalMessage: [
+              state.developerReport?.summary,
+              ...extractOpenReviewIssues(state).map((issue) => issue.detail),
+              state.documentationReport?.summary,
+              buildStateVerificationNote(state),
+            ]
               .filter(Boolean)
               .join('\n'),
             totalCostUsd: 0,
@@ -147,6 +153,7 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
         TaskExecutionNodeEnum.DEVELOPER,
         TaskExecutionNodeEnum.DOCUMENTATION,
         TaskExecutionNodeEnum.FINALIZER,
+        END,
       ])
       .addEdge(TaskExecutionNodeEnum.DOCUMENTATION, TaskExecutionNodeEnum.FINALIZER)
       .addEdge(TaskExecutionNodeEnum.FINALIZER, END)
@@ -242,12 +249,15 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
           executionPlan: requireStateField(state.executionPlan, 'executionPlan'),
           developerSummary: developerReport.summary,
           changedFiles: developerReport.changedFiles,
+          developerVerification: developerReport.verification,
+          reviewResponses: developerReport.reviewResponses,
         }
       },
       mapOutput: (result, state) => ({
         reviewVerdict: result.output,
         reviewRounds: state.reviewRounds + 1,
         totalCostUsd: result.costUsd,
+        ...buildDisputeQuestion(result.output, state),
       }),
     })
   }
@@ -280,9 +290,14 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
           changedFiles: developerReport.changedFiles,
           openReviewIssues: extractOpenReviewIssues(state),
           documentationSummary: buildDocumentationSummary(state.documentationReport),
+          verificationNote: buildStateVerificationNote(state),
         }
       },
-      mapOutput: (result) => ({ finalMessage: result.output, totalCostUsd: result.costUsd }),
+      // O aviso sai do backend, não do modelo: entrega sem verificação nunca aparece como validada.
+      mapOutput: (result, state) => ({
+        finalMessage: [result.output, buildStateVerificationNote(state)].filter(Boolean).join('\n\n'),
+        totalCostUsd: result.costUsd,
+      }),
     })
   }
 
@@ -316,8 +331,9 @@ function routeAfterDevelopment(state: TaskExecutionStateType): TaskExecutionNode
   return TaskExecutionNodeEnum.REVIEWER
 }
 
-function routeAfterReview(state: TaskExecutionStateType): TaskExecutionNodeEnum {
+function routeAfterReview(state: TaskExecutionStateType): TaskExecutionNodeEnum | typeof END {
   if (isReviewApproved(state)) return TaskExecutionNodeEnum.DOCUMENTATION
+  if (hasBlockingQuestions(state)) return END
   if (state.reviewRounds >= (state.reviewRoundLimit ?? MAX_REVIEW_ROUNDS)) return TaskExecutionNodeEnum.FINALIZER
   return TaskExecutionNodeEnum.DEVELOPER
 }
@@ -341,6 +357,30 @@ function buildEscalatedQuestion(
 ): Partial<Pick<TaskExecutionStateType, 'executionPlan' | 'finalMessage'>> {
   if (!technicalQuestion || state.questionRounds < MAX_TECHNICAL_QUESTION_ROUNDS || !state.executionPlan) return {}
   return { executionPlan: { ...state.executionPlan, blockingQuestions: [technicalQuestion] }, ...buildQuestionsMessage([technicalQuestion], true) }
+}
+
+// O Developer contestou com evidência e o Reviewer manteve o ponto no mesmo arquivo: mais rodadas só gastariam orçamento.
+// A divergência vira uma pergunta objetiva ao responsável técnico, com as duas posições.
+function buildDisputeQuestion(
+  reviewVerdict: ReviewVerdictType,
+  state: TaskExecutionStateType,
+): Partial<Pick<TaskExecutionStateType, 'executionPlan' | 'finalMessage'>> {
+  const disputedResponses = (state.developerReport?.reviewResponses ?? []).filter((reviewResponse) => reviewResponse.decision === 'disputed')
+  const persistingIssues = reviewVerdict.approved
+    ? []
+    : reviewVerdict.issues.filter((reviewIssue) => disputedResponses.some((reviewResponse) => reviewResponse.file === reviewIssue.file))
+  if (!persistingIssues.length || !state.executionPlan) return {}
+  const positions = persistingIssues.flatMap((reviewIssue) => {
+    const reviewResponse = disputedResponses.find((disputedResponse) => disputedResponse.file === reviewIssue.file)
+    const alternative = reviewResponse?.alternative ? ` Alternativa proposta: ${reviewResponse.alternative}` : ''
+    return [`${reviewIssue.file} · Reviewer: ${reviewIssue.detail}`, `${reviewIssue.file} · Developer: ${reviewResponse?.evidence ?? ''}${alternative}`]
+  })
+  const question = ['Developer e Reviewer não chegaram a acordo. Qual caminho sigo: o do Reviewer, o do Developer ou outro?', ...positions].join('\n')
+  return { executionPlan: { ...state.executionPlan, blockingQuestions: [question] }, ...buildQuestionsMessage([question], true) }
+}
+
+function buildStateVerificationNote(state: TaskExecutionStateType): string | undefined {
+  return buildVerificationNote(assessDeveloperVerification(state.developerReport, state.executionPlan))
 }
 
 export function extractOpenReviewIssues(state: TaskExecutionStateType): ReviewIssueType[] {

@@ -575,3 +575,25 @@ O teto de cada agente fica em `agent-context.footprint.spec.ts` (medido + ~10%).
   Origem, licença e hash das skills do runtime continuam no `skills.lock.json` (`npm run skills:check`).
 - **Tokens e acertos antes e depois, por tipo de tarefa, não medidos.** Isso exige execuções reais. O relatório (`costs:report`) agora mostra `skills` (quantas execuções de cada agente abriram cada skill), para confirmar pelo evento de ferramenta que as skills esperadas foram abertas.
 
+## RM-023
+
+- **Skills.**
+  - `verification-before-completion` já existia, idêntica à de origem, em `.claude/skills/`. Lá ela é roteiro do Claude Code local e o runtime não a carrega.
+  - `receiving-code-review` não existia.
+  - As duas entraram em `capabilities/skills` adaptadas, na mesma versão do obra/superpowers das outras (522986d, MIT, licença já em `capabilities/licenses/obra-superpowers.txt`). As mudanças estão no `skills.lock.json`:
+    - a verificação aponta para o bloco `verification` do relatório;
+    - a recepção de revisão troca o "parceiro humano" e as threads do GitHub por `technicalQuestion` e `reviewResponses`, e ganha a seção "correção que quebra teste válido".
+
+  Só o Developer de código as declara. As duas abrem sob demanda, então o contexto fixo não cresce com elas: o prompt do Developer passou de 3.922 para 4.422 caracteres, o do Reviewer de 1.091 para 1.446 e o do Finalizer de 664 para 799.
+- **O relatório é declarado pelo Developer.** O backend não confere os comandos contra o que rodou de fato. A telemetria guarda só o nome da ferramenta, e guardar o comando conflitaria com a regra de não persistir input de ferramenta.
+  - A garantia vem de três lados:
+    - o Reviewer recebe a verificação como "afirmação" e roda build e testes de novo;
+    - o código de saída diferente de zero vence o "passed";
+    - relatório sem verificação nunca conta como validado.
+  - No Codex, a saída do `RunCommand` já traz o código de saída (RM-022).
+  - **Para revisão:** se o Reviewer deve devolver os próprios comandos e resultados, para o backend cruzar.
+- **Divergência.** O critério é objetivo: o Developer contestou (`disputed`) e o Reviewer manteve um ponto no mesmo arquivo na rodada seguinte. Aí a execução para com uma pergunta ao responsável técnico, que hoje é o solicitante da task. Não há rodada extra só para discutir. A etapa fixa do Reviewer e o limite `MAX_REVIEW_ROUNDS` não mudaram. Comparar por arquivo pode juntar pontos diferentes no mesmo arquivo. Nesse caso a pergunta sai mais cedo, o que é o lado seguro. **Para revisão.**
+- **Aviso anexado pelo backend, não escrito pelo modelo.** "Entrega … não aparece como totalmente validada" precisa valer mesmo se o Finalizer errar. O Finalizer recebe o aviso para não contradizê-lo e é instruído a não repeti-lo.
+- **Compatibilidade.** `verification` e `reviewResponses` são opcionais no schema. Execuções antigas no diário do workflow continuam válidas e aparecem como "não totalmente validadas" se tiverem alterado arquivos. Pesquisa e envio de texto não mudaram.
+- **Item 5 (rodadas, regressões e custo contra tarefas de referência) não medido.** Precisa de execuções reais. O procedimento está em `medicao-custo.md` ("Revisão e verificação").
+

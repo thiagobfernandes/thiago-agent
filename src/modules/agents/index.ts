@@ -49,6 +49,8 @@ export type {
   DeveloperInputType,
   DeveloperMessageType,
   DeveloperReportType,
+  DeveloperVerificationType,
+  ReviewResponseType,
   SupervisorReadingType,
 } from './developer/developer.types.js'
 export type { ReviewerInputType, ReviewIssueType, ReviewVerdictType } from './reviewer/reviewer.types.js'

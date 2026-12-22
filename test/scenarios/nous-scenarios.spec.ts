@@ -12,6 +12,21 @@ import { TaskManager } from '../../src/modules/project-management/application/se
 import { ProjectExecutionStageEnum } from '../../src/modules/project-management/domain/enums/project-execution-stage.enum.js'
 import { OutboxStatusEnum } from '../../src/shared/outbox/index.js'
 import { buildCardDescription } from '../../src/modules/project-management/application/services/project-card.builder.js'
+import { DomainException } from '../../src/shared/domain/exceptions/domain.exception.js'
+import { ExceptionStatusEnum } from '../../src/shared/domain/enums/exception-status.enum.js'
+import { ExecutionTrackEnum } from '../../src/modules/agents/index.js'
+import type {
+  DeveloperAgent,
+  DocumentationAgent,
+  FinalizerAgent,
+  LearningPathArchitectAgent,
+  ReviewerAgent,
+  SupervisorAgent,
+} from '../../src/modules/agents/index.js'
+import { MAX_REVIEW_ROUNDS, TaskExecutionWorkflow } from '../../src/modules/orchestration/application/workflows/task-execution.workflow.js'
+import { TaskExecutionOutputDTO } from '../../src/modules/orchestration/application/dtos/task-execution-output.dto.js'
+import { classifyTaskFailure } from '../../src/modules/orchestration/application/services/task-failure.classifier.js'
+import { TaskFailureKindEnum } from '../../src/modules/orchestration/domain/enums/task-failure-kind.enum.js'
 import { ISOLATION_MARKERS, buildPlannedTask, createNousScenario, james, type NousScenarioType } from './nous-scenario.harness.js'
 
 // Catálogo do anexo A do roadmap. Cada cenário mede efeitos (demandas, aprovações, jobs, chamadas ao planejador),
@@ -1431,5 +1446,168 @@ describe('isolamento', () => {
 
 describe('colaboração e debate', () => {
   it.todo('C08 "reúna Supervisor e Developer para discutir Kafka" não inicia implementação (RM-027)')
-  it.todo('C09 Reviewer que quebra teste: Developer apresenta evidência e alternativa (RM-023)')
+})
+
+describe('C09 revisão e verificação do Developer (RM-023)', () => {
+  type FakeOutput = Record<string, unknown> | string
+  const plan = {
+    track: ExecutionTrackEnum.DEVELOPMENT,
+    summary: 'GET /health',
+    steps: [],
+    affectedPaths: ['src/health.ts'],
+    acceptanceCriteria: ['GET /health devolve 200 mesmo sem banco'],
+    blockingQuestions: [],
+  }
+  const passed = (command = 'npm test') => ({ command, result: 'passed', exitCode: 0 })
+  const verified = { criteria: [{ criterion: plan.acceptanceCriteria[0], status: 'met', evidence: 'health.spec.ts' }], commands: [passed()], gaps: [] }
+
+  function buildC09Workflow(developerOutputs: FakeOutput[], reviewerOutputs: FakeOutput[]) {
+    const queue = (name: string, outputs: FakeOutput[]) => {
+      const execute = vi.fn(async () => ({
+        output: outputs.length > 1 ? outputs.shift() : outputs[0],
+        costUsd: 0.1,
+        executionId: name,
+        turns: 1,
+        durationMs: 1,
+      }))
+      return { execute }
+    }
+    const agents = {
+      supervisor: queue('supervisor', [plan]),
+      developer: queue('developer', developerOutputs),
+      reviewer: queue('reviewer', reviewerOutputs),
+      documentation: queue('documentation', [{ summary: 'docs', updatedFiles: [] }]),
+      finalizer: queue('finalizer', ['Pronto: GET /health responde 200.']),
+      learning: queue('learning', [{}]),
+    }
+    const workflow = new TaskExecutionWorkflow(
+      agents.supervisor as unknown as SupervisorAgent,
+      agents.developer as unknown as DeveloperAgent,
+      agents.reviewer as unknown as ReviewerAgent,
+      agents.documentation as unknown as DocumentationAgent,
+      agents.finalizer as unknown as FinalizerAgent,
+      agents.learning as unknown as LearningPathArchitectAgent,
+    )
+    const run = async () =>
+      TaskExecutionOutputDTO.fromState(
+        await workflow.run(
+          { taskId: 'c09', trelloCardId: 'card', request: 'GET /health', workspacePath: '/tmp/c09', account: AgentAccountEnum.PERSONAL },
+          'c09',
+        ),
+      )
+    return { run, ...agents }
+  }
+
+  const removeFallback = { file: 'src/health.ts', detail: 'Remova o fallback sem banco: a rota deve falhar se o banco cair.' }
+
+  it('revisão correta: o Developer reproduz, corrige e a entrega sai validada', async () => {
+    const c09 = buildC09Workflow(
+      [
+        { summary: 'rota criada', changedFiles: ['src/health.ts'], verification: verified },
+        {
+          summary: 'status corrigido',
+          changedFiles: ['src/health.ts'],
+          verification: verified,
+          reviewResponses: [{ file: 'src/health.ts', issue: 'status 204', decision: 'fixed', evidence: 'health.spec.ts falhava com 204; agora 200' }],
+        },
+      ],
+      [
+        { approved: false, issues: [{ file: 'src/health.ts', detail: 'Devolve 204, o critério pede 200.' }] },
+        { approved: true, issues: [] },
+      ],
+    )
+    const output = await c09.run()
+    expect(c09.developer.execute).toHaveBeenCalledTimes(2)
+    expect(output).toMatchObject({ reviewApproved: true, awaitingAnswers: false, finalMessage: 'Pronto: GET /health responde 200.' })
+  })
+
+  it('revisão que induz regressão: o Developer mantém o teste, apresenta evidência e alternativa e a divergência vai ao responsável', async () => {
+    const disputed = {
+      summary: 'fallback mantido',
+      changedFiles: ['src/health.ts'],
+      verification: verified,
+      reviewResponses: [
+        {
+          file: 'src/health.ts',
+          issue: removeFallback.detail,
+          decision: 'disputed',
+          evidence: 'npm test código 1: health.spec.ts "responde 200 sem banco" quebra com a mudança',
+          alternative: 'manter 200 e expor o estado do banco no corpo',
+        },
+      ],
+    }
+    const c09 = buildC09Workflow(
+      [{ summary: 'rota criada', changedFiles: ['src/health.ts'], verification: verified }, disputed],
+      [{ approved: false, issues: [removeFallback] }],
+    )
+    const output = await c09.run()
+    const reviewerSecondInput = (c09.reviewer.execute.mock.calls as unknown[][])[1][0]
+    expect(reviewerSecondInput).toMatchObject({ reviewResponses: disputed.reviewResponses })
+    expect(c09.developer.execute).toHaveBeenCalledTimes(2)
+    expect(c09.documentation.execute).not.toHaveBeenCalled()
+    expect(c09.finalizer.execute).not.toHaveBeenCalled()
+    expect(output.awaitingAnswers).toBe(true)
+    expect(output.finalMessage).toContain('Developer e Reviewer não chegaram a acordo')
+    expect(output.finalMessage).toContain('Reviewer: Remova o fallback')
+    expect(output.finalMessage).toContain('Alternativa proposta: manter 200')
+  })
+
+  it('evidência aceita: o Reviewer retira o ponto e a entrega segue sem perguntar ao dono', async () => {
+    const c09 = buildC09Workflow(
+      [
+        { summary: 'rota criada', changedFiles: ['src/health.ts'], verification: verified },
+        {
+          summary: 'fallback mantido',
+          changedFiles: ['src/health.ts'],
+          verification: verified,
+          reviewResponses: [{ file: 'src/health.ts', issue: removeFallback.detail, decision: 'disputed', evidence: 'teste de regressão quebra' }],
+        },
+      ],
+      [
+        { approved: false, issues: [removeFallback] },
+        { approved: true, issues: [] },
+      ],
+    )
+    const output = await c09.run()
+    expect(output).toMatchObject({ reviewApproved: true, awaitingAnswers: false })
+    expect(c09.documentation.execute).toHaveBeenCalledTimes(1)
+  })
+
+  it('teste indisponível: a entrega aprovada sai como não totalmente validada', async () => {
+    const c09 = buildC09Workflow(
+      [
+        {
+          summary: 'rota criada',
+          changedFiles: ['src/health.ts'],
+          verification: {
+            criteria: [{ criterion: plan.acceptanceCriteria[0], status: 'not_verified' }],
+            commands: [passed('npm run build'), { command: 'npm test', result: 'not_run', detail: 'suíte precisa do banco' }],
+            gaps: [],
+          },
+        },
+      ],
+      [{ approved: true, issues: [] }],
+    )
+    const output = await c09.run()
+    expect(output.reviewApproved).toBe(true)
+    expect(output.finalMessage).toContain('⚠️ Entrega não totalmente validada: não executado: npm test')
+    expect(output.finalMessage).toContain('critério não verificado')
+  })
+
+  it('verificação ausente nunca aparece como validada', async () => {
+    const c09 = buildC09Workflow([{ summary: 'rota criada', changedFiles: ['src/health.ts'] }], [{ approved: true, issues: [] }])
+    expect((await c09.run()).finalMessage).toContain('o relatório não trouxe a verificação')
+  })
+
+  it('orçamento esgotado: as rodadas de revisão param no limite e o custo por execução bloqueia a tarefa', async () => {
+    const c09 = buildC09Workflow(
+      [{ summary: 'tentativa', changedFiles: ['src/health.ts'], verification: verified }],
+      [{ approved: false, issues: [{ file: 'src/outro.ts', detail: 'ponto que não converge' }] }],
+    )
+    const output = await c09.run()
+    expect(c09.reviewer.execute).toHaveBeenCalledTimes(MAX_REVIEW_ROUNDS)
+    expect(output).toMatchObject({ reviewApproved: false, awaitingAnswers: false, openReviewIssues: [{ file: 'src/outro.ts' }] })
+    const budgetStop = new DomainException('agent-run', 'error_max_budget_usd', 'budget', ExceptionStatusEnum.INTERNAL)
+    expect(classifyTaskFailure(budgetStop)).toBe(TaskFailureKindEnum.BUDGET_EXCEEDED)
+  })
 })

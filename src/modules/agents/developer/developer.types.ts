@@ -15,3 +15,5 @@ export type DeveloperInputType = {
 export type DeveloperReportType = AgentOutputType<typeof DeveloperDefinition>
 export type DeveloperAttachmentType = NonNullable<DeveloperReportType['attachments']>[number]
 export type DeveloperMessageType = NonNullable<DeveloperReportType['messages']>[number]
+export type DeveloperVerificationType = NonNullable<DeveloperReportType['verification']>
+export type ReviewResponseType = NonNullable<DeveloperReportType['reviewResponses']>[number]

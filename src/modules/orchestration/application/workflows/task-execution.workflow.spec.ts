@@ -4,10 +4,24 @@ import { CorrelationContext } from '../../../../shared/observability/context/cor
 import { Operation } from '../../../../shared/agent-kit/domain/operation-policy.js'
 import { AgentAccountEnum } from '../../../../shared/agent-kit/domain/agent-account.enum.js'
 import { ExecutionTrackEnum } from '../../../agents/index.js'
-import type { DeveloperAgent, DocumentationAgent, FinalizerAgent, LearningPathArchitectAgent, ReviewerAgent, SupervisorAgent } from '../../../agents/index.js'
+import type {
+  DeveloperAgent,
+  DeveloperReportType,
+  DocumentationAgent,
+  FinalizerAgent,
+  LearningPathArchitectAgent,
+  ReviewerAgent,
+  SupervisorAgent,
+} from '../../../agents/index.js'
 import { TaskExecutionOutputDTO } from '../dtos/task-execution-output.dto.js'
 import type { WorkspaceSnapshotPort } from '../../domain/ports/workspace-snapshot.port.js'
 import { TaskExecutionWorkflow } from './task-execution.workflow.js'
+
+const PASSING_VERIFICATION = {
+  criteria: [],
+  commands: [{ command: 'npm test', result: 'passed' as const, exitCode: 0 }],
+  gaps: [],
+}
 
 function buildResult<Output>(output: Output, costUsd: number) {
   return { output, executionId: 'execution-id', sessionId: 'session-id', costUsd, turns: 1, durationMs: 10 }
@@ -28,7 +42,7 @@ function buildFakeAgents(
     }),
   })
   const supervisor = fakeAgent('supervisor', { track, summary: 'plano', steps: [], acceptanceCriteria: [], affectedPaths: [], blockingQuestions }, 0.1)
-  const developer = fakeAgent('developer', { summary: 'feito', changedFiles }, 0.2)
+  const developer = fakeAgent<DeveloperReportType>('developer', { summary: 'feito', changedFiles, verification: PASSING_VERIFICATION }, 0.2)
   const reviewer = fakeAgent('reviewer', { approved: true, issues: [] }, 0.1)
   const documentation = fakeAgent('documentation', { summary: 'docs', updatedFiles: ['README.md'] }, 0.05)
   const finalizer = fakeAgent('finalizer', 'Pronto, alterei src/a.ts.', 0.02)
