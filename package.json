@@ -10,6 +10,8 @@
     "projects:smoke": "node scripts/projects-smoke.mjs",
     "db:inspect": "node dist/modules/project-management/infrastructure/nous.cli.js db:inspect",
     "db:migrate": "node dist/modules/project-management/infrastructure/nous.cli.js db:migrate",
+    "costs:report": "node dist/modules/project-management/infrastructure/reports/demand-cost-report.cli.js",
+    "agents:check-max-turns": "node scripts/sdk-max-turns-check.mjs",
     "projects:import": "node dist/modules/project-management/infrastructure/nous.cli.js projects:import",
     "trello:webhooks": "node dist/modules/project-management/infrastructure/nous.cli.js trello:webhooks",
     "trello:operacoes": "node scripts/nous-operacoes-trello.mjs",

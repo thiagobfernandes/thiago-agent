@@ -253,6 +253,18 @@ describe('ClaudeAgentSdkRuntime', () => {
     vi.unstubAllEnvs()
   })
 
+  it('should send the definition maxTurns to the SDK and record the same value on the execution', async () => {
+    const agentExecutionTracker = buildTracker()
+    mockSdkStream([buildResultMessage({ subtype: 'success', result: 'ok' })])
+
+    await buildRuntime(agentExecutionTracker).run(reviewerDefinition, { prompt: 'p' })
+
+    expect(findQueryOptions().maxTurns).toBe(reviewerDefinition.maxTurns)
+    expect(agentExecutionTracker.start).toHaveBeenCalledWith(
+      expect.objectContaining({ metadata: expect.objectContaining({ maxTurns: reviewerDefinition.maxTurns }) }),
+    )
+  })
+
   it('should record the failure with metrics when the SDK returns an error result', async () => {
     const agentExecutionTracker = buildTracker()
     mockSdkStream([buildResultMessage({ subtype: 'error_max_turns', is_error: true, errors: [] })])

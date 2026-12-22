@@ -91,6 +91,18 @@ A [migração 2026122100000](../src/modules/project-management/infrastructure/pe
 - **Consultar, corrigir e esquecer** ([RM-019](nous/decisoes.md#rm-019)): a intenção `memory` do James (`list`, `explain`, `forget`, `correct`) vai para o `MemoryControlService`, que responde só com a memória que a rodada pode ver (mesmas regras de conta e escopo), cada item com código curto (`#a1b2c3`), origem legível ("você disse em 22/12", "tirado de um resumo"), escopo e data. Corrigir grava a versão nova e mantém a antiga como substituída. Esquecer é em dois passos, como `aprovo CÓDIGO`: o James só propõe, e quem apaga é o comando exato `esquece #código`, tratado antes de qualquer interpretação. Código de outra conta, de outro projeto ou inexistente recebe a mesma resposta ("Não achei esse item na memória desta conversa."). Quem não é o dono recebe "Não guardo memória de conversa para este contato.". Ao esquecer ou corrigir: todas as versões do item saem da memória; os resumos que vieram dele ou cobrem a mensagem de origem perdem o texto (a linha fica como marca, para o intervalo não ser resumido de novo); a mensagem de origem sai do contexto dos agentes (histórico do James e resumos); e uma lápide com a impressão digital do fato, sem o conteúdo, em `memory_tombstones`, impede o resumo de reimportá-lo. As conversas sobre a memória (pedido e resposta) também ficam fora do contexto dos agentes. Com `CONVERSATION_MEMORY_ENABLED=false`, nada entra no prompt nem é gravado, mas o dono ainda consulta e apaga; corrigir avisa que a memória está desligada.
 - **Apagar memória ≠ apagar histórico, arquivos ou tarefas.** Esquecer tira o item da memória do assistente e dos resumos, e a mensagem de origem do contexto dos agentes. As mensagens continuam em `conversation_messages` (histórico operacional da conversa), e tarefas, planos, aprovações, atividades, cartões, arquivos e telemetria não mudam. Para apagar histórico de conversa ou dados operacionais é preciso outro procedimento, fora do WhatsApp.
 
+## Custo e medição
+
+- **Relatório somente leitura** ([RM-020](nous/decisoes.md#rm-020), [como rodar e comparar janelas](nous/medicao-custo.md)): `npm run costs:report -- --from=AAAA-MM-DD --to=AAAA-MM-DD` agrega `agent_executions` por demanda, revisão aprovada, job, agente, modelo e rodada, numa transação `READ ONLY`. Mostra:
+  - tráfego conversacional separado do técnico;
+  - custo desconhecido separado de zero (Codex, execução sem métricas);
+  - retornos do Reviewer, paradas por orçamento e novas tentativas da API;
+  - custo por tarefa concluída, p50 e p90 de duração e chamadas por mensagem;
+  - uma reconciliação (soma dos jobs = total das execuções).
+
+  Sessão retomada conta só a diferença, porque o SDK informa o acumulado.
+- **`maxTurns`**: `npm run agents:check-max-turns` confere o SDK instalado contra uma API falsa local, sem custo. O limite é respeitado e, no corte, `num_turns` vem como limite + 1. Cada execução grava o `maxTurns` com que rodou, e o relatório compara (`turnLimits`).
+
 ## Validação e pendências em 21/12/2026
 
 - A suíte completa passou com 529 testes em 55 arquivos antes do ajuste final de latência. Depois do ajuste, passaram 47 testes direcionados de projeto, execução e fila, incluindo a nova verificação de tempo.

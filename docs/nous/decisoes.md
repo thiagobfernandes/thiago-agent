@@ -518,3 +518,13 @@ Isso resolve C29 mesmo quando o modelo erra a leitura. O cenário que prova isso
 - **C08 e C09 estavam com a fase errada** em `cenarios.md` e `saida-fase-3.md` ("fases 6 e 4"). Pelo roadmap, C08 é RM-027 (fase 7) e C09 é RM-023 (fase 5). Corrigido.
 - **O dataset do eval do James não tem casos de memória** (preferência, decisão, pedido de memória). Medir a fase 4 com o modelo real exige acrescentar esses casos numa versão nova do dataset antes de rodar. Fica para quando o eval pago for autorizado. **Para revisão.**
 
+## RM-020
+
+- **Relatório por CLI, não visão no banco.** Uma visão exigiria migração e tocaria o banco real. O CLI (`costs:report`) roda as mesmas consultas numa transação `READ ONLY`, e o SQL fica num único arquivo versionado, que pode ser copiado para o `psql`. **Para revisão.**
+- **Amostra por início da execução** (`started_at` na janela). Um job que atravessa a borda da janela aparece só com as execuções de dentro, e é isso que faz a reconciliação ser exata. Para ver o custo inteiro de um job, use uma janela que o cubra.
+- **Sessão retomada conta pela diferença.** O SDK documenta que `total_cost_usd` e `modelUsage` de uma sessão retomada já trazem as rodadas anteriores. Hoje nenhum fluxo do NOUS retoma sessão (ninguém passa `sessionId`), então a regra é preventiva. Sem a execução anterior para descontar, o custo vira desconhecido.
+- **Retorno do Reviewer = Developer logo depois de um Reviewer.** Uma nova tentativa do Developer depois de falha não conta como retrabalho de revisão.
+- **Custo por tarefa concluída inclui o custo das falhas** (custo total ÷ concluídas). Os custos de concluídas e de incompletas também aparecem separados.
+- **`maxTurns` do Supervisor: o SDK não é a causa provável.** Com API falsa, o limite foi respeitado (3 → 3 chamadas, 15 → 15), e `num_turns` vem como limite + 1 no corte. O p90 de 35 da auditoria precisa ser relido no banco real por `turnLimits`, que agrupa pelo `maxTurns` gravado em cada execução. A explicação mais provável são execuções anteriores ao PR #6. **Para revisão** (rodar o relatório nas janelas antes e depois do PR #6).
+- **O relatório não foi rodado no banco real.** A instrução foi não mexer no banco, e o resultado traria códigos e custos de projetos profissionais. Não há números reais nesta entrega.
+
