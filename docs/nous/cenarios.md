@@ -29,7 +29,7 @@ Resultado na branch `feat/roadmap-evolucao` depois de RM-005: **35 cenários pas
 | C05 "sim, já temos o token" aprova uma vez | atendido | — |
 | C07 análise de 3 repositórios: nada executa antes da aprovação | atendido | — |
 | C07 a mesma análise pedida pelo James vira auditoria de leitura | atendido (RM-003) | — |
-| C14 "[código] verifique" sem plano pendente vira auditoria, e o plano diz "Só leitura" | atendido (RM-003) | — |
+| Código inexistente + "verifique" sem plano pendente vira auditoria, e o plano diz "Só leitura" (não é o C14 do anexo, que pressupõe a demanda existente) | atendido (RM-003) | — |
 | C16 pedido de projeto sem dizer o que fazer: pergunta, zero demandas; a resposta completa o pedido | atendido (RM-003) | — |
 | C13/C14 complemento deixa uma única demanda aberta, nada executado | atendido | — |
 | **C13/C14 complemento cancela a demanda e abre outra com código novo** | **falha conhecida** | RM-007 |

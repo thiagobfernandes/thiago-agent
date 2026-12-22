@@ -113,7 +113,7 @@ describe('roteamento e demanda', () => {
     expect(demand.operation).toMatchObject({ category: 'repository_audit', auditRepositories: ['orbita-api', 'orbita-front', 'orbita-docs'] })
   })
 
-  it('C14 "[código] verifique" sem plano pendente vira auditoria de leitura, não desenvolvimento', async () => {
+  it('código inexistente + "verifique" sem plano pendente vira auditoria de leitura, não desenvolvimento (RM-003)', async () => {
     const scenario = createNousScenario()
     const reply = await scenario.send('[ORB-008] verifique os próximos passos da orbita-api', james.plan('orbita'))
     expect(scenario.demands()[0].operation?.category).toBe('repository_audit')

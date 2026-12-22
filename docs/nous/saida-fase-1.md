@@ -18,7 +18,7 @@ Branch `feat/roadmap-evolucao` (PR #8, rascunho, sobre o PR #7). Tudo validado o
 
 | Garantia | Estado | Evidência |
 |---|---|---|
-| **Mensagem ambígua não amplia permissão** | **parcial** | Pedido sem operação clara pergunta e não cria demanda (C16); sem categoria vira auditoria de leitura (C07, C14); o executor nega escrita em leitura (C17); dois projetos profissionais na mesma mensagem não chamam o James. **Falta C29**: "sim" respondendo a outra pergunta do James aprova o plano pendente. O PR #7 piorou esse caso ao tirar a janela de aprovação. Correção prevista em RM-013 |
+| **Mensagem ambígua não amplia permissão** | **parcial** | Pedido sem operação clara pergunta e não cria demanda (C16); sem categoria vira auditoria de leitura (C07); o executor nega escrita em leitura (C17); dois projetos profissionais na mesma mensagem não chamam o James. **Falta C29**: "sim" respondendo a outra pergunta do James aprova o plano pendente. O PR #7 piorou esse caso ao tirar a janela de aprovação. Correção prevista em RM-013 |
 | **Evento repetido não amplia permissão** | atendida | Mesmo evento → um efeito e uma resposta, em sequência ou concorrente (C20); aprovações concorrentes → um job (lock da demanda); queda antes do envio ou da publicação → recupera sem repetir (C21); diário retoma sem repetir etapa (C10) |
 | **Conta de trabalho fora não amplia permissão** | atendida (com ressalva de qualidade) | James em projeto profissional para e avisa, sem cair na conta pessoal (C19, James); execução técnica não tem fallback pessoal (`routeAccount`, Codex profissional separado). O Atlas cai para o plano **local** (sem conta pessoal), que é genérico: não amplia permissão, mas o plano é ruim (C19 do Atlas, RM-008) |
 
