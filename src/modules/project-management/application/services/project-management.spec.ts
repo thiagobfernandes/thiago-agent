@@ -27,7 +27,7 @@ import { ProjectResolver } from './project-resolver.service.js'
 import { McpGateway } from './mcp-gateway.service.js'
 import { TaskManager } from './task-manager.service.js'
 import { ProjectTaskOrmEntity } from '../../infrastructure/persistence/project-task.orm-entity.js'
-import { AtlasService } from './atlas.service.js'
+import { AtlasService, type AtlasTurn } from './atlas.service.js'
 import { ProjectExecutionService } from './project-execution.service.js'
 
 // Simula a triagem do James, que decide em linguagem natural o que vai para o Atlas.
@@ -1033,4 +1033,50 @@ it('answers a simple status request locally without creating cards', async () =>
   expect(agent.execute).not.toHaveBeenCalled()
   expect(rows.size).toBe(0)
   expect(outbox.enqueue).not.toHaveBeenCalled()
+})
+
+it('asks whether to analyse or change when the request names no operation, and plans after the answer', async () => {
+  const { atlas, agent, rows } = setup()
+  let pending: AtlasTurn['pending']
+  const turn: AtlasTurn = { ...routedPlan, change: (value) => (pending = value) }
+  expect(await atlas.handle('o login do Contexty', 'u1', 'owner', turn)).toContain('só analisar')
+  expect(rows.size).toBe(0)
+  expect(agent.execute).not.toHaveBeenCalled()
+  expect(pending).toMatchObject({ request: 'o login do Contexty' })
+  const reply = await atlas.handle('é pra corrigir o botão de entrar', 'u2', 'owner', { ...turn, pending })
+  expect(reply).toContain('Altera o código dos repositórios.')
+  expect([...rows.values()][0].operation?.category).toBe('development')
+})
+
+it('tells the owner a read-only analysis will not change anything', async () => {
+  const { atlas, rows } = setup()
+  expect(await atlas.handle('Verifique os próximos passos do Contexty', 'v1', 'owner', routedPlan)).toContain('Só leitura')
+  expect([...rows.values()][0].operation?.category).toBe('repository_audit')
+})
+
+it('blocks a queued legacy plan whose text names no operation instead of promoting it to development', async () => {
+  const { project, rows, executions, activities } = setup()
+  const queue = (description: string, executionId: string) => {
+    const [task] = buildPlan(
+      project,
+      [{ ...plan, title: 'Login', objective: 'Entrar', description, acceptanceCriteria: ['Pronto'], checklist: [] }],
+      [rows.size + 1],
+      'atlas',
+    )
+    task.moveTo(Status.TODO)
+    task.linkExecution(executionId)
+    rows.set(task.id, task)
+    return task
+  }
+  const vague = queue('Login', 'exec-vague')
+  const clear = queue('Implemente o login', 'exec-clear')
+  Object.assign(activities, {
+    findMany: async ({ filter }: { filter: { projectTaskId: string } }) => [
+      [{ projectTaskId: filter.projectTaskId, projectId: project.id, type: TaskActivityTypeEnum.APPROVED, toProps: () => ({ actor: 'owner' }) }],
+    ],
+  })
+  await expect(executions.confirmCard('exec-vague')).rejects.toThrow('Operação legada sem tipo reconhecido')
+  expect(vague.operation).toBeUndefined()
+  await expect(executions.confirmCard('exec-clear')).rejects.not.toThrow('Operação legada')
+  expect(clear.operation?.category).toBe('development')
 })

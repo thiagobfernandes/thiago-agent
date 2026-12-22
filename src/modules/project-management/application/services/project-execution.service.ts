@@ -169,7 +169,10 @@ export class ProjectExecutionService {
         if (!saved || saved.status !== Status.TODO || saved.executionTaskIds.at(-1) !== executionId) throw Error('Execução legada requer reconciliação')
         if (!saved.operation) {
           if (!(await this.tracker.legacyApproval(saved))) throw Error('Falta evidência da aprovação original')
-          const op = TaskManager.identify(project, describeTask(saved, demand), undefined, true)
+          // Plano antigo sem operação gravada: só segue se o texto disser o que fazer. Sem isso, bloqueia para reavaliar.
+          const legacyRequest = describeTask(saved, demand)
+          if (!TaskManager.classify(legacyRequest)) throw Error('Operação legada sem tipo reconhecido: reavalie o plano')
+          const op = TaskManager.identify(project, legacyRequest)
           if (op.specific || op.fetch) throw Error('Operação legada requer aprovação específica')
           saved.setOperation(op)
           TaskManager.authorize(project, saved, 'legacy-owner')

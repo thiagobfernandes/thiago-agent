@@ -38,17 +38,34 @@ const plannedTask = {
   dependsOn: [],
 }
 
+describe('TaskManager.classify', () => {
+  it.each([
+    ['Verifique a documentação e me diga quais os próximos passos', Operation.Audit],
+    ['[ORB-008] verifique os próximos passos', Operation.Audit],
+    ['Confira orbita-api e orbita-front', Operation.Audit],
+    ['Planeje o login novo', Operation.Development],
+    ['Verifique o filtro e ajuste o cálculo da distância', Operation.Development],
+    ['Faz isso na Orbita, API e front', Operation.Development],
+  ])('should classify "%s"', (request, operation) => {
+    expect(TaskManager.classify(request)).toBe(operation)
+  })
+
+  it.each(['o login da orbita', 'aquela parada do relatório', 'orbita-api'])('should leave "%s" without an operation', (request) => {
+    expect(TaskManager.classify(request)).toBeUndefined()
+  })
+})
+
 describe('TaskManager.identify', () => {
   it('should treat an unclassified analysis request as a read-only audit', () => {
     expect(TaskManager.identify(project, 'Verifique a documentação e me diga quais os próximos passos').category).toBe(Operation.Audit)
   })
 
-  it('should keep development when the conversation said it is development', () => {
-    expect(TaskManager.identify(project, 'Verifique a documentação e me diga quais os próximos passos', undefined, true).category).toBe(Operation.Development)
+  it('should fall back to read-only when nothing says what to do', () => {
+    expect(TaskManager.identify(project, 'o login da orbita')).toMatchObject({ category: Operation.Audit, auditRepositories: ['orbita-api'] })
   })
 
-  it('should keep development for an unclassified request that is not an analysis', () => {
-    expect(TaskManager.identify(project, 'Planeje o login novo').category).toBe(Operation.Development)
+  it('should use the fallback the caller has evidence for', () => {
+    expect(TaskManager.identify(project, 'Login', 'card-1', Operation.Development).category).toBe(Operation.Development)
   })
 })
 
@@ -66,6 +83,20 @@ describe('TaskManager.policy', () => {
 
   it('should fall back to the operation complexity when the plan did not choose one', () => {
     expect(TaskManager.policy(project, approve()).complexity).toBe('high')
+  })
+
+  it('should block an approved operation whose category an older version serialized', () => {
+    const [task] = buildPlan(project, [plannedTask], [1], 'project_manager')
+    task.setOperation({ ...TaskManager.identify(project, 'Implemente o filtro'), category: 'feature' as Operation })
+    TaskManager.authorize(project, task, 'owner')
+    expect(() => TaskManager.policy(project, task)).toThrow('Categoria fora do fluxo de execução')
+  })
+
+  it('should block an audit of a repository outside the project', () => {
+    const [task] = buildPlan(project, [plannedTask], [1], 'project_manager')
+    task.setOperation({ ...TaskManager.identify(project, 'Verifique a api'), auditRepositories: ['outro-repo'] })
+    TaskManager.authorize(project, task, 'owner')
+    expect(() => TaskManager.policy(project, task)).toThrow('Repositório fora do projeto')
   })
 
   it('should invalidate the approval when the complexity changes after it', () => {

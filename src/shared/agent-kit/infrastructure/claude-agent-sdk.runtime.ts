@@ -30,6 +30,7 @@ import { AgentUsageLimitError } from '../domain/agent-usage-limit.error.js'
 import { ClaudeQuotaExhausted, extractRejectionResetsAt, queryAfterQuotaCheck, reportsQuotaRejection } from './claude-quota.js'
 import { runLocalCodex } from './codex-local.runtime.js'
 import { buildDestructiveCommandHooks } from './destructive-command.hook.js'
+import { buildOperationAccessHooks } from './operation-access.hook.js'
 import { buildSecretFileHooks } from './secret-file.hook.js'
 import { buildUndeclaredMcpToolHooks } from './undeclared-mcp-tool.hook.js'
 
@@ -404,7 +405,7 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
       allowedTools,
       skills: agentSkillOptions?.skills,
       plugins: agentSkillOptions?.plugins,
-      hooks: { PreToolUse: [...buildUndeclaredMcpToolHooks(allowedTools), ...buildDestructiveCommandHooks(), ...buildSecretFileHooks()] },
+      hooks: { PreToolUse: [...buildUndeclaredMcpToolHooks(allowedTools), ...buildDestructiveCommandHooks(), ...buildSecretFileHooks(), ...buildOperationAccessHooks()] },
       mcpServers,
       // settingSources não cobre os conectores da conta claude.ai (Gmail, GitBook...): sem isto os agentes os herdariam.
       strictMcpConfig: true,

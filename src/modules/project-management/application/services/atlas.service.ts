@@ -26,7 +26,7 @@ import { ProjectTaskRepositoryPort } from '../../domain/ports/project-task.repos
 import { TaskActivityRepositoryPort } from '../../domain/ports/task-activity.repository.port.js'
 import { ProjectManagementEnvironmentSchema } from '../../infrastructure/project-management-environment.schema.js'
 import { ProjectExecutionService } from './project-execution.service.js'
-import { buildPlan, describeTask, describeTaskForOwner, validatePlan } from './project-plan.builder.js'
+import { buildPlan, describeOperationForOwner, describeTask, describeTaskForOwner, validatePlan } from './project-plan.builder.js'
 import { findMentionedProjects, toProjectSnapshot, toTaskSnapshots } from './project-snapshot.builder.js'
 import { ProjectTaskTrackerService } from './project-task-tracker.service.js'
 import { kanbanReport } from './kanban-report.builder.js'
@@ -439,8 +439,7 @@ export class AtlasService implements OnModuleInit {
     replaces?: string,
   ) {
     const tasks = await this.tasks.findManyByProject(project.id)
-    const development = Boolean(turn?.development || software.test(request) || internalScope.test(request))
-    const record = TaskManager.identify(project, request, card?.id, development)
+    const record = TaskManager.identify(project, request, card?.id, card ? Operation.Development : undefined)
     const duplicate = (items: typeof tasks) => {
       const found = plan && !replaces && TaskManager.duplicate(items, record)
       if (!found) return
@@ -457,6 +456,11 @@ export class AtlasService implements OnModuleInit {
     }
     const prior = duplicate(tasks)
     if (prior) return prior
+    // Sem saber se é análise ou mudança, nenhuma demanda nasce: o pedido fica pendente e a resposta dele completa.
+    if (plan && !card && !TaskManager.classify(request)) {
+      if (!replaces) turn?.change({ request, projectId: project.id })
+      return buildUnclearOperationReply(project.name)
+    }
     if (record.sensitive && !plan) return this.report(project, request)
     const reuse = turn?.legacyApproval && !record.specific && !card && !ownerDeliveryKey
     const professional = isProfessional(project)
@@ -538,6 +542,7 @@ export class AtlasService implements OnModuleInit {
       const reply = redactSecretText(
         [
           'Plano pro ' + project.name + ':',
+          describeOperationForOwner(record.category),
           ...(card ? ['Vem do cartão ' + card.id + ' do Trello.'] : []),
           ...demand.map((t) => describeTaskForOwner(t, demand)),
           ...(output.risks?.length ? ['Riscos: ' + output.risks.join('; ')] : []),
@@ -612,6 +617,14 @@ export class AtlasService implements OnModuleInit {
     ]
     return redactSecretText(summary.join('\n')).slice(0, 3500)
   }
+}
+
+function buildUnclearOperationReply(projectName: string): string {
+  return (
+    'Não ficou claro o que é pra fazer no ' +
+    projectName +
+    ': só analisar, sem alterar nada, ou mudar alguma coisa? Me diz o que verificar ou o que deve mudar.'
+  )
 }
 
 function buildApprovalHint(code: string, shortApproval: boolean): string {

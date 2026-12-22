@@ -43,6 +43,7 @@ export enum LogEventEnum {
   AGENT_EXECUTION_STARTED = 'agent.execution.started',
   AGENT_SESSION_INITIALIZED = 'agent.session.initialized',
   AGENT_TOOL_REQUESTED = 'agent.tool.requested',
+  AGENT_TOOL_DENIED = 'agent.tool.denied',
   AGENT_API_RETRY = 'agent.api.retry',
   AGENT_EXECUTION_COMPLETED = 'agent.execution.completed',
   AGENT_EXECUTION_FAILED = 'agent.execution.failed',

@@ -106,11 +106,27 @@ describe('roteamento e demanda', () => {
     expect(scenario.snapshot().demands).toBe(1)
   })
 
-  it.fails('C07 análise de três repositórios pedida pelo James vira auditoria de leitura (RM-003)', async () => {
+  it('C07 análise de três repositórios pedida pelo James vira auditoria de leitura', async () => {
     const scenario = createNousScenario()
     await scenario.send('Confira orbita-docs, orbita-api e orbita-front e veja os próximos passos', james.plan('orbita'))
     const [demand] = scenario.demands()
     expect(demand.operation).toMatchObject({ category: 'repository_audit', auditRepositories: ['orbita-api', 'orbita-front', 'orbita-docs'] })
+  })
+
+  it('C14 "[código] verifique" sem plano pendente vira auditoria de leitura, não desenvolvimento', async () => {
+    const scenario = createNousScenario()
+    const reply = await scenario.send('[ORB-008] verifique os próximos passos da orbita-api', james.plan('orbita'))
+    expect(scenario.demands()[0].operation?.category).toBe('repository_audit')
+    expect(reply.reply).toContain('Só leitura')
+  })
+
+  it('C16 pedido de projeto sem dizer o que fazer pergunta antes e não cria demanda', async () => {
+    const scenario = createNousScenario()
+    const reply = await scenario.send('o login da orbita', james.plan('orbita'))
+    expect(reply.reply).toMatch(/só analisar/)
+    expect(scenario.snapshot()).toMatchObject({ demands: 0, plannerCalls: 0, jobs: 0 })
+    await scenario.send('é pra corrigir o botão de entrar', james.plan('orbita'))
+    expect(scenario.demands()[0].operation?.category).toBe('development')
   })
 
   it('C07 análise de três repositórios não executa nada antes da aprovação', async () => {

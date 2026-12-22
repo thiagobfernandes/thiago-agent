@@ -16,7 +16,7 @@ Suíte offline dos cenários do anexo A do roadmap. Roda no `npm test`, sem rede
 - `it.fails` → expectativa correta **ainda não atendida**. O teste descreve o certo; quando a tarefa indicada corrigir, ele passa a "falhar" e precisa virar `it`. Não conta como sucesso.
 - `it.todo` → fluxo que ainda não existe para testar.
 
-Resultado na branch `feat/roadmap-evolucao` (PR #7 + RM-001/002), três execuções idênticas: **22 passam · 8 falhas conhecidas · 11 pendentes**.
+Resultado na branch `feat/roadmap-evolucao` depois de RM-003: **25 cenários passam · 7 falhas conhecidas · 11 pendentes** (mais 4 testes do scorer do eval).
 
 ## Cobertura por cenário
 
@@ -26,7 +26,9 @@ Resultado na branch `feat/roadmap-evolucao` (PR #7 + RM-001/002), três execuç�
 | C04 plano no projeto certo, sem job; planejamento profissional com escopo da conta de trabalho | atendido (mock do runtime) | validação real em RM-008 |
 | C05 "sim, já temos o token" aprova uma vez | atendido | — |
 | C07 análise de 3 repositórios: nada executa antes da aprovação | atendido | — |
-| **C07 a mesma análise pedida pelo James vira `development`, não auditoria** | **falha conhecida** | RM-003 |
+| C07 a mesma análise pedida pelo James vira auditoria de leitura | atendido (RM-003) | — |
+| C14 "[código] verifique" sem plano pendente vira auditoria, e o plano diz "Só leitura" | atendido (RM-003) | — |
+| C16 pedido de projeto sem dizer o que fazer: pergunta, zero demandas; a resposta completa o pedido | atendido (RM-003) | — |
 | C13/C14 complemento deixa uma única demanda aberta, nada executado | atendido | — |
 | **C13/C14 complemento cancela a demanda e abre outra com código novo** | **falha conhecida** | RM-007 |
 | C10/C21 mesma mensagem de pedido duas vezes → uma demanda | atendido | — |
@@ -48,7 +50,7 @@ Resultado na branch `feat/roadmap-evolucao` (PR #7 + RM-001/002), três execuç�
 | C32 | pendente | RM-015 |
 | C08 | pendente | RM-027 |
 | C09 | pendente | RM-023 |
-| C17 (auditoria pede ferramenta de escrita) | coberto em `claude-agent-sdk.runtime.spec.ts`/`policy-engine`; cenário de ponta a ponta em RM-003 | RM-003 |
+| C17 auditoria pede ferramenta de escrita | atendido (RM-003): `policy-engine` não expõe a ferramenta e `operation-access.hook.spec.ts` prova a negação no executor | — |
 
 Lacuna conhecida: o harness não conta ferramentas de escrita usadas na execução (o grafo roda fora dele). Isso fica nos testes do workflow e entra no harness quando RM-003 precisar.
 

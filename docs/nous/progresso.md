@@ -8,7 +8,7 @@ Para não confundir com os códigos de demanda do projeto NOUS no Trello, commit
 |---|---|---|
 | [x] RM-001 Linha de base | concluída (21/12/2026) | [`linha-de-base.md`](linha-de-base.md). Branch `docs/nous-001-linha-de-base` |
 | [x] RM-002 Cenários reproduzíveis | concluída (21/12/2026) | [`cenarios.md`](cenarios.md): 22 atendidos, 8 falhas conhecidas, 11 pendentes. Suíte sem `.env`. Eval real preparado, não executado |
-| [ ] RM-003 Fallback para desenvolvimento | parcial (PR #7, mocks) | Verbos de análise viram `Audit` só no comando direto ao Atlas; pelo James continua `development` (C07) |
+| [x] RM-003 Fallback para desenvolvimento | concluída (21/12/2026) | `TaskManager.classify` sem fallback permissivo; pergunta quando não há operação; legado sem tipo bloqueia; hook nega escrita em leitura. C07, C14, C16 atendidos. Validado só com mocks |
 | [ ] RM-004 Isolamento de contas | pendente | Conflito com a decisão "James decide sempre" (linha de base 6.3) |
 | [ ] RM-005 Entrada e efeitos repetíveis | parcial | Plano e aprovação idempotentes; entrada sem dedupe por `messageId` |
 | [ ] RM-006 Vínculo conversa/demanda/revisão | pendente | |
