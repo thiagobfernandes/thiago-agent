@@ -408,6 +408,27 @@ it('cancels stopped demands on an owner command and refuses one that is running'
   expect(first.status).toBe(Status.CANCELED)
 })
 
+it('queues a second approved demand of the project until the first one is done or canceled', async () => {
+  const { atlas, rows, executions, create, projects } = setup()
+  vi.spyOn(projects, 'reserveTaskNumbers').mockResolvedValueOnce([1, 2]).mockResolvedValueOnce([3, 4])
+  await atlas.handle('Atlas planeje login Contexty', 'q-plan1', 'owner')
+  await atlas.handle('aprovo CTX-001', 'q-approve1', 'owner')
+  const first = [...rows.values()].find((task) => task.code === 'CTX-001')!
+  await executions.record({ executionTaskId: first.executionTaskIds[0], stage: Stage.FAILED, failureReason: 'Falha' }, 'owner')
+  expect(first.status).toBe(Status.BLOCKED)
+
+  await atlas.handle('Atlas, nova demanda: planeje cadastro de clientes Contexty', 'q-plan2', 'owner')
+  const second = [...rows.values()].find((task) => task.isDemandRoot && task.id !== first.id)!
+  const approved = await atlas.handle('aprovo ' + second.code, 'q-approve2', 'owner')
+  expect(approved).toContain('Entra na fila do projeto: antes, CTX-001 (')
+  expect(second.executionTaskIds).toEqual([])
+  const createdBeforeCancel = create.execute.mock.calls.length
+
+  expect(await atlas.handle('cancela CTX-001', 'q-cancel', 'owner')).toBe('CTX-001: cancelada.')
+  expect(create.execute.mock.calls.length).toBe(createdBeforeCancel + 1)
+  expect(second.executionTaskIds).toHaveLength(1)
+})
+
 it('treats a message that cites an open demand as part of it instead of opening another one', async () => {
   const { atlas, rows, executions, agent } = setup()
   await atlas.handle('Atlas planeje login Contexty', 'plan', 'owner')

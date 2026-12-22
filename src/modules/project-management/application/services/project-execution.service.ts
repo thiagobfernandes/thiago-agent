@@ -23,6 +23,7 @@ import { ProjectManagementEnvironmentSchema } from '../../infrastructure/project
 import type { RecordProjectExecutionStepDTO } from '../dtos/record-project-execution-step.dto.js'
 import { buildApprovalMessages, buildStageMessages, isCardWorthy } from './project-execution-message.builder.js'
 import { describeTask } from './project-plan.builder.js'
+import { buildProjectQueue } from './project-queue.builder.js'
 import { buildStepComment } from './project-step-comment.builder.js'
 import { ProjectTaskTrackerService } from './project-task-tracker.service.js'
 import { describeTaskStatus } from './task-status-label.builder.js'
@@ -62,6 +63,11 @@ const APPROVAL_CLOCK_TOLERANCE_MS = 2_000
 function isApprovalOlderThan(sentAt: Date | undefined, planRevision: PlanRevisionType | undefined): boolean {
   if (!sentAt || !planRevision) return false
   return sentAt.getTime() < planRevision.shownAt.getTime() - APPROVAL_CLOCK_TOLERANCE_MS
+}
+
+// Projeto com outra tarefa em andamento ou parada: a demanda aprovada espera a vez.
+export function buildQueueWaitText(holder: ProjectTaskEntity): string {
+  return ' Entra na fila do projeto: antes, ' + holder.code + ' (' + describeTaskStatus(holder.status) + ') precisa terminar, ser retomada ou cancelada.'
 }
 
 @Injectable()
@@ -146,32 +152,39 @@ export class ProjectExecutionService {
       if (planRevision) await this.tracker.approvePlanRevision(planRevision, approvalEvent?.eventId, explicitCode === root.code ? 'code' : 'implicit')
       for (const task of demand) await this.tracker.recordActivity(task, TaskActivityTypeEnum.APPROVED, 'owner', 'Aprovação explícita de ' + root.code)
       await this.tracker.enqueueCardComment(root, root.code + ' · Pedido original do proprietário:\n\n' + root.description, 'owner-request')
-      await this.scheduleReady(project, demand, requesterId)
+      const holder = await this.scheduleNext(project, requesterId)
       const ready = this.board.isEnabled() && project.integrations.trello?.boardId
       return (
         'Plano ' +
         root.code +
         ' aprovado. ' +
-        (ready ? 'Cada execução aguarda o cartão no Trello e suas dependências.' : 'Execução pendente. Ative e vincule o Trello e rode trello:sync.')
+        (ready ? 'Cada execução aguarda o cartão no Trello e suas dependências.' : 'Execução pendente. Ative e vincule o Trello e rode trello:sync.') +
+        (holder && !demand.some((task) => task.id === holder.id) ? buildQueueWaitText(holder) : '')
       )
     })
   }
 
-  private async scheduleReady(project: ProjectEntity, demand: ProjectTaskEntity[], requesterId: string) {
-    const done = new Set(demand.filter((t) => t.status === Status.DONE).map((t) => t.id))
-    for (const task of demand) {
-      if (task.status !== Status.TODO || task.executionTaskIds.length || !task.dependsOnTaskIds.every((id) => done.has(id))) continue
-      const execution = await this.create.execute({ request: describeTask(task, demand), origin: TaskOriginEnum.WHATSAPP, requesterId }, 'after-card')
-      task.linkExecution(execution.id)
-      // A aprovação já enfileirou o sync inicial na mesma transação. Dependências liberadas depois exigem nova entrega.
-      if (task.dependsOnTaskIds.length) await this.tracker.saveAndSync(task)
-      else await this.tasks.save(task)
-      await this.tracker.recordActivity(task, TaskActivityTypeEnum.EXECUTION_LINKED, 'project_manager', 'Execução ' + execution.id)
-      await this.tracker.sendMessages(
-        { projectEntity: project, rootTaskEntity: task, executionId: execution.id, dedupePrefix: execution.id + ':assigned' },
-        buildApprovalMessages(task, 1),
-      )
-    }
+  // Libera a fila do projeto depois de uma conclusão ou cancelamento. Devolve quem ainda segura a fila, se houver.
+  async releaseQueue(projectId: string, requesterId: string): Promise<ProjectTaskEntity | undefined> {
+    return this.unit.run(async () => this.scheduleNext(await this.projects.findOneById(projectId), requesterId))
+  }
+
+  private async scheduleNext(project: ProjectEntity, requesterId: string): Promise<ProjectTaskEntity | undefined> {
+    await this.projects.lockProject(project.id)
+    const projectTasks = await this.tasks.findManyByProject(project.id)
+    const { holder, next } = buildProjectQueue(projectTasks)
+    if (!next) return holder
+    const demand = projectTasks.filter((task) => task.demandId === next.demandId)
+    const execution = await this.create.execute({ request: describeTask(next, demand), origin: TaskOriginEnum.WHATSAPP, requesterId }, 'after-card')
+    next.linkExecution(execution.id)
+    // A aprovação enfileira o sync inicial na mesma transação; quem entra depois (dependência ou fila) exige nova entrega.
+    await this.tracker.saveAndSync(next)
+    await this.tracker.recordActivity(next, TaskActivityTypeEnum.EXECUTION_LINKED, 'project_manager', 'Execução ' + execution.id)
+    await this.tracker.sendMessages(
+      { projectEntity: project, rootTaskEntity: next, executionId: execution.id, dedupePrefix: execution.id + ':assigned' },
+      buildApprovalMessages(next, 1),
+    )
+    return undefined
   }
 
   // Só bloqueada sem pedido de cancelamento é retomável. Concluída e cancelada não reabrem: trabalho novo vira plano novo.
@@ -191,7 +204,7 @@ export class ProjectExecutionService {
   }
 
   // A execução parou no fim de uma etapa por pedido do dono: a tarefa passa a cancelada (via bloqueada, a transição permitida).
-  async finishCancellation(executionTaskId: string): Promise<void> {
+  async finishCancellation(executionTaskId: string, requesterId?: string): Promise<void> {
     const linked = await this.tasks.findOneByExecutionTaskId(executionTaskId)
     if (!linked) return
     await this.unit.run(async () => {
@@ -206,6 +219,7 @@ export class ProjectExecutionService {
           blockedReason: CANCELED_EXECUTION_REASON,
           withoutComment: true,
         })
+      if (requesterId) await this.scheduleNext(await this.projects.findOneById(task.projectId), requesterId)
     })
   }
 
@@ -364,7 +378,7 @@ export class ProjectExecutionService {
         },
         buildStageMessages(step, { sensitive }),
       )
-      if (target === Status.DONE && requesterId) await this.scheduleReady(project, demand, requesterId)
+      if (target === Status.DONE && requesterId) await this.scheduleNext(project, requesterId)
       return true
     })
   }

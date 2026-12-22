@@ -27,7 +27,7 @@ import { ProjectRepositoryPort } from '../../domain/ports/project.repository.por
 import { ProjectTaskRepositoryPort } from '../../domain/ports/project-task.repository.port.js'
 import { TaskActivityRepositoryPort } from '../../domain/ports/task-activity.repository.port.js'
 import { ProjectManagementEnvironmentSchema } from '../../infrastructure/project-management-environment.schema.js'
-import { ProjectExecutionService } from './project-execution.service.js'
+import { buildQueueWaitText, ProjectExecutionService } from './project-execution.service.js'
 import { buildPlan, describeOperationForOwner, describeTask, describeTaskForOwner, validatePlan } from './project-plan.builder.js'
 import { buildConversationScope, type ConversationFocusType, type ConversationScopeType } from './conversation-scope.builder.js'
 import { findMentionedProjects, toProjectSnapshot, toTaskSnapshots } from './project-snapshot.builder.js'
@@ -251,15 +251,15 @@ export class AtlasService implements OnModuleInit {
     return this.executions.resume(task)
   }
 
-  private async cancelDemands(codes: string[]): Promise<string> {
+  private async cancelDemands(codes: string[], requesterId: string): Promise<string> {
     const lines: string[] = []
-    for (const code of codes) lines.push(await this.cancelDemand(code))
+    for (const code of codes) lines.push(await this.cancelDemand(code, requesterId))
     return lines.join('\n')
   }
 
   // Parada e na fila: cancela na hora (o worker recusa ao começar). Em andamento: pede parada cooperativa; a etapa atual termina,
   // nenhuma nova começa e nada é desfeito sozinho. Excluir o que já foi feito é outra decisão, com autorização própria.
-  private async cancelDemand(code: string): Promise<string> {
+  private async cancelDemand(code: string, requesterId: string): Promise<string> {
     const project = (await this.projects.findAllActive()).find((activeProject) => activeProject.taskPrefix.toUpperCase() === code.split('-')[0])
     if (!project) return code + ': não achei projeto ativo com esse código.'
     const [[root]] = await this.tasks.findMany({ filter: { projectId: project.id, code } })
@@ -275,10 +275,16 @@ export class AtlasService implements OnModuleInit {
         await this.tracker.saveAndSync(task)
         await this.tracker.recordActivity(task, TaskActivityTypeEnum.STATUS_CHANGED, 'project_manager', 'Demanda cancelada pelo proprietário')
       }
-      if (!running.length) return code + ': cancelada.'
+      if (!running.length) return code + ': cancelada.' + (await this.describeQueueAfterCancel(project.id, requesterId))
       for (const task of running) if (!(await this.tracker.hasCancelRequest(task))) await this.tracker.requestCancel(task)
       return buildCooperativeCancelReply(code, running)
     })
+  }
+
+  // Cancelar libera a fila do projeto: a próxima tarefa aprovada começa, ou o dono fica sabendo quem ainda segura a fila.
+  private async describeQueueAfterCancel(projectId: string, requesterId: string): Promise<string> {
+    const holder = await this.executions.releaseQueue(projectId, requesterId)
+    return holder ? buildQueueWaitText(holder) : ''
   }
 
   private async history(project: ProjectEntity, code: string) {
@@ -325,7 +331,7 @@ export class AtlasService implements OnModuleInit {
         ? 'Gestão de projetos disponível somente para o proprietário autorizado.'
         : undefined
     if (resumeCode && !directCode) return this.resume(resumeCode)
-    if (cancelCodes.length) return this.cancelDemands(cancelCodes)
+    if (cancelCodes.length) return this.cancelDemands(cancelCodes, requesterId)
     if (shortcut && !pending.code) return 'Ainda falta definir o plano. Nenhuma execução foi liberada.'
     if (shortcut) {
       const awaitingPlans = await this.findAwaitingPlans(requesterId)

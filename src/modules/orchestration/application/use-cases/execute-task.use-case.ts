@@ -145,7 +145,7 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
   // Cancelada pelo dono: sem nova tentativa e sem aviso de falha. O que a etapa concluída fez fica como está.
   private async stopCanceledExecution(taskOutputDTO: TaskOutputDTO, error: ExecutionCanceledError): Promise<TaskExecutionOutputDTO> {
     this.logger.log({ event: LogEventEnum.TASK_EXECUTION_CANCELED, taskCode: error.taskCode })
-    await this.projects?.finishCancellation(taskOutputDTO.id)
+    await this.projects?.finishCancellation(taskOutputDTO.id, taskOutputDTO.requesterId)
     try {
       await this.failTaskUseCase.execute({ taskId: taskOutputDTO.id, failureReason: CANCELED_EXECUTION_REASON })
     } catch (failTaskError) {
