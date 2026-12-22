@@ -683,3 +683,21 @@ O dono avaliou uma tabela de papéis: James, Atlas, CTO, Tech Lead, Developer, Q
 - **Tech Lead descartado.** A coordenação já é feita pelo Supervisor, pelo handoff (RM-024/025) e pelo ciclo entre Reviewer e Developer.
 - **DevOps adiado.** A operação `infrastructure` já existe com aprovação específica. Um perfil próprio só entra com a primeira demanda real.
 - **Para revisão.** Pedido misto ("implemente e valide") continua como desenvolvimento, e a tarefa `testing` dentro dele roda com o Developer comum.
+
+## Fila por projeto e roadmap em documento (22/12/2026)
+
+Motivo: NOUS-022 terminou só com o levantamento ("quer que eu siga?"), mas contou como concluída. A NOUS-023 rodou em cima de trabalho pela metade, e um "sim" solto ficou ambíguo entre várias demandas.
+
+- **Parar sem entregar não é concluir.** O Developer e os perfis de pesquisa e validação preenchem `ownerDecision` quando param antes do escopo. Isso vira pergunta bloqueante e a tarefa fica bloqueada, sem liberar dependentes.
+- **Fila por projeto** (decisão do dono):
+  - só uma tarefa por projeto anda por vez;
+  - a que tem execução e não terminou, inclusive parada, segura a fila;
+  - a próxima é a primeira aprovada e pronta, por ordem de aprovação e depois de código;
+  - concluir ou cancelar libera a fila, e aprovar com a fila ocupada diz quem está na frente.
+  - **Para revisão:** tarefa parada segura o projeto até o dono responder, retomar ou cancelar. As tarefas antigas paradas (ex.: NOUS-002, 003, 005, 009 e 006) precisam ser canceladas para a fila andar.
+- **Roadmap em documento, aprovação por fase** (decisão do dono):
+  - o `.md` é o plano, montado sem modelo (custo zero de planejamento);
+  - cada fase é uma demanda com até 12 itens em sequência;
+  - o item é marcado no documento quando a tarefa termina, e a próxima fase é proposta automaticamente ao fim da anterior;
+  - ação sensível continua pedindo aprovação específica.
+  - **Para revisão:** a operação da fase é sempre desenvolvimento ("Implemente a fase…"). Um item de validação dentro do roadmap roda com o Developer comum.

@@ -26,9 +26,12 @@ import { ProjectBoardPort } from '../../domain/ports/project-board.port.js'
 import { ProjectRepositoryPort } from '../../domain/ports/project.repository.port.js'
 import { ProjectTaskRepositoryPort } from '../../domain/ports/project-task.repository.port.js'
 import { TaskActivityRepositoryPort } from '../../domain/ports/task-activity.repository.port.js'
+import { RoadmapDocumentPort } from '../../domain/ports/roadmap-document.port.js'
 import { ProjectManagementEnvironmentSchema } from '../../infrastructure/project-management-environment.schema.js'
 import { buildQueueWaitText, ProjectExecutionService } from './project-execution.service.js'
-import { buildPlan, describeOperationForOwner, describeTask, describeTaskForOwner, validatePlan } from './project-plan.builder.js'
+import { findNextRoadmapPhase, parseRoadmapDocument } from './roadmap-document.parser.js'
+import { MAX_ROADMAP_PHASE_TASKS, buildRoadmapPhasePlan, buildRoadmapRequest, buildRoadmapTasks, type RoadmapPhasePlanType } from './roadmap-plan.builder.js'
+import { buildPlan, describeOperationForOwner, describeTask, describeTaskForOwner, validatePlan, MAX_PLAN_TASKS } from './project-plan.builder.js'
 import { buildConversationScope, type ConversationFocusType, type ConversationScopeType } from './conversation-scope.builder.js'
 import { findMentionedProjects, toProjectSnapshot, toTaskSnapshots } from './project-snapshot.builder.js'
 import { ProjectTaskTrackerService } from './project-task-tracker.service.js'
@@ -40,6 +43,7 @@ import { classifyDemandMessage, findWithdrawnRepositories, isNewObjective } from
 import { findEffectiveRepositories, findPlanContractViolations, type PlanContractType } from './plan-contract.validator.js'
 import { DemandMessageIntentEnum as Intent } from '../../domain/enums/demand-message-intent.enum.js'
 import { ExecutionRestrictionRegistry } from '../../../../shared/agent-kit/application/execution-restriction.registry.js'
+import { DomainException } from '../../../../shared/domain/exceptions/domain.exception.js'
 
 type PendingPlan = { request: string; projectId?: string; code?: string; rootId?: string }
 
@@ -73,6 +77,8 @@ const cancelCommand =
 const DEMAND_CODE = /\b[A-Z][A-Z0-9]{1,5}-\d{3,}\b/g
 const historyQuery = /\b(?:hist[oó]rico|conversas?|mensagens?)\b.*\b([a-z][a-z0-9]{1,5}-\d{3,})\b/i
 const command = /^@?atlas(?:[,:\s]+|$)/i
+// "siga docs/roadmap.md": o caminho do .md vem depois do verbo; o resto da frase pode citar o projeto.
+const roadmapCommand = /^(?:siga|seguir|segue|execute|executar|implemente|implementar|continue|continuar)\b[^\n]*?(?:^|\s|["'`(])((?:[\w.-]+\/)*[\w.-]+\.md)\b/i
 // Aspas e pontuação aparecem quando o dono copia o código da própria mensagem do Atlas.
 const approval = /^(?:aprovo|aprovar|aprovado)\s+["'“”‘’]?([A-Z][A-Z0-9]{1,5}-\d{3,})["'“”‘’]?[.!]?["'“”‘’]?$/i
 // Retomada exige o código da tarefa e um verbo de retomar; pergunta ("retomou a NOUS-003?") não conta.
@@ -101,8 +107,10 @@ export class AtlasService implements OnModuleInit {
     private readonly messages: AgentMessageRepositoryPort,
     private readonly resolver: ProjectResolver,
     private readonly gateway: McpGateway,
+    private readonly roadmapDocuments?: RoadmapDocumentPort,
   ) {}
   onModuleInit() {
+    this.executions.onDemandCompleted((demandRoot, requesterId) => this.continueRoadmap(demandRoot, requesterId))
     this.mentions.subscribe(async (mention) => {
       if (!this.enabled) return
       const all = await this.projects.findAllActive()
@@ -287,6 +295,61 @@ export class AtlasService implements OnModuleInit {
     return holder ? buildQueueWaitText(holder) : ''
   }
 
+  // O documento é o plano: a próxima fase com item aberto vira uma demanda, aprovada uma vez; as tarefas rodam em sequência.
+  private async followRoadmap({ documentPath, request, ownerMessageId, requesterId, turn, projectId }: FollowRoadmapType): Promise<string> {
+    const project = await this.findRoadmapProject(request, turn, projectId)
+    if (typeof project === 'string') return project
+    if (!project.workspacePath || !this.roadmapDocuments) return 'Configure o diretório do projeto ' + project.name + ' antes de seguir um roadmap.'
+    const markdown = await this.roadmapDocuments.read(project.workspacePath, documentPath).catch((error: unknown) => error)
+    if (typeof markdown !== 'string') return 'Não consegui ler ' + documentPath + ' em ' + project.name + ': ' + describeRoadmapError(markdown)
+    const phases = parseRoadmapDocument(markdown, documentPath)
+    if (!phases.length) return 'Não achei itens em ' + documentPath + '. Use "## Fase ..." para cada fase e "- [ ] item" para cada tarefa.'
+    const nextPhase = findNextRoadmapPhase(phases)
+    if (!nextPhase) return 'O roadmap ' + documentPath + ' está todo marcado. Não há fase aberta.'
+    const roadmapPhasePlan = buildRoadmapPhasePlan(documentPath, phases, nextPhase.number)
+    if (roadmapPhasePlan.items.length > MAX_ROADMAP_PHASE_TASKS)
+      return (
+        roadmapPhasePlan.phaseTitle +
+        ' tem ' +
+        roadmapPhasePlan.items.length +
+        ' itens abertos. O máximo por fase é ' +
+        MAX_ROADMAP_PHASE_TASKS +
+        ': divide em mais fases.'
+      )
+    return this.ask(project, buildRoadmapRequest(roadmapPhasePlan), ownerMessageId, requesterId, true, undefined, undefined, turn, undefined, roadmapPhasePlan)
+  }
+
+  private async findRoadmapProject(request: string, turn?: AtlasTurn, projectId?: string): Promise<ProjectEntity | string> {
+    const all = await this.projects.findAllActive()
+    const chosenSlug = turn?.projectSlug?.trim().toLowerCase()
+    const candidates = projectId
+      ? all.filter((project) => project.id === projectId)
+      : chosenSlug
+        ? all.filter((project) => project.slug === chosenSlug)
+        : findMentionedProjects(request, all)
+    if (candidates.length === 1) return candidates[0]
+    const pending = all.find((project) => project.id === turn?.pending?.projectId)
+    if (!candidates.length && pending) return pending
+    if (!candidates.length && all.length === 1) return all[0]
+    return 'De qual projeto é esse roadmap? Manda junto o nome, tipo "Atlas, siga docs/roadmap.md no ' + (all[0]?.name ?? 'projeto') + '".'
+  }
+
+  // Fase concluída: monta a próxima e manda ao dono para aprovar. Sem fase aberta, avisa que o roadmap acabou.
+  private async continueRoadmap(demandRoot: ProjectTaskEntity, requesterId: string): Promise<void> {
+    const roadmap = demandRoot.externalReferences.roadmap
+    if (!roadmap) return
+    const deliveryKey = 'roadmap-next:' + demandRoot.id
+    const reply = await this.followRoadmap({
+      documentPath: roadmap.path,
+      request: '',
+      ownerMessageId: deliveryKey,
+      requesterId,
+      projectId: demandRoot.projectId,
+    })
+    const text = redactSecretText(roadmap.phase + ' concluída (' + demandRoot.code + ').\n\n' + reply)
+    await this.outbox.enqueue({ target: 'owner', operation: 'message', idempotencyKey: deliveryKey, payload: { text } })
+  }
+
   private async history(project: ProjectEntity, code: string) {
     const [[task]] = await this.tasks.findMany({ filter: { projectId: project.id, code } })
     if (!task || task.projectId !== project.id || task.code !== code) return 'Não encontrei essa tarefa no projeto.'
@@ -332,6 +395,8 @@ export class AtlasService implements OnModuleInit {
         : undefined
     if (resumeCode && !directCode) return this.resume(resumeCode)
     if (cancelCodes.length) return this.cancelDemands(cancelCodes, requesterId)
+    const roadmapPath = roadmapCommand.exec(request)?.[1]
+    if (roadmapPath && (explicit || routed)) return this.followRoadmap({ documentPath: roadmapPath, request, ownerMessageId, requesterId, turn })
     if (shortcut && !pending.code) return 'Ainda falta definir o plano. Nenhuma execução foi liberada.'
     if (shortcut) {
       const awaitingPlans = await this.findAwaitingPlans(requesterId)
@@ -667,8 +732,10 @@ export class AtlasService implements OnModuleInit {
     ownerDeliveryKey?: string,
     turn?: AtlasTurn,
     replaces?: string,
+    roadmapPhasePlan?: RoadmapPhasePlanType,
   ) {
     const tasks = await this.tasks.findManyByProject(project.id)
+    const maxTasks = roadmapPhasePlan ? MAX_ROADMAP_PHASE_TASKS : MAX_PLAN_TASKS
     const record = TaskManager.identify(project, request, card?.id, card ? Operation.Development : undefined)
     const duplicate = (items: typeof tasks) => {
       const found = plan && !replaces && TaskManager.duplicate(items, record)
@@ -696,7 +763,7 @@ export class AtlasService implements OnModuleInit {
     const professional = isProfessional(project)
     const localOutput = () => ({
       projectSlug: project.slug,
-      tasks: [TaskManager.localPlan(request, record)],
+      tasks: roadmapPhasePlan ? buildRoadmapTasks(roadmapPhasePlan) : [TaskManager.localPlan(request, record)],
       questions: undefined,
       risks: undefined,
       reply: '',
@@ -716,7 +783,7 @@ export class AtlasService implements OnModuleInit {
           { account: professional ? AgentAccountEnum.WORK : AgentAccountEnum.PERSONAL },
         )
       ).output
-    const modelPlanned = !((record.sensitive && !professional) || reuse || record.cardOnly || record.category === Operation.Audit)
+    const modelPlanned = !(roadmapPhasePlan || (record.sensitive && !professional) || reuse || record.cardOnly || record.category === Operation.Audit)
     const requestPlan = async (correction?: string): Promise<PlanningResultType<Awaited<ReturnType<typeof runPlanner>>>> =>
       !modelPlanned
         ? { output: localOutput() }
@@ -748,7 +815,7 @@ export class AtlasService implements OnModuleInit {
       proposals = (output.tasks ?? []).map((task, index) => (card && index === 0 ? { ...task, dueAt: card.due } : task))
       if (redactSecretText(JSON.stringify(proposals)) !== JSON.stringify(proposals))
         return 'O plano contém dados sensíveis. Remova as credenciais da demanda antes de planejar.'
-      const violations = findPlanViolations(project, record, proposals, output)
+      const violations = findPlanViolations(project, record, proposals, output, maxTasks)
       if (!violations.length) break
       if (!modelPlanned || attempt >= MAX_PLAN_CORRECTIONS) return this.buildInvalidPlanReply(project, request, violations, turn, replaces)
       correction = violations.join('; ')
@@ -767,10 +834,11 @@ export class AtlasService implements OnModuleInit {
         return 'Cartão já recebido pelo Atlas.'
       const demand = replaces
         ? await this.buildRevisedDemand(project, replaces, proposals)
-        : buildPlan(project, proposals, await this.projects.reserveTaskNumbers(project.id, proposals.length), 'project_manager')
+        : buildPlan(project, proposals, await this.projects.reserveTaskNumbers(project.id, proposals.length), 'project_manager', undefined, maxTasks)
       if (!demand) return 'O plano anterior já mudou. Confira o andamento antes de revisar.'
       if (card && project.integrations.trello)
         demand[0].linkExternalReferences({ trello: { boardId: project.integrations.trello.boardId, cardId: card.id, listId: card.listId, adopted: true } })
+      if (roadmapPhasePlan) linkRoadmapItems(demand, roadmapPhasePlan)
       record.specific ||= demand.some((t) => TaskManager.identify(project, describeTask(t, demand)).specific)
       for (const task of demand) {
         task.setOperation({ ...record })
@@ -806,6 +874,7 @@ export class AtlasService implements OnModuleInit {
       const reply = redactSecretText(
         [
           'Plano pro ' + project.name + ' · revisão ' + revisionNumber + ':',
+          ...(roadmapPhasePlan ? [buildRoadmapPhaseLine(roadmapPhasePlan)] : []),
           describeOperationForOwner(record.category),
           ...buildPlanDecisionLines(planContract, repositories, this.config.PROJECT_TASK_BUDGET_USD),
           ...(card ? ['Vem do cartão ' + card.id + ' do Trello.'] : []),
@@ -913,6 +982,34 @@ function selectRelevantDemands(roots: ProjectTaskEntity[], citedCodes: string[],
 }
 
 const MAX_PLAN_CORRECTIONS = 1
+
+type FollowRoadmapType = { documentPath: string; request: string; ownerMessageId: string; requesterId: string; turn?: AtlasTurn; projectId?: string }
+
+function describeRoadmapError(error: unknown): string {
+  return error instanceof DomainException ? error.detail : 'erro ao abrir o arquivo'
+}
+
+function linkRoadmapItems(demand: ProjectTaskEntity[], roadmapPhasePlan: RoadmapPhasePlanType): void {
+  demand.forEach((task, index) =>
+    task.linkExternalReferences({
+      roadmap: { path: roadmapPhasePlan.documentPath, phase: roadmapPhasePlan.phaseTitle, item: roadmapPhasePlan.items[index].text },
+    }),
+  )
+}
+
+function buildRoadmapPhaseLine(roadmapPhasePlan: RoadmapPhasePlanType): string {
+  return (
+    'Roadmap ' +
+    roadmapPhasePlan.documentPath +
+    ' · fase ' +
+    roadmapPhasePlan.phaseNumber +
+    ' de ' +
+    roadmapPhasePlan.phaseCount +
+    ': ' +
+    roadmapPhasePlan.phaseTitle +
+    '. Aprovando, as tarefas rodam em sequência sem pedir de novo; paro só se travar, falhar ou precisar de você.'
+  )
+}
 const MAX_PLAN_QUESTIONS = 2
 
 const COMPLEXITY_NAMES = { low: 'baixa', medium: 'média', high: 'alta' } as const
@@ -922,10 +1019,11 @@ function findPlanViolations(
   record: OperationalRecord,
   proposals: PlannedTaskType[],
   output: PlanContractType & { projectSlug?: string },
+  maxTasks: number,
 ): string[] {
   return [
     ...(output.projectSlug === project.slug ? [] : ['plano para outro projeto']),
-    ...(validatePlan(project, proposals) ? [] : ['tarefas, dependências, responsáveis ou prazos inválidos']),
+    ...(validatePlan(project, proposals, maxTasks) ? [] : ['tarefas, dependências, responsáveis ou prazos inválidos']),
     ...findPlanContractViolations(project, record, proposals, output),
   ]
 }

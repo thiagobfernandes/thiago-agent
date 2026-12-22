@@ -4,7 +4,8 @@ import { RepositoryHostToolsService } from './repository-host-tools.service.js'
 import { AgentRoleEnum } from '../../../../shared/agent-kit/domain/agent-role.enum.js'
 import { TaskManager } from './task-manager.service.js'
 import { redactSecretText } from '../../../../shared/application/secret-text.redactor.js'
-import { Injectable } from '@nestjs/common'
+import { Injectable, Logger } from '@nestjs/common'
+import { LogEventEnum } from '../../../../shared/observability/logger/log-event.enum.js'
 import { UnitOfWorkPort } from '../../../../shared/application/ports/unit-of-work.port.js'
 import { createEnvironment } from '../../../../shared/infrastructure/configuration/environment.configuration.js'
 import { ExceptionStatusEnum } from '../../../../shared/domain/enums/exception-status.enum.js'
@@ -18,12 +19,14 @@ import { TaskActivityTypeEnum } from '../../domain/enums/task-activity-type.enum
 import { ProjectBoardPort } from '../../domain/ports/project-board.port.js'
 import { ProjectRepositoryPort } from '../../domain/ports/project.repository.port.js'
 import { ProjectTaskRepositoryPort } from '../../domain/ports/project-task.repository.port.js'
+import { RoadmapDocumentPort } from '../../domain/ports/roadmap-document.port.js'
 import type { PlanRevisionType } from '../../domain/types/plan-revision.type.js'
 import { ProjectManagementEnvironmentSchema } from '../../infrastructure/project-management-environment.schema.js'
 import type { RecordProjectExecutionStepDTO } from '../dtos/record-project-execution-step.dto.js'
 import { buildApprovalMessages, buildStageMessages, isCardWorthy } from './project-execution-message.builder.js'
 import { describeTask } from './project-plan.builder.js'
 import { buildProjectQueue } from './project-queue.builder.js'
+import { markRoadmapItemDone } from './roadmap-document.parser.js'
 import { buildStepComment } from './project-step-comment.builder.js'
 import { ProjectTaskTrackerService } from './project-task-tracker.service.js'
 import { describeTaskStatus } from './task-status-label.builder.js'
@@ -65,6 +68,8 @@ function isApprovalOlderThan(sentAt: Date | undefined, planRevision: PlanRevisio
   return sentAt.getTime() < planRevision.shownAt.getTime() - APPROVAL_CLOCK_TOLERANCE_MS
 }
 
+export type DemandCompletedListenerType = (demandRoot: ProjectTaskEntity, requesterId: string) => Promise<void>
+
 // Projeto com outra tarefa em andamento ou parada: a demanda aprovada espera a vez.
 export function buildQueueWaitText(holder: ProjectTaskEntity): string {
   return ' Entra na fila do projeto: antes, ' + holder.code + ' (' + describeTaskStatus(holder.status) + ') precisa terminar, ser retomada ou cancelada.'
@@ -72,7 +77,9 @@ export function buildQueueWaitText(holder: ProjectTaskEntity): string {
 
 @Injectable()
 export class ProjectExecutionService {
+  private readonly logger = new Logger(ProjectExecutionService.name)
   private readonly config = createEnvironment(ProjectManagementEnvironmentSchema)
+  private readonly demandCompletedListeners: DemandCompletedListenerType[] = []
   constructor(
     private readonly unit: UnitOfWorkPort,
     private readonly projects: ProjectRepositoryPort,
@@ -83,7 +90,13 @@ export class ProjectExecutionService {
     private readonly gateway?: McpGateway,
     private readonly repositoryHostTools?: RepositoryHostToolsService,
     private readonly requeueTask?: RequeueTaskUseCase,
+    private readonly roadmapDocuments?: RoadmapDocumentPort,
   ) {}
+
+  // Avisado depois do commit, quando todas as tarefas de uma demanda terminam (o Atlas monta a próxima fase do roadmap).
+  onDemandCompleted(listener: DemandCompletedListenerType): void {
+    this.demandCompletedListeners.push(listener)
+  }
 
   // Retomada pedida pelo dono: a mesma execução volta para a fila e continua pelo diário de etapas, sem abrir outra tarefa.
   async resume(blocked: ProjectTaskEntity): Promise<string> {
@@ -322,7 +335,8 @@ export class ProjectExecutionService {
   async record(step: RecordProjectExecutionStepDTO, requesterId?: string) {
     const linked = await this.tasks.findOneByExecutionTaskId(step.executionTaskId)
     if (!linked) return
-    return this.unit.run(async () => {
+    let completedDemandRoot: ProjectTaskEntity | undefined
+    const recorded = await this.unit.run(async () => {
       const demand = await this.tasks.lockDemand(linked.demandId)
       const current = demand.find((t) => t.id === linked.id)
       if (!current || current.isClosed || current.status === Status.BLOCKED || current.executionTaskIds.at(-1) !== step.executionTaskId) return
@@ -378,8 +392,37 @@ export class ProjectExecutionService {
         },
         buildStageMessages(step, { sensitive }),
       )
+      if (target === Status.DONE) {
+        await this.markRoadmapItem(project, current)
+        if (demand.every((task) => task.status === Status.DONE)) completedDemandRoot = demand.find((task) => task.isDemandRoot)
+      }
       if (target === Status.DONE && requesterId) await this.scheduleNext(project, requesterId)
       return true
     })
+    if (completedDemandRoot && requesterId) await this.notifyDemandCompleted(completedDemandRoot, requesterId)
+    return recorded
+  }
+
+  // Best-effort: o documento pode ter mudado; a tarefa concluída não volta atrás por isso.
+  private async markRoadmapItem(project: ProjectEntity, task: ProjectTaskEntity): Promise<void> {
+    const roadmap = task.externalReferences.roadmap
+    if (!roadmap || !project.workspacePath || !this.roadmapDocuments) return
+    try {
+      const marked = markRoadmapItemDone(await this.roadmapDocuments.read(project.workspacePath, roadmap.path), roadmap.item)
+      if (marked !== undefined) return await this.roadmapDocuments.write(project.workspacePath, roadmap.path, marked)
+      this.logger.warn({ event: LogEventEnum.PROJECT_ROADMAP_ITEM_NOT_MARKED, taskCode: task.code, message: 'roadmap item not open anymore' })
+    } catch (error) {
+      this.logger.warn({ event: LogEventEnum.PROJECT_ROADMAP_ITEM_NOT_MARKED, taskCode: task.code, error })
+    }
+  }
+
+  private async notifyDemandCompleted(demandRoot: ProjectTaskEntity, requesterId: string): Promise<void> {
+    for (const listener of this.demandCompletedListeners) {
+      try {
+        await listener(demandRoot, requesterId)
+      } catch (error) {
+        this.logger.error({ event: LogEventEnum.PROJECT_ROADMAP_CONTINUE_FAILED, taskCode: demandRoot.code, error })
+      }
+    }
   }
 }

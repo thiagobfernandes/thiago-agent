@@ -25,6 +25,8 @@ import { ProjectTaskRepositoryPort } from './domain/ports/project-task.repositor
 import { PlanRevisionRepositoryPort } from './domain/ports/plan-revision.repository.port.js'
 import { PlanRevisionOrmEntity } from './infrastructure/persistence/plan-revision.orm-entity.js'
 import { PlanRevisionTypeormRepository } from './infrastructure/persistence/plan-revision.typeorm.repository.js'
+import { RoadmapDocumentPort } from './domain/ports/roadmap-document.port.js'
+import { RoadmapDocumentFsAdapter } from './infrastructure/roadmap/roadmap-document.fs.adapter.js'
 import { TaskActivityRepositoryPort } from './domain/ports/task-activity.repository.port.js'
 import { TrelloCardOutboxHandler } from './application/services/trello-card.outbox-handler.js'
 import { ProjectCounterOrmEntity, ProjectOrmEntity } from './infrastructure/persistence/project.orm-entity.js'
@@ -74,6 +76,7 @@ import { TrelloBoardAdapter } from './infrastructure/trello/trello-board.adapter
     { provide: ProjectTaskRepositoryPort, useExisting: ProjectTaskTypeormRepository },
     { provide: PlanRevisionRepositoryPort, useClass: PlanRevisionTypeormRepository },
     { provide: TaskActivityRepositoryPort, useExisting: TaskActivityTypeormRepository },
+    { provide: RoadmapDocumentPort, useClass: RoadmapDocumentFsAdapter },
   ],
   exports: [AtlasService, ProjectExecutionService, ProjectBoardPort, ProjectRepositoryPort, ProjectTaskRepositoryPort, TaskActivityRepositoryPort],
 })
