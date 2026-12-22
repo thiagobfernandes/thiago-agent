@@ -56,7 +56,7 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
 
   async run<Output>(definition: AgentDefinitionType<Output>, input: AgentExecutionInputType): Promise<AgentExecutionResultType<Output>> {
     const projectScope = CorrelationContext.get()
-    definition = applyPolicy(definition, projectScope, input.taskId)
+    definition = applyPolicy(definition, projectScope, input.taskId, this.environment.AGENT_FULL_ACCESS)
     input = { ...input, prompt: redactSecretText(input.prompt) }
     const audit = projectScope.policy?.operation === Operation.Audit && definition.role === 'developer' ? projectScope.policy : undefined
     const repositories = audit?.auditRepositories ?? []
@@ -133,8 +133,7 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
         complexity: CorrelationContext.get().policy?.complexity,
         maxTurns: definition.maxTurns,
         permissionMode: definition.permissionMode,
-        fullAccess:
-          this.environment.AGENT_FULL_ACCESS && !CorrelationContext.get().projectId && !definition.confinedTo && definition.role !== 'project_manager',
+        fullAccess: this.hasFullAccess(definition),
         allowedTools: definition.allowedTools,
         customTools: definition.customTools?.map((agentCustomTool) => agentCustomTool.name) ?? [],
         mcpServers: definition.mcpServers?.map((mcpServerAccess) => mcpServerAccess.server) ?? [],
@@ -430,14 +429,18 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
   private buildPermissionOptions<Output>(
     definition: AgentDefinitionType<Output>,
   ): Pick<Options, 'permissionMode' | 'allowDangerouslySkipPermissions' | 'additionalDirectories'> {
-    if (!this.environment.AGENT_FULL_ACCESS || definition.confinedTo || CorrelationContext.get().projectId || definition.role === 'project_manager') {
-      return { permissionMode: definition.permissionMode }
-    }
+    if (!this.hasFullAccess(definition)) return { permissionMode: definition.permissionMode }
     return {
       permissionMode: AgentPermissionModeEnum.BYPASS_PERMISSIONS,
       allowDangerouslySkipPermissions: true,
       additionalDirectories: this.environment.AGENT_ADDITIONAL_DIRECTORIES.split(DIRECTORIES_SEPARATOR),
     }
+  }
+
+  // Vale também para tarefa de projeto aprovada (applyPolicy já conferiu projeto, cartão e aprovação). Ficam de fora os
+  // especialistas presos a uma pasta (confinedTo) e o Atlas, que só planeja.
+  private hasFullAccess<Output>(definition: AgentDefinitionType<Output>): boolean {
+    return this.environment.AGENT_FULL_ACCESS && !definition.confinedTo && definition.role !== 'project_manager'
   }
 
   // Cada conta (pessoal x trabalho) é um login diferente do Claude, guardado no CLAUDE_CONFIG_DIR, como nos aliases claude-dev/claude-work.

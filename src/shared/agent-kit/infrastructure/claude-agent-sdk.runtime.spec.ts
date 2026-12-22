@@ -325,6 +325,31 @@ describe('ClaudeAgentSdkRuntime', () => {
     vi.unstubAllEnvs()
   })
 
+  it('should give an approved project task the full tool set without permission checks, keeping the safety hooks', async () => {
+    vi.stubEnv('AGENT_FULL_ACCESS', 'true')
+    mockSdkStream([buildResultMessage({ subtype: 'success', result: 'ok' })])
+    const policy = {
+      slug: 'nous',
+      professional: false,
+      confidential: false,
+      operation: Operation.Management,
+      complexity: 'medium' as const,
+      approved: true,
+      repositories: [],
+    }
+
+    await CorrelationContext.run({ taskId: 't', projectId: 'p', trelloCardId: 'c', projectAgents: ['developer'], policy }, () =>
+      buildRuntime().run({ ...reviewerDefinition, role: AgentRoleEnum.DEVELOPER }, { taskId: 't', workspacePath: '/tmp', prompt: 'valide o áudio' }),
+    )
+
+    expect(findQueryOptions()).toMatchObject({
+      permissionMode: AgentPermissionModeEnum.BYPASS_PERMISSIONS,
+      tools: ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash', 'WebSearch', 'WebFetch'],
+    })
+    expect(findQueryOptions().hooks?.PreToolUse?.map(({ matcher }) => matcher)).toEqual(['mcp__.*', 'Bash', 'Read|Write|Edit|Glob|Grep|Bash'])
+    vi.unstubAllEnvs()
+  })
+
   it('should stay confined to its folder without bypassing permissions when full access is enabled', async () => {
     vi.stubEnv('AGENT_FULL_ACCESS', 'true')
     mockSdkStream([buildResultMessage({ subtype: 'success', result: 'ok' })])
