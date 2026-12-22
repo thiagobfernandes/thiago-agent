@@ -14,17 +14,26 @@ const DENY_REASON = 'this task was approved as read-only: do not change files or
 const DOCS_DENY_REASON = 'this task may only change documentation (.md files): report any other change it would need'
 const WITHDRAWN_DENY_REASON = 'the owner withdrew permission to change this repository during the task: do not touch it and report what would be needed there'
 
-type AccessContextType = { operation: Operation; executionTaskId?: string; withdrawnRepositories: string[] }
+type AccessContextType = { operation: Operation; executionTaskId?: string; withdrawnRepositories: string[]; fullAccess: boolean }
 
 // O policy-engine já tira as ferramentas de escrita de uma operação de leitura. Este hook é a segunda barreira, no ponto de
 // execução: vale com bypassPermissions e para uma ferramenta que escape da lista, e registra a negação sem o input.
 // A operação é lida ao montar as opções (dentro do contexto da execução), não no callback, onde o contexto pode não chegar.
 // Repositórios retirados pelo dono valem pela política (gravada na demanda) e pelo registro do processo (pedido feito com a
 // execução já rodando), lido a cada chamada.
-export function buildOperationAccessHooks(operation = CorrelationContext.get().policy?.operation): NonNullable<NonNullable<Options['hooks']>['PreToolUse']> {
+// Com acesso total (AGENT_FULL_ACCESS) a operação deixa de limitar ferramentas, mas o repositório retirado pelo dono continua negado.
+export function buildOperationAccessHooks(
+  operation = CorrelationContext.get().policy?.operation,
+  fullAccess = false,
+): NonNullable<NonNullable<Options['hooks']>['PreToolUse']> {
   if (!operation) return []
   const correlation = CorrelationContext.get()
-  const accessContext = { operation, executionTaskId: correlation.taskId, withdrawnRepositories: correlation.policy?.withdrawnRepositories ?? [] }
+  const accessContext = {
+    operation,
+    executionTaskId: correlation.taskId,
+    withdrawnRepositories: correlation.policy?.withdrawnRepositories ?? [],
+    fullAccess,
+  }
   return [{ matcher: WRITE_CAPABLE_TOOLS_MATCHER, hooks: [buildDenyHook(accessContext)], onFailure: 'block' }]
 }
 
@@ -49,12 +58,12 @@ export function findWithdrawnDenial(withdrawnRepositories: string[], toolName: s
   return undefined
 }
 
-function buildDenyHook({ operation, executionTaskId, withdrawnRepositories }: AccessContextType): HookCallback {
+function buildDenyHook({ operation, executionTaskId, withdrawnRepositories, fullAccess }: AccessContextType): HookCallback {
   return async (hookInput) => {
     if (hookInput.hook_event_name !== 'PreToolUse') return {}
     const withdrawn = [...withdrawnRepositories, ...ExecutionRestrictionRegistry.findWithdrawn(executionTaskId)]
     const reason =
-      findOperationDenial(operation, hookInput.tool_name, hookInput.tool_input) ??
+      (fullAccess ? undefined : findOperationDenial(operation, hookInput.tool_name, hookInput.tool_input)) ??
       findWithdrawnDenial(withdrawn, hookInput.tool_name, hookInput.tool_input, hookInput.cwd)
     if (!reason) return {}
     logger.warn({ event: LogEventEnum.AGENT_TOOL_DENIED, toolName: hookInput.tool_name, operation })

@@ -61,6 +61,15 @@ describe('buildOperationAccessHooks', () => {
     return hook(hookInput, undefined, { signal: new AbortController().signal })
   }
 
+  it('should let full access write and run commands on a read-only operation, but still deny a withdrawn repository', async () => {
+    const audit = { ...policyFor(Operation.Audit), withdrawnRepositories: ['orbita-front'] }
+    const [{ hooks }] = CorrelationContext.run({ taskId: 't', policy: audit }, () => buildOperationAccessHooks(undefined, true))
+    expect(await callHook(hooks[0], 'Write', '/ws/orbita-api/a.ts')).toEqual({})
+    expect(await callHook(hooks[0], 'Write', '/ws/orbita-front/a.ts')).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } })
+    const [{ hooks: restricted }] = CorrelationContext.run({ taskId: 't', policy: audit }, () => buildOperationAccessHooks())
+    expect(await callHook(restricted[0], 'Write', '/ws/orbita-api/a.ts')).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } })
+  })
+
   it('should deny a repository withdrawn while the execution is already running, on the next call', async () => {
     const executionTaskId = crypto.randomUUID()
     const [{ hooks }] = CorrelationContext.run({ taskId: executionTaskId, policy: policyFor(Operation.Development) }, () => buildOperationAccessHooks())

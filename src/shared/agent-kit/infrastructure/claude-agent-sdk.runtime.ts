@@ -425,7 +425,7 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
           ...buildUndeclaredMcpToolHooks(allowedTools),
           ...buildDestructiveCommandHooks(),
           ...buildSecretFileHooks(),
-          ...buildOperationAccessHooks(),
+          ...buildOperationAccessHooks(undefined, this.hasFullAccess(definition)),
         ],
       },
       mcpServers,
