@@ -229,6 +229,20 @@ describe('approved text delivery', () => {
     expect(callOrder).toEqual(['supervisor'])
   })
 
+  it('parks the task with the question when the developer stops before delivering the scope', async () => {
+    const { workflow, callOrder, developer } = buildFakeAgents([], ExecutionTrackEnum.RESEARCH, [])
+    developer.execute.mockImplementationOnce(async () => {
+      callOrder.push('developer')
+      return buildResult({ summary: 'só fiz o levantamento', changedFiles: [], ownerDecision: 'Sigo com a cópia de segurança e a remoção?' }, 0.2)
+    })
+
+    const state = await workflow.run(workflowInput, 'thread-owner-decision')
+
+    expect(callOrder).toEqual(['supervisor', 'developer'])
+    expect(TaskExecutionOutputDTO.fromState(state).awaitingAnswers).toBe(true)
+    expect(state.finalMessage).toContain('Sigo com a cópia de segurança e a remoção?')
+  })
+
   it('reviews development even when the developer reports no changes', async () => {
     const { workflow, callOrder } = buildFakeAgents([], ExecutionTrackEnum.DEVELOPMENT, [])
     await workflow.run(workflowInput, 'thread-no-changes')

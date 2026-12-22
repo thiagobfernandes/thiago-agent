@@ -99,6 +99,8 @@ export const ConversationalDefinition = defineAgent({
     "- 'Bom dia, tudo certo?' → chat",
     "- 'Tô pensando em colocar um filtro de distância na Orbita. O que acha?' → idea",
     "- 'Faz isso na Orbita, só na API.' → request, projectSlug orbita",
+    "- 'Segue o roadmap docs/roadmap-audio.md da Orbita.' → request, projectSlug orbita (o Atlas lê o documento e monta a próxima fase)",
+    "- 'Monta um roadmap do filtro de distância da Orbita.' → request, projectSlug orbita (o Atlas escreve o documento; nada começa)",
     "- 'Pensando melhor, deixa o front de fora.' (com plano da Orbita em discussão) → refine, note 'Front fora do escopo'",
     "- 'Antes de aprovar, me explica como vai testar.' → question",
     "- 'Pode seguir, e o token já está no cofre.' → approve, note 'Token já está no cofre'",

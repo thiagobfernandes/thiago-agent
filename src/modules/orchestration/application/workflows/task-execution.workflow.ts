@@ -464,6 +464,12 @@ function buildDeveloperUpdate(
   const answeredClarification = buildClarificationAnswer(developerReport, executionId, state)
   const handoffRequest = extractDeveloperHandoffRequest(developerReport)
   const base = { totalCostUsd: costUsd, pendingHandoffId: undefined, technicalHandoffs: answeredClarification ? [answeredClarification] : [] }
+  if (developerReport.ownerDecision && state.executionPlan)
+    return {
+      ...base,
+      developerReport: { ...developerReport, technicalQuestion: undefined },
+      ...buildBlockedQuestion(developerReport.ownerDecision, state.executionPlan),
+    }
   if (!handoffRequest) return { ...base, developerReport: { ...developerReport, technicalQuestion: undefined } }
   const stage = buildDeveloperStage(state)
   const remainingHops = MAX_HANDOFF_HOPS_PER_STAGE - countStageHops(state, HandoffAgentEnum.DEVELOPER, stage)

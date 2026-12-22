@@ -9,9 +9,11 @@ import { ProjectPriorityEnum } from '../../domain/enums/project-priority.enum.js
 import { ProjectTaskTypeEnum } from '../../domain/enums/project-task-type.enum.js'
 import { ProjectTaskStatusEnum } from '../../domain/enums/project-task-status.enum.js'
 
-export function validatePlan(project: ProjectEntity, plans: PlannedTaskType[]): boolean {
+export const MAX_PLAN_TASKS = 6
+
+export function validatePlan(project: ProjectEntity, plans: PlannedTaskType[], maxTasks = MAX_PLAN_TASKS): boolean {
   const refs = new Set(plans.map((t) => t.ref))
-  if (!plans.length || plans.length > 6 || plans.length !== refs.size) return false
+  if (!plans.length || plans.length > maxTasks || plans.length !== refs.size) return false
   const resolved = new Set<string>()
   for (const [index, t] of plans.entries()) {
     if (
@@ -31,8 +33,15 @@ export function validatePlan(project: ProjectEntity, plans: PlannedTaskType[]): 
 }
 
 // rootId: revisão de uma demanda existente, que mantém o id da tarefa principal (e com ele o código e o cartão).
-export function buildPlan(project: ProjectEntity, plans: PlannedTaskType[], numbers: number[], createdBy: string, rootId?: string): ProjectTaskEntity[] {
-  if (!validatePlan(project, plans) || plans.length !== numbers.length) throw new Error('Plano inválido')
+export function buildPlan(
+  project: ProjectEntity,
+  plans: PlannedTaskType[],
+  numbers: number[],
+  createdBy: string,
+  rootId?: string,
+  maxTasks = MAX_PLAN_TASKS,
+): ProjectTaskEntity[] {
+  if (!validatePlan(project, plans, maxTasks) || plans.length !== numbers.length) throw new Error('Plano inválido')
   const ids = new Map(plans.map((t, index) => [t.ref, index === 0 && rootId ? rootId : randomUUID()]))
   return plans.map((plan, i) => {
     const task = ProjectTaskEntity.create({

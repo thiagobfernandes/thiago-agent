@@ -7,7 +7,11 @@ import { DocumentationDefinition } from './documentation/documentation.definitio
 import { FinalizerDefinition } from './finalizer/finalizer.definition.js'
 import { LearningPathArchitectDefinition } from './learning-path-architect/learning-path-architect.definition.js'
 import { MastersAdvisorDefinition } from './masters-advisor/masters-advisor.definition.js'
-import { ProjectManagerAnswerDefinition, ProjectManagerPlanningDefinition } from './project-manager/project-manager.definition.js'
+import {
+  ProjectManagerAnswerDefinition,
+  ProjectManagerPlanningDefinition,
+  ProjectManagerRoadmapDefinition,
+} from './project-manager/project-manager.definition.js'
 import { ReviewerDefinition } from './reviewer/reviewer.definition.js'
 import { StudyGuideDefinition } from './study-guide/study-guide.definition.js'
 import { SupervisorDefinition } from './supervisor/supervisor.definition.js'
@@ -32,6 +36,7 @@ const definitions = {
   mastersAdvisor: MastersAdvisorDefinition,
   atlasPlanning: ProjectManagerPlanningDefinition,
   atlasConversation: ProjectManagerAnswerDefinition,
+  atlasRoadmap: ProjectManagerRoadmapDefinition,
   debateRisk: buildDebateOpinionDefinition(DebatePerspectiveEnum.RISK),
   debateSynthesis: DebateSynthesisDefinition,
 }
@@ -54,6 +59,7 @@ const CONTEXT_BUDGET_CHARS: Record<keyof typeof definitions, number> = {
   mastersAdvisor: 17_500,
   atlasPlanning: 34_000,
   atlasConversation: 18_000,
+  atlasRoadmap: 34_000,
   debateRisk: 9_000,
   debateSynthesis: 9_000,
 }

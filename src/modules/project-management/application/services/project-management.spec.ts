@@ -1,3 +1,4 @@
+import { DomainException } from '../../../../shared/domain/exceptions/domain.exception.js'
 import { HandleConversationMessageUseCase, ConversationChannelEnum } from '../../../conversations/index.js'
 import { ConversationEntity } from '../../../conversations/domain/entities/conversation.entity.js'
 import { ConversationMessageRoleEnum } from '../../../conversations/domain/enums/conversation-message-role.enum.js'
@@ -143,7 +144,34 @@ function setup() {
   const tracker = new ProjectTaskTrackerService(mock(tasks), mock(activities), mock(outbox), mock(messages), planRevisions)
   const create = { execute: vi.fn(async () => ({ id: crypto.randomUUID() })) }
   const requeue = { execute: vi.fn() }
-  const executions = new ProjectExecutionService(mock(unit), mock(projects), mock(tasks), tracker, mock(create), board, undefined, undefined, mock(requeue))
+  const roadmapStore = new Map<string, string>()
+  const roadmapDocuments = {
+    read: async (_workspacePath: string, documentPath: string) => {
+      const content = roadmapStore.get(documentPath)
+      if (content === undefined) throw new DomainException('read-roadmap', 'invalid roadmap', 'roadmap not found: ' + documentPath)
+      return content
+    },
+    write: async (_workspacePath: string, documentPath: string, content: string) => {
+      roadmapStore.set(documentPath, content)
+    },
+    create: async (_workspacePath: string, documentPath: string, content: string) => {
+      if (roadmapStore.has(documentPath)) return false
+      roadmapStore.set(documentPath, content)
+      return true
+    },
+  }
+  const executions = new ProjectExecutionService(
+    mock(unit),
+    mock(projects),
+    mock(tasks),
+    tracker,
+    mock(create),
+    board,
+    undefined,
+    undefined,
+    mock(requeue),
+    roadmapDocuments,
+  )
   const agent = { execute: vi.fn(async () => ({ output: { projectSlug: 'contexty', tasks: [plan, second] } })) }
   const mentions = new AgentMentionSubscriptionService()
   const gateway = new McpGateway(mock({ read: async () => [] }))
@@ -162,6 +190,7 @@ function setup() {
     mock(messages),
     resolver,
     gateway,
+    roadmapDocuments,
   )
   atlas.onModuleInit()
   const events = new TrelloEventService(mock(unit), mock(projects), mock(tasks), mock(activities), mock(outbox))
@@ -185,6 +214,7 @@ function setup() {
     messages,
     mentions,
     requeue,
+    roadmapStore,
   }
 }
 beforeEach(() => {
@@ -406,6 +436,114 @@ it('cancels stopped demands on an owner command and refuses one that is running'
   await executions.record({ executionTaskId: first.executionTaskIds[0], stage: Stage.FAILED, failureReason: 'Falha' }, 'owner')
   expect(await atlas.handle('cancela CTX-001 e CTX-404', 'cancel2', 'owner')).toBe('CTX-001: cancelada.\nCTX-404: não encontrei.')
   expect(first.status).toBe(Status.CANCELED)
+})
+
+it('queues a second approved demand of the project until the first one is done or canceled', async () => {
+  const { atlas, rows, executions, create, projects } = setup()
+  vi.spyOn(projects, 'reserveTaskNumbers').mockResolvedValueOnce([1, 2]).mockResolvedValueOnce([3, 4])
+  await atlas.handle('Atlas planeje login Contexty', 'q-plan1', 'owner')
+  await atlas.handle('aprovo CTX-001', 'q-approve1', 'owner')
+  const first = [...rows.values()].find((task) => task.code === 'CTX-001')!
+  await executions.record({ executionTaskId: first.executionTaskIds[0], stage: Stage.FAILED, failureReason: 'Falha' }, 'owner')
+  expect(first.status).toBe(Status.BLOCKED)
+
+  await atlas.handle('Atlas, nova demanda: planeje cadastro de clientes Contexty', 'q-plan2', 'owner')
+  const second = [...rows.values()].find((task) => task.isDemandRoot && task.id !== first.id)!
+  const approved = await atlas.handle('aprovo ' + second.code, 'q-approve2', 'owner')
+  expect(approved).toContain('Entra na fila do projeto: antes, CTX-001 (')
+  expect(second.executionTaskIds).toEqual([])
+  const createdBeforeCancel = create.execute.mock.calls.length
+
+  expect(await atlas.handle('cancela CTX-001', 'q-cancel', 'owner')).toBe('CTX-001: cancelada.')
+  expect(create.execute.mock.calls.length).toBe(createdBeforeCancel + 1)
+  expect(second.executionTaskIds).toHaveLength(1)
+})
+
+it('follows a roadmap document phase by phase: one approval per phase, tasks in sequence and items checked', async () => {
+  const { atlas, rows, executions, roadmapStore, outbox, agent, projects } = setup()
+  vi.spyOn(projects, 'reserveTaskNumbers').mockResolvedValueOnce([1, 2]).mockResolvedValueOnce([3])
+  roadmapStore.set(
+    'docs/roadmap.md',
+    [
+      '# Roadmap',
+      '## Fase 1 — Base',
+      '- [ ] Criar o login',
+      '  - aceita e-mail e senha válidos',
+      '- [ ] Criar o logout',
+      '## Fase 2 — Painel',
+      '- [ ] Criar o painel',
+    ].join('\n'),
+  )
+  const finish = async (task: ProjectTaskEntity) => {
+    const executionTaskId = task.executionTaskIds[0]
+    for (const stage of [Stage.PLANNED, Stage.DEVELOPED, Stage.REVIEW_APPROVED, Stage.DOCUMENTED, Stage.COMPLETED])
+      await executions.record({ executionTaskId, stage, goesToReview: true }, 'owner')
+  }
+
+  const reply = await atlas.handle('Atlas, siga docs/roadmap.md', 'roadmap-1', 'owner')
+  expect(reply).toContain('fase 1 de 2: Fase 1 — Base')
+  expect(agent.execute).not.toHaveBeenCalled()
+  const [login, logout] = [...rows.values()]
+  expect([login.title, logout.title]).toEqual(['Criar o login', 'Criar o logout'])
+  expect(login.acceptanceCriteria).toEqual(['aceita e-mail e senha válidos'])
+  expect(logout.dependsOnTaskIds).toEqual([login.id])
+
+  await atlas.handle('aprovo ' + login.code, 'roadmap-2', 'owner')
+  expect(login.executionTaskIds).toHaveLength(1)
+  expect(logout.executionTaskIds).toEqual([])
+  await finish(login)
+  expect(roadmapStore.get('docs/roadmap.md')).toContain('- [x] Criar o login')
+  expect(logout.executionTaskIds).toHaveLength(1)
+  await finish(logout)
+
+  expect(roadmapStore.get('docs/roadmap.md')).toContain('- [x] Criar o logout')
+  const panel = [...rows.values()].find((task) => task.title === 'Criar o painel')
+  expect(panel?.status).toBe(Status.AWAITING_APPROVAL)
+  expect(outbox.enqueue).toHaveBeenCalledWith(
+    expect.objectContaining({ idempotencyKey: 'roadmap-next:' + login.id, payload: { text: expect.stringContaining('Fase 1 — Base concluída') } }),
+  )
+})
+
+it('generates a roadmap document without overwriting, starting nothing until the owner says to follow it', async () => {
+  const { atlas, rows, roadmapStore, agent } = setup()
+  const roadmap = {
+    title: 'Transcrição de áudio',
+    context: 'Ligar o áudio ao transcritor.',
+    phases: [
+      { title: 'Base', items: [{ text: 'Ligar o áudio ao transcritor', acceptanceCriteria: ['áudio vira texto no histórico'] }] },
+      { title: 'Limites', items: [{ text: 'Recusar áudio longo', acceptanceCriteria: ['aviso enviado'] }] },
+    ],
+  }
+  agent.execute.mockResolvedValueOnce({ output: { reply: 'ok', roadmap } } as never)
+
+  const reply = await atlas.handle('Atlas, monte um roadmap da transcrição de áudio no Contexty', 'gen-1', 'owner')
+  expect(agent.execute).toHaveBeenCalledWith(expect.objectContaining({ mode: 'roadmap' }), expect.anything())
+  const documentPath = [...roadmapStore.keys()].find((key) => key.startsWith('docs/roadmaps/'))
+  expect(documentPath).toMatch(/^docs\/roadmaps\/\d{4}-\d{2}-\d{2}-transcricao-de-audio\.md$/)
+  expect(reply).toContain('2 fases, 2 itens')
+  expect(reply).toContain('Atlas, siga ' + documentPath)
+  expect(rows.size).toBe(0)
+
+  expect(await atlas.handle('Atlas, siga ' + documentPath, 'gen-2', 'owner')).toContain('fase 1 de 2: Fase 1 — Base')
+  expect([...rows.values()].map((task) => task.title)).toEqual(['Ligar o áudio ao transcritor'])
+
+  roadmapStore.set('docs/meu.md', 'meu roadmap')
+  agent.execute.mockResolvedValueOnce({ output: { reply: 'ok', roadmap } } as never)
+  expect(await atlas.handle('Atlas, monte um roadmap da transcrição no Contexty em docs/meu.md', 'gen-3', 'owner')).toContain('não sobrescrevo')
+  expect(roadmapStore.get('docs/meu.md')).toBe('meu roadmap')
+
+  agent.execute.mockResolvedValueOnce({ output: { reply: 'ok', questions: ['Qual canal de áudio entra primeiro?'] } } as never)
+  expect(await atlas.handle('Atlas, monte um roadmap de algo no Contexty', 'gen-4', 'owner')).toContain('Qual canal de áudio entra primeiro?')
+})
+
+it('explains instead of planning when the roadmap is missing, empty or already done', async () => {
+  const { atlas, roadmapStore, rows } = setup()
+  expect(await atlas.handle('Atlas, siga docs/nada.md', 'r-missing', 'owner')).toContain('Não consegui ler docs/nada.md')
+  roadmapStore.set('docs/vazio.md', '# Só texto')
+  expect(await atlas.handle('Atlas, siga docs/vazio.md', 'r-empty', 'owner')).toContain('Não achei itens')
+  roadmapStore.set('docs/feito.md', '## F\n- [x] pronto')
+  expect(await atlas.handle('Atlas, siga docs/feito.md', 'r-done', 'owner')).toContain('está todo marcado')
+  expect(rows.size).toBe(0)
 })
 
 it('treats a message that cites an open demand as part of it instead of opening another one', async () => {
