@@ -1004,15 +1004,15 @@ it('plans a confidential audit locally, confirms once, and shows the full owner 
 it('plans a professional development on the work account and falls back to the local plan when it is unavailable', async () => {
   const { atlas, agent, project } = setup()
   project.redefine({ ...project.toProps(), category: ProjectCategoryEnum.PROFESSIONAL, account: AgentAccountEnum.WORK })
-  let planningProject: unknown
+  let contextProject: unknown
   agent.execute.mockImplementationOnce(async () => {
-    planningProject = CorrelationContext.get().planningProject
+    contextProject = CorrelationContext.get().contextProject
     return { output: { projectSlug: 'contexty', tasks: [plan], complexity: 'medium' } } as never
   })
 
   expect(await atlas.handle('Atlas implemente o login no Contexty', 'p1', 'owner')).toContain('Plano pro Contexty')
   expect(agent.execute).toHaveBeenCalledWith(expect.anything(), { account: AgentAccountEnum.WORK })
-  expect(planningProject).toEqual({ slug: 'contexty', professional: true })
+  expect(contextProject).toEqual({ slug: 'contexty', professional: true })
 
   agent.execute.mockRejectedValueOnce(new Error('conta de trabalho sem configuração'))
   expect(await atlas.handle('Atlas implemente o logout no Contexty', 'p2', 'owner')).toContain('implemente o logout no Contexty')

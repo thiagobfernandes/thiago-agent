@@ -21,6 +21,10 @@ export class ConversationMessageOrmEntity {
   @Column({ type: 'uuid', name: 'task_id', nullable: true })
   taskId: string | null
 
+  // Nullable: mensagens antigas ficam sem marca e caem no filtro por citação do projeto.
+  @Column({ type: 'text', name: 'context_project', nullable: true })
+  contextProject: string | null
+
   @Column({ type: 'timestamptz', name: 'created_at' })
   createdAt: Date
 
@@ -32,6 +36,7 @@ export class ConversationMessageOrmEntity {
     conversationMessageOrmEntity.role = conversationMessageProps.role
     conversationMessageOrmEntity.text = conversationMessageProps.text
     conversationMessageOrmEntity.taskId = conversationMessageProps.taskId ?? null
+    conversationMessageOrmEntity.contextProject = conversationMessageProps.contextProject ?? null
     conversationMessageOrmEntity.createdAt = conversationMessageProps.createdAt
     return conversationMessageOrmEntity
   }
@@ -43,6 +48,7 @@ export class ConversationMessageOrmEntity {
       role: this.role,
       text: this.text,
       taskId: this.taskId ?? undefined,
+      contextProject: this.contextProject ?? undefined,
       createdAt: this.createdAt,
     })
   }

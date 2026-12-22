@@ -27,6 +27,7 @@ import { TaskActivityRepositoryPort } from '../../domain/ports/task-activity.rep
 import { ProjectManagementEnvironmentSchema } from '../../infrastructure/project-management-environment.schema.js'
 import { ProjectExecutionService } from './project-execution.service.js'
 import { buildPlan, describeOperationForOwner, describeTask, describeTaskForOwner, validatePlan } from './project-plan.builder.js'
+import { buildConversationScope, type ConversationScopeType } from './conversation-scope.builder.js'
 import { findMentionedProjects, toProjectSnapshot, toTaskSnapshots } from './project-snapshot.builder.js'
 import { ProjectTaskTrackerService } from './project-task-tracker.service.js'
 import { kanbanReport } from './kanban-report.builder.js'
@@ -108,9 +109,11 @@ export class AtlasService implements OnModuleInit {
       return response
     })
   }
-  async projectNames(): Promise<string[]> {
+  // Só os projetos que a rodada pode ver: o protegido em foco, ou os não protegidos numa rodada pessoal.
+  async projectNames(scope?: ConversationScopeType): Promise<string[]> {
     if (!this.enabled) return []
-    const projects = await this.projects.findAllActive()
+    const visible = (project: ProjectEntity) => (scope?.project ? project.slug === scope.project.slug : !scope || !TaskManager.sensitive(project))
+    const projects = (await this.projects.findAllActive()).filter(visible)
     return projects.map(
       (project) =>
         project.slug +
@@ -122,6 +125,10 @@ export class AtlasService implements OnModuleInit {
         (project.repositories.length ? ' — repositórios: ' + project.repositories.join(', ') : '') +
         (project.slug === this.config.PROJECT_ASSISTANT_SLUG ? ' — é você mesmo: o próprio assistente, seus agentes, skills e canais' : ''),
     )
+  }
+
+  async conversationScope(text: string, pendingProjectId?: string): Promise<ConversationScopeType> {
+    return buildConversationScope(text, await this.resolver.knownProjects(), pendingProjectId)
   }
 
   async privateContext() {
@@ -350,7 +357,7 @@ export class AtlasService implements OnModuleInit {
   // Projeto profissional planeja na conta de trabalho. Se ela não responder (sem configuração, limite), o plano local segura a demanda.
   private async planOnWorkAccount<Output>(project: ProjectEntity, runPlanner: () => Promise<Output>, localOutput: () => Output): Promise<Output> {
     try {
-      return await CorrelationContext.run({ planningProject: { slug: project.slug, professional: true } }, runPlanner)
+      return await CorrelationContext.run({ contextProject: { slug: project.slug, professional: true } }, runPlanner)
     } catch (error) {
       this.logger.warn({ event: LogEventEnum.PROJECT_PLANNING_FALLBACK, message: 'professional planning fell back to the local plan', error })
       return localOutput()

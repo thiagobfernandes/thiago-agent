@@ -2,7 +2,7 @@ import { redactSecretText } from '../../application/secret-text.redactor.js'
 import { repositoryAudit } from './repository-audit.tool.js'
 import { Operation } from '../domain/operation-policy.js'
 import { applyPolicy } from '../application/services/policy-engine.js'
-import { routeAccount, routePlanningAccount } from '../application/services/account-router.js'
+import { routeAccount, routeContextProjectAccount } from '../application/services/account-router.js'
 import path from 'node:path'
 import { createSdkMcpServer, ModelUsage, Options, SDKAssistantMessage, SDKMessage, SDKResultMessage, tool } from '@anthropic-ai/claude-agent-sdk'
 import { Injectable } from '@nestjs/common'
@@ -85,8 +85,8 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
       if (audit?.fetch && repositories.some((repository) => !verified.has(repository))) throw Error('Faltam evidências do fetch dos repositórios autorizados')
       return result
     }
-    const { account, model: claudeModel } = projectScope.planningProject
-      ? routePlanningAccount(definition.role, projectScope.planningProject, this.environment, definition.economyModel, definition.model)
+    const { account, model: claudeModel } = projectScope.contextProject
+      ? routeContextProjectAccount(definition.role, projectScope.contextProject, this.environment, definition.economyModel, definition.model)
       : routeAccount(definition.role, projectScope.policy, this.environment, definition.economyModel, definition.model)
     if (input.account && input.account !== account) throw Error('Conta solicitada fora do escopo autorizado')
     input = { ...input, account }
@@ -405,7 +405,14 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
       allowedTools,
       skills: agentSkillOptions?.skills,
       plugins: agentSkillOptions?.plugins,
-      hooks: { PreToolUse: [...buildUndeclaredMcpToolHooks(allowedTools), ...buildDestructiveCommandHooks(), ...buildSecretFileHooks(), ...buildOperationAccessHooks()] },
+      hooks: {
+        PreToolUse: [
+          ...buildUndeclaredMcpToolHooks(allowedTools),
+          ...buildDestructiveCommandHooks(),
+          ...buildSecretFileHooks(),
+          ...buildOperationAccessHooks(),
+        ],
+      },
       mcpServers,
       // settingSources não cobre os conectores da conta claude.ai (Gmail, GitBook...): sem isto os agentes os herdariam.
       strictMcpConfig: true,

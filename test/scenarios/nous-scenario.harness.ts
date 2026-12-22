@@ -5,6 +5,7 @@ import { ConversationOrmEntity } from '../../src/modules/conversations/infrastru
 import { AgentAccountEnum } from '../../src/shared/agent-kit/domain/agent-account.enum.js'
 import { AgentRoleEnum } from '../../src/shared/agent-kit/domain/agent-role.enum.js'
 import { CorrelationContext } from '../../src/shared/observability/context/correlation-context.js'
+import type { ContextProjectType } from '../../src/shared/agent-kit/application/services/account-router.js'
 import { AgentMentionSubscriptionService } from '../../src/modules/agent-communication/index.js'
 import {
   ConversationActionEnum,
@@ -103,7 +104,7 @@ function buildProject(seed: ProjectSeedType): ProjectEntity {
 
 const asPort = <T>(value: unknown) => value as T
 
-export type PlannerCallType = { request: string; account?: AgentAccountEnum; planningProject?: { slug: string; professional: boolean } }
+export type PlannerCallType = { request: string; account?: AgentAccountEnum; contextProject?: { slug: string; professional: boolean } }
 
 export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] } = {}) {
   const projects = PROJECT_SEEDS.map(buildProject)
@@ -172,7 +173,7 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
   let plannerError: Error | undefined
   const planner = {
     execute: async (input: { request: string; projects: { slug: string }[] }, options?: { account?: AgentAccountEnum }) => {
-      plannerCalls.push({ request: input.request, account: options?.account, planningProject: CorrelationContext.get().planningProject })
+      plannerCalls.push({ request: input.request, account: options?.account, contextProject: CorrelationContext.get().contextProject })
       if (plannerError) throw plannerError
       return { output: { projectSlug: input.projects[0].slug, tasks: plannedTasks } }
     },
@@ -206,10 +207,16 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
     },
   }
   const jamesInputs: ConversationalInputType[] = []
+  // Projeto em cujo contexto o James rodou (o runtime real escolhe a conta por ele). undefined = conta pessoal sem projeto.
+  const jamesContexts: (ContextProjectType | undefined)[] = []
+  let jamesWorkAccountError: Error | undefined
   let script: JamesScriptType = james.reply()
   const conversationalAgent = {
     execute: async (input: ConversationalInputType) => {
+      const contextProject = CorrelationContext.get().contextProject
+      if (contextProject?.professional && jamesWorkAccountError) throw jamesWorkAccountError
       jamesInputs.push(input)
+      jamesContexts.push(contextProject)
       return { output: { action: ConversationActionEnum.REPLY, reply: 'Beleza.', ...script(input) } }
     },
   }
@@ -228,6 +235,11 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
   async function send(text: string, jamesScript: JamesScriptType = james.reply(), messageId: string = crypto.randomUUID()) {
     script = jamesScript
     return useCase.execute({ channel: ConversationChannelEnum.WHATSAPP, requesterId: 'owner-chat', text, ownerMessageId: messageId })
+  }
+
+  // A conta de trabalho do James fica indisponível (só afeta rodadas de projeto profissional).
+  function failJamesOnWorkAccount(error = new Error('work account unavailable')) {
+    jamesWorkAccountError = error
   }
 
   async function sendAsGuest(text: string, jamesScript: JamesScriptType = james.reply()) {
@@ -258,6 +270,8 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
     pendingPlan: () => conversation.pendingPlan,
     history,
     jamesInputs,
+    jamesContexts,
+    failJamesOnWorkAccount,
     plannerCalls,
     jobs,
     rows,

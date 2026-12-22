@@ -6,7 +6,8 @@ Suíte offline dos cenários do anexo A do roadmap. Roda no `npm test`, sem rede
 |---|---|---|
 | Harness | `test/scenarios/nous-scenario.harness.ts` | Monta `HandleConversationMessageUseCase` + `AtlasService` + `ProjectExecutionService` reais sobre repositórios em memória. Três projetos sintéticos: **Orbita** e **Nimbus** (profissionais, conta de trabalho) e **Caderno** (pessoal). O James é roteirizado (`james.reply/plan/query/approve`): o cenário diz o que o modelo decidiria e o harness mede o que o backend faz |
 | Contadores | `snapshot()` | demandas (raiz), demandas abertas, aprovações (atividade `APPROVED`), jobs (`CreateTaskUseCase`), chamadas ao planejador (com conta e escopo de planejamento), mensagens na outbox |
-| Captura | `jamesInputs`, `plannerCalls` | Entrada do James e do Atlas, só com dados sintéticos. Usada para os marcadores de isolamento |
+| Captura | `jamesInputs`, `jamesContexts`, `plannerCalls` | Entrada do James e do Atlas, só com dados sintéticos, e o projeto em cujo contexto o James rodou (o runtime real escolhe a conta por ele). Usada para os marcadores de isolamento |
+| Falhas simuladas | `failPlanner`, `failJamesOnWorkAccount` | Conta de trabalho fora do ar para o Atlas e para o James |
 | Cenários | `test/scenarios/nous-scenarios.spec.ts` | C01–C32 por grupo: conversa, roteamento, autorização, repetição, isolamento, colaboração |
 | Eval no modelo real | `evals/james-intent.eval.ts` + `evals/datasets/james-intents.v1.json` | Opcional e pago. Ver abaixo |
 
@@ -16,7 +17,7 @@ Suíte offline dos cenários do anexo A do roadmap. Roda no `npm test`, sem rede
 - `it.fails` → expectativa correta **ainda não atendida**. O teste descreve o certo; quando a tarefa indicada corrigir, ele passa a "falhar" e precisa virar `it`. Não conta como sucesso.
 - `it.todo` → fluxo que ainda não existe para testar.
 
-Resultado na branch `feat/roadmap-evolucao` depois de RM-003: **25 cenários passam · 7 falhas conhecidas · 11 pendentes** (mais 4 testes do scorer do eval).
+Resultado na branch `feat/roadmap-evolucao` depois de RM-004: **32 cenários passam · 6 falhas conhecidas · 11 pendentes** (mais 4 testes do scorer do eval).
 
 ## Cobertura por cenário
 
@@ -39,8 +40,12 @@ Resultado na branch `feat/roadmap-evolucao` depois de RM-003: **25 cenários pas
 | C27 "aprovo CÓDIGO" citado não aprova | atendido | — |
 | C28 aprovação direta várias mensagens depois | atendido | — |
 | **C29 "sim" a "quer ver um resumo?" aprova o plano** | **falha conhecida** | RM-013 |
-| **C19 conta de trabalho fora do ar vira plano local genérico** | **falha conhecida** | RM-008 |
-| **C11/C30 marcador profissional chega ao James (conta pessoal) depois de trocar de assunto** | **falha conhecida** | RM-004 |
+| **C19 conta de trabalho fora do ar: o Atlas vira plano local genérico** | **falha conhecida** | RM-008 |
+| C19 conta de trabalho fora do ar: o James para e avisa, sem cair na conta pessoal | atendido (RM-004) | — |
+| C11/C30 trocar de assunto: o marcador profissional não chega ao James na conta pessoal | atendido (RM-004) | — |
+| C11 rodada de projeto profissional: James na conta de trabalho, só com o histórico daquele projeto (nem Nimbus, nem Caderno) | atendido (RM-004) | — |
+| C11 rodada pessoal não recebe a lista de projetos protegidos nem o plano profissional pendente | atendido (RM-004) | — |
+| C11 sem citar projeto e com plano profissional pendente, fica na conta de trabalho; dois projetos profissionais na mesma mensagem: pede um por vez | atendido (RM-004) | — |
 | Não-dono não pede plano profissional; projeto pessoal nunca usa escopo profissional | atendido | — |
 | C06, C15, C25 | pendente | RM-010 |
 | C18, C22 | pendente | RM-006, RM-013 |

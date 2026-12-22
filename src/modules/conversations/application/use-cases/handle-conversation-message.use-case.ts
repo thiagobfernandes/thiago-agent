@@ -1,7 +1,9 @@
 import { redactSecretText } from '../../../../shared/application/secret-text.redactor.js'
 import { classifyRequest, policies } from '../../../../shared/agent-kit/domain/operation-policy.js'
-import { AtlasService, type AtlasTurn } from '../../../project-management/index.js'
-import { Injectable } from '@nestjs/common'
+import { AtlasService, type AtlasTurn, type ConversationScopeType } from '../../../project-management/index.js'
+import { Injectable, Logger } from '@nestjs/common'
+import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
+import { LogEventEnum } from '../../../../shared/observability/logger/log-event.enum.js'
 import { UnitOfWorkPort } from '../../../../shared/application/ports/unit-of-work.port.js'
 import { UseCasePort } from '../../../../shared/application/ports/use-case.port.js'
 import { ExceptionStatusEnum } from '../../../../shared/domain/enums/exception-status.enum.js'
@@ -22,12 +24,16 @@ const PROJECT_MANAGER_UNAVAILABLE_REPLY = 'A gestão de projetos está desligada
 const RESTRICTED_CONTEXT_REPLY =
   'Contexto restrito. Para consultar o andamento, informe o projeto e peça o status. Para trabalho técnico, descreva a tarefa no projeto.'
 
+const ONE_PROTECTED_PROJECT_REPLY = 'Essa mensagem fala de mais de um projeto de trabalho. Me manda um assunto por vez, um projeto em cada mensagem.'
+
 const TASK_ORIGIN_BY_CHANNEL: Record<ConversationChannelEnum, TaskOriginEnum> = {
   [ConversationChannelEnum.WHATSAPP]: TaskOriginEnum.WHATSAPP,
 }
 
 @Injectable()
 export class HandleConversationMessageUseCase implements UseCasePort<HandleConversationMessageDTO, ConversationReplyDTO> {
+  private readonly logger = new Logger(HandleConversationMessageUseCase.name)
+
   constructor(
     private readonly unitOfWork: UnitOfWorkPort,
     private readonly conversationHistory: ConversationHistoryService,
@@ -44,8 +50,11 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     const text = redactSecretText(handleConversationMessageDTO.text)
     const conversationEntity = await this.conversationHistory.findOrCreateConversation(channel, requesterId)
     const recentMessages = await this.conversationHistory.findRecentMessages(conversationEntity.id)
-    await this.conversationHistory.appendMessage({ conversationId: conversationEntity.id, role: ConversationMessageRoleEnum.REQUESTER, text })
     const { ownerMessageId } = handleConversationMessageDTO
+    // Escopo antes de qualquer prompt: decide a conta do James e o que do histórico ele pode ver nesta rodada.
+    const scope = ownerMessageId ? await this.atlas?.conversationScope(text, conversationEntity.pendingProject?.projectId) : undefined
+    const contextProject = scope?.project?.slug
+    await this.conversationHistory.appendMessage({ conversationId: conversationEntity.id, role: ConversationMessageRoleEnum.REQUESTER, text, contextProject })
     const pending = conversationEntity.pendingProject
     let change: AtlasTurn['pending'] | null | undefined
     const turn: AtlasTurn = {
@@ -68,7 +77,12 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
           else conversationEntity.closePlanning()
           await this.conversationHistory.saveConversation(conversationEntity)
         }
-        await this.conversationHistory.appendMessage({ conversationId: conversationEntity.id, role: ConversationMessageRoleEnum.ASSISTANT, text: reply })
+        await this.conversationHistory.appendMessage({
+          conversationId: conversationEntity.id,
+          role: ConversationMessageRoleEnum.ASSISTANT,
+          text: reply,
+          contextProject,
+        })
         return ConversationReplyDTO.fromDecision(conversationEntity, {
           action: change ? ConversationActionEnum.PROPOSE_PLAN : ConversationActionEnum.REPLY,
           reply,
@@ -88,15 +102,19 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
       : await this.atlas?.handle(text, ownerMessageId, requesterId, { ...turn, commandsOnly: Boolean(ownerMessageId) })
     if (managed) return replyManaged(managed)
     const restricted = await this.atlas?.privateContext()
-    // Quem não é o dono não fala de projeto profissional. Para o dono, o James decide sempre (escolha dele): entende negação e
-    // contexto e diz o projeto; a execução técnica continua na conta de trabalho.
+    // Quem não é o dono não fala de projeto profissional. Para o dono, o James decide sempre a ação, mas só com o contexto do
+    // escopo da rodada (conta de trabalho para projeto profissional) e nunca com o de outro projeto protegido.
     if (!ownerMessageId && (restricted?.(text) || (conversationEntity.pendingPlan && restricted?.(conversationEntity.pendingPlan))))
       return replyManaged(RESTRICTED_CONTEXT_REPLY)
-    const safeHistory = this.buildSafeHistory(recentMessages, restricted, ownerMessageId)
-    const initialDecision = await this.decideNextStep(conversationEntity, safeHistory, text, {
-      projects: ownerMessageId ? await this.atlas?.projectNames() : undefined,
-      trustApproval: Boolean(ownerMessageId),
-    })
+    if (scope?.ambiguous) return replyManaged(ONE_PROTECTED_PROJECT_REPLY)
+    const safeHistory = scope ? filterVisibleHistory(recentMessages, scope) : this.buildSafeHistory(recentMessages, restricted, ownerMessageId)
+    const pendingPlan =
+      conversationEntity.pendingPlan && (!scope || scope.isVisible(conversationEntity.pendingPlan)) ? conversationEntity.pendingPlan : undefined
+    const projects = ownerMessageId ? await this.atlas?.projectNames(scope) : undefined
+    const initialDecision = await this.decideInScope(scope, () =>
+      this.decideNextStep(conversationEntity, safeHistory, text, { projects, pendingPlan, trustApproval: Boolean(ownerMessageId) }),
+    )
+    if (!initialDecision) return replyManaged(buildWorkAccountUnavailableReply(scope?.project?.name))
     if (pending && ownerMessageId && (initialDecision.approvesPlan || initialDecision.action === ConversationActionEnum.EXECUTE)) {
       const approvalReply = await this.atlas?.handle(text, ownerMessageId, requesterId, { ...turn, approval: true, commandsOnly: true })
       if (approvalReply) return replyManaged(approvalReply)
@@ -118,12 +136,29 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     if (pending && initialDecision.action === ConversationActionEnum.EXECUTE)
       return replyManaged('Ainda não autorizei a execução. Confira o plano e o código da demanda.')
 
-    const conversationDecision = await this.consultSpecialistWhenNeeded(initialDecision, text)
-    const taskId = await this.unitOfWork.run(() => this.applyDecision(conversationEntity, conversationDecision))
+    const conversationDecision = await this.consultSpecialistWhenNeeded(initialDecision, text, scope)
+    const taskId = await this.unitOfWork.run(() => this.applyDecision(conversationEntity, conversationDecision, contextProject))
     return ConversationReplyDTO.fromDecision(conversationEntity, conversationDecision, taskId)
   }
 
-  // Para o dono, o James vê o histórico inteiro (escolha dele). Para os demais, mensagens de projeto profissional somem.
+  // Projeto profissional: o James roda na conta de trabalho (routeContextProjectAccount). Se ela falhar, a rodada para aqui,
+  // sem cair na conta pessoal com o conteúdo profissional.
+  private async decideInScope(
+    scope: ConversationScopeType | undefined,
+    decide: () => Promise<ConversationDecisionType>,
+  ): Promise<ConversationDecisionType | undefined> {
+    const project = scope?.project
+    if (!project) return decide()
+    try {
+      return await CorrelationContext.run({ contextProject: { slug: project.slug, professional: project.professional } }, decide)
+    } catch (error) {
+      if (!project.professional) throw error
+      this.logger.warn({ event: LogEventEnum.CONVERSATION_WORK_ACCOUNT_UNAVAILABLE, error })
+      return undefined
+    }
+  }
+
+  // Quem não é o dono não vê mensagens de projeto profissional.
   private buildSafeHistory(
     recentMessages: ConversationMessageEntity[],
     restricted: ((text: string) => boolean) | undefined,
@@ -143,12 +178,12 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     conversationEntity: ConversationEntity,
     recentMessages: ConversationMessageEntity[],
     text: string,
-    { projects, trustApproval }: { projects?: string[]; trustApproval: boolean },
+    { projects, pendingPlan, trustApproval }: { projects?: string[]; pendingPlan?: string; trustApproval: boolean },
   ): Promise<ConversationDecisionType> {
     const agentExecutionResult = await this.conversationalAgent.execute({
       message: text,
       history: recentMessages.map((conversationMessageEntity) => mapConversationTurn(conversationMessageEntity)),
-      pendingPlan: conversationEntity.pendingPlan,
+      pendingPlan,
       projects,
     })
     const decision = agentExecutionResult.output
@@ -165,9 +200,16 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
   }
 
   // Fora da transação: o especialista pode levar um minuto pesquisando. A resposta dele é a que o solicitante recebe.
-  private async consultSpecialistWhenNeeded(conversationDecision: ConversationDecisionType, text: string): Promise<ConversationDecisionType> {
+  // Os especialistas rodam na conta pessoal: numa rodada de projeto profissional a pergunta não sai do escopo.
+  private async consultSpecialistWhenNeeded(
+    conversationDecision: ConversationDecisionType,
+    text: string,
+    scope?: ConversationScopeType,
+  ): Promise<ConversationDecisionType> {
     const { action, specialist, question } = conversationDecision
     if (action !== ConversationActionEnum.CONSULT || !specialist) return conversationDecision
+    if (scope?.project?.professional)
+      return { ...conversationDecision, action: ConversationActionEnum.REPLY, reply: buildConsultOutsideScopeReply(scope.project.name) }
     const agentExecutionResult = await this.findSpecialistAgent(specialist).execute({ question: question?.trim() || text })
     return { ...conversationDecision, reply: agentExecutionResult.output }
   }
@@ -176,7 +218,11 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     return specialist === SpecialistEnum.MASTERS_ADVISOR ? this.mastersAdvisorAgent : this.studyGuideAgent
   }
 
-  private async applyDecision(conversationEntity: ConversationEntity, conversationDecision: ConversationDecisionType): Promise<string | undefined> {
+  private async applyDecision(
+    conversationEntity: ConversationEntity,
+    conversationDecision: ConversationDecisionType,
+    contextProject?: string,
+  ): Promise<string | undefined> {
     const taskId = await this.applyAction(conversationEntity, conversationDecision)
     await this.conversationHistory.saveConversation(conversationEntity)
     await this.conversationHistory.appendMessage({
@@ -184,6 +230,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
       role: ConversationMessageRoleEnum.ASSISTANT,
       text: conversationDecision.reply,
       taskId,
+      contextProject,
     })
     return taskId
   }
@@ -211,6 +258,18 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     })
     return taskOutputDTO.id
   }
+}
+
+function filterVisibleHistory(recentMessages: ConversationMessageEntity[], scope: ConversationScopeType): ConversationMessageEntity[] {
+  return recentMessages.filter((conversationMessageEntity) => scope.isVisible(conversationMessageEntity.text, conversationMessageEntity.contextProject))
+}
+
+function buildWorkAccountUnavailableReply(projectName = 'esse projeto'): string {
+  return 'Não consegui falar com a conta de trabalho agora, então não tratei essa mensagem sobre ' + projectName + '. Tenta de novo daqui a pouco.'
+}
+
+function buildConsultOutsideScopeReply(projectName: string): string {
+  return 'Essa dúvida de estudo eu respondo fora do assunto ' + projectName + ': me pergunta de novo sem citar o projeto.'
 }
 
 function mapConversationTurn(conversationMessageEntity: ConversationMessageEntity): ConversationTurnType {

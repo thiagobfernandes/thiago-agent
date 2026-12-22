@@ -9,7 +9,7 @@ export type CorrelationContextType = {
   projectAgents?: string[]
   projectTools?: Partial<Record<string, readonly import('../../agent-kit/domain/agent-tool.js').AgentCustomToolType[]>>
   policy?: import('../../agent-kit/domain/operation-policy.js').ExecutionPolicy
-  planningProject?: { slug: string; professional: boolean }
+  contextProject?: { slug: string; professional: boolean }
   executionId?: string
   sessionId?: string
   agentId?: string

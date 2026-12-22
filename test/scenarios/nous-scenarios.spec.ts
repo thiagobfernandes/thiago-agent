@@ -77,7 +77,7 @@ describe('roteamento e demanda', () => {
 
   it('C04/C11 projeto profissional é planejado com o escopo da conta de trabalho', async () => {
     const { scenario } = await withPendingPlan()
-    expect(scenario.plannerCalls[0]).toMatchObject({ account: AgentAccountEnum.WORK, planningProject: { slug: 'orbita', professional: true } })
+    expect(scenario.plannerCalls[0]).toMatchObject({ account: AgentAccountEnum.WORK, contextProject: { slug: 'orbita', professional: true } })
   })
 
   it('C13 pedir os detalhes de uma demanda aberta deixa uma única demanda aberta e nada executado', async () => {
@@ -227,12 +227,70 @@ describe('repetição e recuperação', () => {
 })
 
 describe('isolamento', () => {
-  it.fails('C11/C30 conteúdo profissional não chega ao James na conta pessoal ao trocar de assunto (RM-004)', async () => {
+  it('C11/C30 conteúdo profissional não chega ao James na conta pessoal ao trocar de assunto', async () => {
     const scenario = createNousScenario()
     await scenario.send(`Na Orbita o código interno é ${ISOLATION_MARKERS.orbita}`, james.reply('Anotado.'))
     await scenario.send('Agora sobre o Caderno: o que acha de um modo escuro?', james.reply('Gosto.'))
     const lastInput = scenario.jamesInputs.at(-1)!
     expect(JSON.stringify(lastInput)).not.toContain(ISOLATION_MARKERS.orbita)
+    expect(scenario.jamesContexts.at(-1)).toBeUndefined()
+  })
+
+  it('C11 conversa sobre projeto profissional roda o James na conta de trabalho, só com o histórico do projeto', async () => {
+    const scenario = createNousScenario()
+    await scenario.send(`No Caderno a nota secreta é ${ISOLATION_MARKERS.caderno}`, james.reply('Ok.'))
+    await scenario.send(`Na Nimbus o código interno é ${ISOLATION_MARKERS.nimbus}`, james.reply('Anotado.'))
+    await scenario.send(`Na Orbita o código interno é ${ISOLATION_MARKERS.orbita}`, james.reply('Anotado.'))
+    await scenario.send('E como anda a orbita-api?', james.reply('Andando.'))
+    const lastInput = JSON.stringify(scenario.jamesInputs.at(-1))
+    expect(scenario.jamesContexts.at(-1)).toEqual({ slug: 'orbita', professional: true })
+    expect(lastInput).toContain(ISOLATION_MARKERS.orbita)
+    expect(lastInput).not.toContain(ISOLATION_MARKERS.nimbus)
+    expect(lastInput).not.toContain(ISOLATION_MARKERS.caderno)
+    expect(lastInput).not.toMatch(/nimbus|caderno/i)
+  })
+
+  it('C11 rodada pessoal não recebe a lista nem o plano pendente de projeto profissional', async () => {
+    const scenario = createNousScenario()
+    await scenario.send(PLAN_REQUEST, james.plan('orbita'))
+    expect(scenario.pendingPlan()).toBeDefined()
+    await scenario.send('No Caderno, o que acha de um modo escuro?', james.reply('Gosto.'))
+    const lastInput = scenario.jamesInputs.at(-1)!
+    expect(lastInput.pendingPlan).toBeUndefined()
+    expect(JSON.stringify(lastInput)).not.toMatch(/orbita|nimbus/i)
+    expect(scenario.jamesContexts.at(-1)).toBeUndefined()
+  })
+
+  it('C11 sem citar projeto, com plano profissional pendente, a rodada fica na conta de trabalho (direção segura)', async () => {
+    const scenario = createNousScenario()
+    await scenario.send(PLAN_REQUEST, james.plan('orbita'))
+    await scenario.send('Me lembra de comprar café amanhã', james.reply('Lembro.'))
+    expect(scenario.jamesContexts.at(-1)).toEqual({ slug: 'orbita', professional: true })
+  })
+
+  it('C11 "pode seguir" sem citar projeto continua no escopo do plano pendente profissional', async () => {
+    const scenario = createNousScenario()
+    await scenario.send(PLAN_REQUEST, james.plan('orbita'))
+    await scenario.send('hmm, deixa eu pensar', james.reply('Fica à vontade.'))
+    expect(scenario.jamesContexts.at(-1)).toEqual({ slug: 'orbita', professional: true })
+    expect(scenario.jamesInputs.at(-1)!.pendingPlan).toBeDefined()
+  })
+
+  it('C11 mensagem com dois projetos profissionais pede um assunto por vez, sem chamar o James', async () => {
+    const scenario = createNousScenario()
+    const reply = await scenario.send('Compare a Orbita com a Nimbus', james.reply('Comparo.'))
+    expect(reply.reply).toMatch(/um projeto em cada mensagem/)
+    expect(scenario.jamesInputs).toHaveLength(0)
+  })
+
+  it('C19 conta de trabalho do James indisponível não cai na conta pessoal', async () => {
+    const scenario = createNousScenario()
+    scenario.failJamesOnWorkAccount()
+    const reply = await scenario.send(`Na Orbita o código interno é ${ISOLATION_MARKERS.orbita}`, james.reply('Anotado.'))
+    expect(reply.reply).toMatch(/conta de trabalho/)
+    expect(scenario.jamesInputs).toHaveLength(0)
+    await scenario.send('Bom dia', james.reply('Bom dia!'))
+    expect(scenario.jamesContexts).toEqual([undefined])
   })
 
   it('pedido de projeto pessoal nunca usa o escopo profissional', async () => {
@@ -240,7 +298,7 @@ describe('isolamento', () => {
     await scenario.send('Implemente o modo escuro no caderno-app', james.plan('caderno'))
     expect(scenario.plannerCalls).toHaveLength(1)
     expect(scenario.plannerCalls[0].account).toBe(AgentAccountEnum.PERSONAL)
-    expect(scenario.plannerCalls[0].planningProject).toBeUndefined()
+    expect(scenario.plannerCalls[0].contextProject).toBeUndefined()
   })
 })
 

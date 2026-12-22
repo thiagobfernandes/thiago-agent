@@ -3,7 +3,7 @@ import { AgentRoleEnum as Role } from '../../domain/agent-role.enum.js'
 import { Operation as Op, policies, classifyRequest, requiresSpecificApproval, type ExecutionPolicy } from '../../domain/operation-policy.js'
 import { AgentPermissionModeEnum } from '../../domain/agent-permission-mode.enum.js'
 import { AgentToolPresets } from '../../domain/agent-tool.js'
-import { routeAccount, routePlanningAccount } from './account-router.js'
+import { routeAccount, routeContextProjectAccount } from './account-router.js'
 import { applyPolicy } from './policy-engine.js'
 
 const settings = { AGENT_WORK_PROJECTS: 'orbita,nimbus', ANTHROPIC_MODEL: 'large', AGENT_STANDARD_MODEL: 'medium', AGENT_ECONOMY_MODEL: 'small' }
@@ -73,9 +73,16 @@ it('denies writes outside the current task and removes audit write permissions',
   expect(requiresSpecificApproval('implemente sem deploy')).toBe(false)
 })
 
+it('runs James on the work account when the conversation is about a listed professional project', () => {
+  expect(routeContextProjectAccount(Role.CONVERSATIONAL, { slug: 'orbita', professional: true }, settings).account).toBe(Account.WORK)
+  expect(routeContextProjectAccount(Role.CONVERSATIONAL, { slug: 'pessoal', professional: false }, settings).account).toBe(Account.PERSONAL)
+  expect(() => routeContextProjectAccount(Role.CONVERSATIONAL, { slug: 'orbita-copy', professional: true }, settings)).toThrow('lista')
+  expect(() => routeContextProjectAccount(Role.FINALIZER, { slug: 'orbita', professional: true }, settings)).toThrow('exclusivo do Atlas e do James')
+})
+
 it('plans a professional project on the work account only for the Atlas and only for listed projects', () => {
-  expect(routePlanningAccount(Role.PROJECT_MANAGER, { slug: 'orbita', professional: true }, settings).account).toBe(Account.WORK)
-  expect(routePlanningAccount(Role.PROJECT_MANAGER, { slug: 'pessoal', professional: false }, settings).account).toBe(Account.PERSONAL)
-  expect(() => routePlanningAccount(Role.PROJECT_MANAGER, { slug: 'orbita-copy', professional: true }, settings)).toThrow('lista')
-  expect(() => routePlanningAccount(Role.DEVELOPER, { slug: 'orbita', professional: true }, settings)).toThrow('exclusivo do Atlas')
+  expect(routeContextProjectAccount(Role.PROJECT_MANAGER, { slug: 'orbita', professional: true }, settings).account).toBe(Account.WORK)
+  expect(routeContextProjectAccount(Role.PROJECT_MANAGER, { slug: 'pessoal', professional: false }, settings).account).toBe(Account.PERSONAL)
+  expect(() => routeContextProjectAccount(Role.PROJECT_MANAGER, { slug: 'orbita-copy', professional: true }, settings)).toThrow('lista')
+  expect(() => routeContextProjectAccount(Role.DEVELOPER, { slug: 'orbita', professional: true }, settings)).toThrow('exclusivo do Atlas')
 })

@@ -19,8 +19,12 @@ export class ProjectResolver {
   ) {}
 
   async protectedProjects() {
+    return (await this.knownProjects()).filter((p) => p.category === 'professional' || p.settings.confidential === true)
+  }
+
+  async knownProjects() {
     const [db] = await this.projects.findMany({ unPaginated: true })
-    return [...db, ...(await this.catalog.entries().catch(() => []))].filter((p) => p.category === 'professional' || p.settings.confidential === true)
+    return [...db, ...(await this.catalog.entries().catch(() => []))]
   }
 
   async resolve(text: string, context: Context = {}): Promise<Resolution> {
