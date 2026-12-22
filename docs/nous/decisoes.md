@@ -597,3 +597,18 @@ O teto de cada agente fica em `agent-context.footprint.spec.ts` (medido + ~10%).
 - **Compatibilidade.** `verification` e `reviewResponses` são opcionais no schema. Execuções antigas no diário do workflow continuam válidas e aparecem como "não totalmente validadas" se tiverem alterado arquivos. Pesquisa e envio de texto não mudaram.
 - **Item 5 (rodadas, regressões e custo contra tarefas de referência) não medido.** Precisa de execuções reais. O procedimento está em `medicao-custo.md` ("Revisão e verificação").
 
+## RM-024
+
+- **Divergência do roteiro.** O roteiro aponta `agent_messages` como lugar da transferência. Essa tabela é do módulo `agent-communication`: mensagens determinísticas que podem ir ao Slack pela outbox, com limites próprios. Usá-la para a consulta técnica abriria um segundo caminho de execução e poderia anunciar a conversa interna no canal. A transferência fica no estado do grafo (`technicalHandoffs`), que o `WorkflowJournal` grava a cada etapa (`workflow_steps.result`). Publicar a trilha consultável é a RM-026. **Para revisão.**
+- **"Revisão" = versão do plano dentro da execução** (`planVersion`, sobe a cada saída do Supervisor). A revisão aprovada da demanda (`plan_revisions`) não muda durante uma execução, e a retomada depois de nova aprovação começa outra. Dentro de uma execução normal a versão antiga não acontece, porque o grafo carimba a versão atual. A checagem protege retomadas e registros antigos e tem teste de unidade.
+- **Escopo da evidência:**
+  - caminhos do plano (inclusive pastas);
+  - arquivos lidos pelo Supervisor;
+  - arquivos alterados.
+
+  Uma evidência fora disso recusa a transferência inteira: o grafo não corta a lista.
+- **Recusa de transferência do Developer para o dono, não para o Developer.** Voltar ao Developer com "rota recusada" custaria outra execução e poderia repetir a mesma tentativa. O dono recebe a pergunta pelo mesmo caminho do bloqueio de dúvida técnica (`blocked`). **Para revisão.**
+- **Saltos.** Continua valendo `MAX_TECHNICAL_QUESTION_ROUNDS` (2). A terceira dúvida vira decisão do dono, com `rejection: hop_limit` no registro. A contagem por etapa, a deduplicação e a retomada são a RM-025.
+- **Esclarecimento do Reviewer.** Vai junto com a reprovação e não abre rodada extra: o Developer já ia rodar para corrigir. Esclarecimento com aprovação é ignorado.
+- **O conteúdo da trilha é gravado com a mesma máscara de segredos do diário** (`redactStringValues`). A pergunta e a evidência são texto do modelo. A RM-024 não criou log novo, e nenhum log carrega esse texto.
+

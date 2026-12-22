@@ -59,6 +59,9 @@ function buildFinalState(attachments?: DeveloperAttachmentType[], messages?: Dev
     learningRoadmapReport: undefined,
     readingSnapshot: undefined,
     supervisorReadings: undefined,
+    planVersion: 1,
+    technicalHandoffs: [],
+    pendingHandoffId: undefined,
     finalMessage: FINAL_MESSAGE,
     totalCostUsd: 0.5,
   }

@@ -1,6 +1,7 @@
 import type { AgentRuntimePort } from '../../../shared/agent-kit/application/ports/agent-runtime.port.js'
 import type { AgentDefinitionType } from '../../../shared/agent-kit/domain/agent-definition.type.js'
 import { ExecutionTrackEnum } from '../supervisor/execution-track.enum.js'
+import { HandoffOutcomeEnum } from '../technical-handoff.schema.js'
 import { DeveloperAgent } from './developer.agent.js'
 import type { DeveloperReportType } from './developer.types.js'
 
@@ -54,5 +55,21 @@ describe('DeveloperAgent prompt', () => {
     expect(prompt).toContain('src/a.ts:10-20 (sem mudança desde o plano): getHealth devolve 200')
     expect(prompt).toContain('src/b.ts (MUDOU desde o plano, releia): rota registrada')
     expect(prompt).toContain('src/c.ts (mudança não conferida): sem conferência')
+  })
+})
+
+describe('DeveloperAgent handoff sections (RM-024)', () => {
+  it('shows the typed supervisor answer and the reviewer question', async () => {
+    const run = vi.fn(async (_definition: unknown, _input: { prompt: string }) => ({ output: { summary: 'ok', changedFiles: [] } }))
+    await new DeveloperAgent({ run } as unknown as AgentRuntimePort).execute({
+      request: 'pedido',
+      executionPlan: { track: ExecutionTrackEnum.DEVELOPMENT, steps: [], summary: '', acceptanceCriteria: [], affectedPaths: [], blockingQuestions: [] },
+      reviewIssues: [],
+      supervisorAnswer: { question: 'B-tree ou GIN?', outcome: HandoffOutcomeEnum.DECISION, answer: 'Use B-tree.', evidence: ['src/a.ts:12'] },
+      reviewerQuestion: { to: 'developer', reason: 'cache', question: 'Por que TTL 0?', evidence: [] },
+    })
+    const { prompt } = run.mock.calls[0][1]
+    expect(prompt).toContain('Resposta do Supervisor à sua dúvida:\nDúvida: B-tree ou GIN?\nResultado: decision\nUse B-tree.')
+    expect(prompt).toContain('Pergunta do Reviewer:\nMotivo: cache\nPor que TTL 0?')
   })
 })

@@ -4,10 +4,13 @@ import { AgentMcpServerEnum, CONTEXT7_DOCS_TOOLS, FORGEJO_READ_TOOLS, POSTGRES_R
 import { AgentPermissionModeEnum } from '../../../shared/agent-kit/domain/agent-permission-mode.enum.js'
 import { AgentRoleEnum } from '../../../shared/agent-kit/domain/agent-role.enum.js'
 import { AgentToolPresets, allowCommand } from '../../../shared/agent-kit/domain/agent-tool.js'
+import { HandoffRequestSchema } from '../technical-handoff.schema.js'
 
 const ReviewVerdictSchema = z.object({
   approved: z.boolean(),
   issues: z.array(z.object({ file: z.string(), detail: z.string() })),
+  // Esclarecimento ao Developer junto com a reprovação; não substitui o veredito.
+  clarification: HandoffRequestSchema.optional(),
 })
 
 export const ReviewerDefinition = defineAgent({
@@ -50,6 +53,7 @@ export const ReviewerDefinition = defineAgent({
     'Rode o build e os testes para confirmar que nada quebrou. A verificação declarada pelo Developer é afirmação dele: confira o que for decisivo.',
     'Se o Developer contestou um ponto da revisão anterior com evidência, reproduza a evidência. Se ela se sustentar, retire o ponto. Se não, mantenha o ponto no mesmo arquivo e diga em detail por que a evidência não se sustenta. Não peça mudança que quebre um teste válido.',
     'Aprove apenas se tudo estiver atendido; caso contrário, liste pendências objetivas, cada uma com o arquivo e o que corrigir.',
+    "Se precisar de um esclarecimento do Developer para concluir, reprove com as pendências e peça em clarification com to 'developer': motivo, pergunta e evidências (caminho:linhas). Na rodada seguinte a resposta dele vem em 'Esclarecimento do Developer'.",
     'Não altere arquivos.',
     'Não use comandos git que alteram o repositório (commit, checkout, reset, stash, push etc.).',
     'Termine quando todos os arquivos alterados tiverem sido revisados.',

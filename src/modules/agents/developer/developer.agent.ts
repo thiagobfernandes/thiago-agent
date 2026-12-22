@@ -6,6 +6,32 @@ import { ExecutionTrackEnum } from '../supervisor/execution-track.enum.js'
 import { DeveloperDefinition, ResearchDefinition, TextDeliveryDefinition } from './developer.definition.js'
 import { DeveloperInputType, DeveloperReportType, SupervisorReadingType } from './developer.types.js'
 
+function buildHandoffSections(developerInput: DeveloperInputType): string[] {
+  const sections: string[] = []
+  const supervisorAnswer = developerInput.supervisorAnswer
+  if (supervisorAnswer)
+    sections.push(
+      buildPromptSection(
+        'Resposta do Supervisor à sua dúvida',
+        [
+          `Dúvida: ${supervisorAnswer.question}`,
+          `Resultado: ${supervisorAnswer.outcome}`,
+          supervisorAnswer.answer,
+          buildPromptList(supervisorAnswer.evidence),
+        ].join('\n'),
+      ),
+    )
+  const reviewerQuestion = developerInput.reviewerQuestion
+  if (reviewerQuestion)
+    sections.push(
+      buildPromptSection(
+        'Pergunta do Reviewer',
+        [`Motivo: ${reviewerQuestion.reason}`, reviewerQuestion.question, buildPromptList(reviewerQuestion.evidence)].join('\n'),
+      ),
+    )
+  return sections
+}
+
 function buildReadingText(supervisorReading: SupervisorReadingType): string {
   const location = supervisorReading.lines ? `${supervisorReading.path}:${supervisorReading.lines}` : supervisorReading.path
   return `${location} (${READING_STATUS_LABELS[String(supervisorReading.changedSincePlan)]}): ${supervisorReading.finding}`
@@ -35,6 +61,7 @@ export class DeveloperAgent extends BaseAgent<DeveloperInputType, DeveloperRepor
     return buildPrompt([
       buildPromptSection('Solicitação', developerInput.request),
       buildExecutionPlanSection(developerInput.executionPlan),
+      ...buildHandoffSections(developerInput),
       buildPromptSection('Leituras do Supervisor', buildPromptList((developerInput.supervisorReadings ?? []).map(buildReadingText))),
       buildPromptSection(
         'Pendências da revisão anterior',

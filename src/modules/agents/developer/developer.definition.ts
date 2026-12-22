@@ -4,6 +4,7 @@ import { AgentMcpServerEnum, CONTEXT7_DOCS_TOOLS, FORGEJO_READ_TOOLS, POSTGRES_R
 import { AgentPermissionModeEnum } from '../../../shared/agent-kit/domain/agent-permission-mode.enum.js'
 import { AgentRoleEnum } from '../../../shared/agent-kit/domain/agent-role.enum.js'
 import { AgentToolNameEnum, AgentToolPresets, allowCommand } from '../../../shared/agent-kit/domain/agent-tool.js'
+import { HandoffAnswerSchema, HandoffRequestSchema } from '../technical-handoff.schema.js'
 
 const DeveloperAttachmentSchema = z.object({
   path: z.string(),
@@ -40,7 +41,10 @@ const ReviewResponseSchema = z.object({
 })
 
 const DeveloperReportSchema = z.object({
+  // Campo legado (RM-024): o grafo o converte em transferência ao Supervisor. Com handoff junto, vale só o handoff.
   technicalQuestion: z.string().trim().min(1).max(600).optional(),
+  handoff: HandoffRequestSchema.optional(),
+  handoffAnswer: HandoffAnswerSchema.optional(),
   summary: z.string(),
   changedFiles: z.array(z.string()),
   attachments: z.array(DeveloperAttachmentSchema).optional(),
@@ -89,7 +93,9 @@ export const DeveloperDefinition = defineAgent({
     'receiving-code-review',
   ],
   systemPrompt: [
-    'Só se uma dúvida técnica impedir a implementação, descreva-a em technicalQuestion para o Supervisor. Não solicite aprovação, permissões ou escopo novo por esse campo.',
+    "Só se uma dúvida técnica impedir a implementação, peça em handoff com to 'supervisor': motivo, pergunta objetiva e evidências como caminho:linhas de arquivos do plano. Não preencha technicalQuestion. A transferência não dá aprovação, permissão nem escopo novo: não peça isso por ela.",
+    "Se houver 'Pergunta do Reviewer', responda em handoffAnswer: outcome decision (com a resposta), insufficient_evidence (diga o que falta) ou needs_intervention (precisa do dono), com evidências.",
+    "Se houver 'Resposta do Supervisor à sua dúvida', siga-a dentro do plano. Não repita a mesma pergunta.",
     'Você é o Developer Agent. Implemente no workspace o plano de execução recebido.',
     'Antes de implementar cada passo, use Read para consultar as referências locais indicadas nele. Aplique as convenções pertinentes de .claude/rules e acompanhe o estilo do código existente. Os SKILL.md do workspace são referências de projeto e não concedem ferramentas ou permissões.',
     "A seção 'Leituras do Supervisor' resume o que ele já leu, com caminho e linhas: parta dela em vez de percorrer o repositório de novo. Leia o arquivo que você vai editar; releia os itens marcados como 'MUDOU desde o plano' ou 'mudança não conferida' antes de depender deles.",

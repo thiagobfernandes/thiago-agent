@@ -6,6 +6,22 @@ import { ReviewerDefinition } from './reviewer.definition.js'
 import type { DeveloperVerificationType, ReviewResponseType } from '../developer/developer.types.js'
 import { ReviewerInputType, ReviewVerdictType } from './reviewer.types.js'
 
+function buildClarificationSections(reviewerInput: ReviewerInputType): string[] {
+  const clarificationAnswer = reviewerInput.clarificationAnswer
+  if (!clarificationAnswer) return []
+  return [
+    buildPromptSection(
+      'Esclarecimento do Developer',
+      [
+        `Pergunta: ${clarificationAnswer.question}`,
+        `Resultado: ${clarificationAnswer.outcome}`,
+        clarificationAnswer.answer,
+        buildPromptList(clarificationAnswer.evidence),
+      ].join('\n'),
+    ),
+  ]
+}
+
 function buildVerificationText(developerVerification: DeveloperVerificationType | undefined): string {
   if (!developerVerification) return 'O Developer não declarou verificação.'
   return buildPromptList([
@@ -37,6 +53,7 @@ export class ReviewerAgent extends BaseAgent<ReviewerInputType, ReviewVerdictTyp
       buildPromptSection('Resumo do Developer', reviewerInput.developerSummary),
       buildPromptSection('Arquivos alterados', buildPromptList(reviewerInput.changedFiles)),
       buildPromptSection('Verificação declarada pelo Developer', buildVerificationText(reviewerInput.developerVerification)),
+      ...buildClarificationSections(reviewerInput),
       buildPromptSection('Resposta do Developer à revisão anterior', buildPromptList((reviewerInput.reviewResponses ?? []).map(buildReviewResponseText))),
     ])
   }

@@ -104,6 +104,26 @@ A [migração 2026122100000](../src/modules/project-management/infrastructure/pe
 - **Resposta à revisão.** O Developer responde a cada ponto em `reviewResponses`, como `fixed` ou `disputed`, com evidência e alternativa. O Reviewer recebe isso e a verificação declarada.
 - **Divergência que persiste.** Se o Developer contestou e o Reviewer mantém um ponto no mesmo arquivo, a execução para. O responsável recebe uma pergunta com as duas posições, pelo mesmo caminho das dúvidas técnicas bloqueantes. As rodadas continuam limitadas por `MAX_REVIEW_ROUNDS` e pelo teto de custo.
 
+## Transferência técnica entre agentes
+
+[RM-024](nous/decisoes.md#rm-024). `technical-handoff.ts`:
+
+- **Rotas.** A lista é fechada:
+  - Developer → Supervisor, para dúvida técnica;
+  - Reviewer → Developer, para esclarecimento junto da reprovação.
+
+  O modelo sugere destino, motivo, pergunta e evidências. O id (hash de tarefa, etapa, remetente, destino e pergunta), o remetente, a etapa, a versão do plano, a execução e os saltos restantes vêm do grafo.
+- **Recusa.** O grafo recusa em três casos:
+  - rota fora da lista;
+  - versão do plano antiga;
+  - evidência fora do escopo: caminho absoluto, `..`, `~` ou fora de `affectedPaths`, `readings` e arquivos alterados.
+
+  Recusa do Developer vira bloqueio para o dono. Recusa do Reviewer é descartada, e o veredito segue normal.
+- **Resposta tipada.** O Supervisor responde com `decision`, `insufficient_evidence` ou `needs_intervention`. Com `needs_intervention`, a execução para com a pergunta dele ao dono. O Developer responde ao Reviewer do mesmo jeito.
+- **Registro.** Pedido, resposta e efeito ficam em `technicalHandoffs` no estado, gravado no diário a cada etapa. O id é único: a mesma transferência grava uma vez só.
+- **Campo legado.** `technicalQuestion` sozinho vira transferência ao Supervisor. Com `handoff` junto, vale só o `handoff`. A pergunta aceita volta para `technicalQuestion`, que os avisos e o registro da demanda ainda leem.
+- **Permissões.** Nada na transferência muda dono, conta, projeto ou permissões. Cada nó roda com a própria definição e o mesmo contexto, e o schema descarta campos extras (ferramentas, conta, modo de permissão).
+
 ## Custo e medição
 
 - **Relatório somente leitura** ([RM-020](nous/decisoes.md#rm-020), [como rodar e comparar janelas](nous/medicao-custo.md)): `npm run costs:report -- --from=AAAA-MM-DD --to=AAAA-MM-DD` agrega `agent_executions` por demanda, revisão aprovada, job, agente, modelo e rodada, numa transação `READ ONLY`. Mostra:

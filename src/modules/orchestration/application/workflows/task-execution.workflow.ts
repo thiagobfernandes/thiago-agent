@@ -21,6 +21,24 @@ import {
 } from '../../../agents/index.js'
 import type { DocumentationReportType, ReviewIssueType, ReviewVerdictType } from '../../../agents/index.js'
 import { assessDeveloperVerification, buildVerificationNote } from './developer-verification.js'
+import { HandoffEffectEnum } from '../../domain/enums/handoff-effect.enum.js'
+import { HandoffRejectionEnum } from '../../domain/enums/handoff-rejection.enum.js'
+import { HandoffStatusEnum } from '../../domain/enums/handoff-status.enum.js'
+import {
+  HandoffAgentEnum,
+  answerHandoff,
+  buildDeveloperStage,
+  buildReviewerStage,
+  extractDeveloperHandoffRequest,
+  findClarificationAnswer,
+  findCurrentSupervisorAnswer,
+  findPendingHandoff,
+  openHandoff,
+  rejectHandoff,
+  type TechnicalHandoffType,
+} from './technical-handoff.js'
+import { HandoffOutcomeEnum } from '../../../agents/index.js'
+import type { DeveloperReportType, ExecutionPlanType } from '../../../agents/index.js'
 import { WorkspaceSnapshotPort } from '../../domain/ports/workspace-snapshot.port.js'
 import { TaskExecutionState, TaskExecutionStateType } from './task-execution.state.js'
 
@@ -189,18 +207,12 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
     return createAgentNode({
       agent: this.supervisorAgent,
       mapContext: buildAgentContext,
-      mapInput: (state: TaskExecutionStateType) => ({
-        request: state.developerReport?.technicalQuestion
-          ? [
-              state.request,
-              'Dúvida técnica do Developer (sem autorização adicional). Responda nos passos do plano. Preserve o escopo aprovado.',
-              state.developerReport.technicalQuestion,
-            ].join('\n')
-          : state.request,
-      }),
+      mapInput: (state: TaskExecutionStateType) => ({ request: buildSupervisorRequest(state) }),
       mapOutput: (result, state) => {
-        const followUp = !!state.developerReport?.technicalQuestion
+        const pendingHandoff = findPendingHandoff(state)
+        const followUp = pendingHandoff?.to === HandoffAgentEnum.SUPERVISOR
         const plan = followUp && state.executionPlan ? { ...result.output, track: state.executionPlan.track } : result.output
+        if (followUp) return buildSupervisorAnswerUpdate(pendingHandoff, plan, result, state)
         if (plan.track === ExecutionTrackEnum.DEVELOPMENT && !state.trelloCardId && !plan.blockingQuestions.length) {
           return {
             needsProjectPlan: true,
@@ -212,9 +224,10 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
         return {
           needsProjectPlan: false,
           executionPlan: plan,
-          questionRounds: state.questionRounds + Number(followUp),
+          planVersion: state.planVersion + 1,
+          questionRounds: state.questionRounds,
           totalCostUsd: result.costUsd,
-          ...buildQuestionsMessage(plan.blockingQuestions, followUp),
+          ...buildQuestionsMessage(plan.blockingQuestions),
         }
       },
     })
@@ -229,12 +242,10 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
         executionPlan: requireStateField(state.executionPlan, 'executionPlan'),
         reviewIssues: state.reviewVerdict?.issues ?? [],
         supervisorReadings: state.supervisorReadings,
+        supervisorAnswer: buildAnswerForRequester(findCurrentSupervisorAnswer(state)),
+        reviewerQuestion: findPendingHandoff(state)?.to === HandoffAgentEnum.DEVELOPER ? findPendingHandoff(state) : undefined,
       }),
-      mapOutput: (result, state) => ({
-        developerReport: result.output,
-        totalCostUsd: result.costUsd,
-        ...buildEscalatedQuestion(extractTechnicalQuestion(result.output), state),
-      }),
+      mapOutput: (result, state) => buildDeveloperUpdate(result.output, result.executionId, result.costUsd, state),
     })
   }
 
@@ -251,6 +262,7 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
           changedFiles: developerReport.changedFiles,
           developerVerification: developerReport.verification,
           reviewResponses: developerReport.reviewResponses,
+          clarificationAnswer: buildAnswerForRequester(findClarificationAnswer(state)),
         }
       },
       mapOutput: (result, state) => ({
@@ -258,6 +270,7 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
         reviewRounds: state.reviewRounds + 1,
         totalCostUsd: result.costUsd,
         ...buildDisputeQuestion(result.output, state),
+        ...buildReviewerClarification(result.output, result.executionId, state),
       }),
     })
   }
@@ -323,7 +336,7 @@ function routeAfterPlanning(state: TaskExecutionStateType): TaskExecutionNodeEnu
 
 function routeAfterDevelopment(state: TaskExecutionStateType): TaskExecutionNodeEnum | typeof END {
   if (hasBlockingQuestions(state)) return END
-  if (state.developerReport?.technicalQuestion) return TaskExecutionNodeEnum.SUPERVISOR
+  if (findPendingHandoff(state)?.to === HandoffAgentEnum.SUPERVISOR) return TaskExecutionNodeEnum.SUPERVISOR
   const track = state.executionPlan?.track
   const skipsCodeReview = track === ExecutionTrackEnum.TEXT_DELIVERY || track === ExecutionTrackEnum.RESEARCH
   if (!state.trelloCardId && state.developerReport?.changedFiles.length) throw new Error(UNTRACKED_DEVELOPMENT)
@@ -351,12 +364,101 @@ function buildQuestionsMessage(blockingQuestions: string[], duringExecution = fa
 
 // Dúvidas técnicas ficam entre Developer e Supervisor até MAX_TECHNICAL_QUESTION_ROUNDS. Passou disso, a dúvida vira uma única
 // decisão do dono (bloqueio), em vez de falha genérica ou de mais um aviso de plano.
-function buildEscalatedQuestion(
-  technicalQuestion: string | undefined,
+function buildBlockedQuestion(question: string, executionPlan: ExecutionPlanType): Pick<TaskExecutionStateType, 'executionPlan' | 'finalMessage'> {
+  return { executionPlan: { ...executionPlan, blockingQuestions: [question] }, finalMessage: buildQuestionsMessage([question], true).finalMessage ?? '' }
+}
+
+function buildSupervisorRequest(state: TaskExecutionStateType): string {
+  const pendingHandoff = findPendingHandoff(state)
+  if (pendingHandoff?.to !== HandoffAgentEnum.SUPERVISOR) return state.request
+  return [
+    state.request,
+    `Transferência ${pendingHandoff.id} do Developer (sem autorização adicional). Responda em handoffAnswer e nos passos do plano. Preserve o escopo aprovado.`,
+    `Motivo: ${pendingHandoff.reason}`,
+    `Pergunta: ${pendingHandoff.question}`,
+    ...pendingHandoff.evidence.map((evidence) => `Evidência: ${evidence}`),
+  ].join('\n')
+}
+
+// Resposta sem handoffAnswer (Supervisor antigo, diário anterior à RM-024) conta como decisão: o plano ajustado é a resposta.
+function buildSupervisorAnswerUpdate(
+  pendingHandoff: TechnicalHandoffType,
+  plan: ExecutionPlanType,
+  result: { executionId: string; costUsd: number },
   state: TaskExecutionStateType,
-): Partial<Pick<TaskExecutionStateType, 'executionPlan' | 'finalMessage'>> {
-  if (!technicalQuestion || state.questionRounds < MAX_TECHNICAL_QUESTION_ROUNDS || !state.executionPlan) return {}
-  return { executionPlan: { ...state.executionPlan, blockingQuestions: [technicalQuestion] }, ...buildQuestionsMessage([technicalQuestion], true) }
+): Partial<TaskExecutionStateType> {
+  const planVersion = state.planVersion + 1
+  const handoffAnswer = plan.handoffAnswer ?? { outcome: HandoffOutcomeEnum.DECISION, answer: plan.summary, evidence: [] }
+  const answeredHandoff = answerHandoff(pendingHandoff, handoffAnswer, { executionId: result.executionId, planVersion })
+  const intervention = answeredHandoff.effect === HandoffEffectEnum.BLOCKED_FOR_OWNER ? buildBlockedQuestion(handoffAnswer.answer, plan) : undefined
+  return {
+    needsProjectPlan: false,
+    executionPlan: intervention?.executionPlan ?? plan,
+    planVersion,
+    questionRounds: state.questionRounds + 1,
+    pendingHandoffId: undefined,
+    technicalHandoffs: [answeredHandoff],
+    totalCostUsd: result.costUsd,
+    ...(intervention ? { finalMessage: intervention.finalMessage } : buildQuestionsMessage(plan.blockingQuestions, true)),
+  }
+}
+
+function buildDeveloperUpdate(
+  developerReport: DeveloperReportType,
+  executionId: string,
+  costUsd: number,
+  state: TaskExecutionStateType,
+): Partial<TaskExecutionStateType> {
+  const answeredClarification = buildClarificationAnswer(developerReport, executionId, state)
+  const handoffRequest = extractDeveloperHandoffRequest(developerReport)
+  const base = { totalCostUsd: costUsd, pendingHandoffId: undefined, technicalHandoffs: answeredClarification ? [answeredClarification] : [] }
+  if (!handoffRequest) return { ...base, developerReport: { ...developerReport, technicalQuestion: undefined } }
+  const remainingHops = MAX_TECHNICAL_QUESTION_ROUNDS - state.questionRounds
+  const openedHandoff = openHandoff(
+    { request: handoffRequest, from: HandoffAgentEnum.DEVELOPER, stage: buildDeveloperStage(state), executionId, remainingHops },
+    state,
+  )
+  const handoff =
+    openedHandoff.status === HandoffStatusEnum.PENDING && remainingHops <= 0 ? rejectHandoff(openedHandoff, HandoffRejectionEnum.HOP_LIMIT) : openedHandoff
+  const technicalHandoffs = [...base.technicalHandoffs, handoff]
+  if (handoff.status !== HandoffStatusEnum.PENDING && state.executionPlan) {
+    return {
+      ...base,
+      technicalHandoffs,
+      developerReport: { ...developerReport, technicalQuestion: handoff.question },
+      ...buildBlockedQuestion(handoff.question, state.executionPlan),
+    }
+  }
+  // A pergunta aceita fica também no campo legado: avisos de andamento e registro da demanda continuam lendo technicalQuestion.
+  return { ...base, technicalHandoffs, pendingHandoffId: handoff.id, developerReport: { ...developerReport, technicalQuestion: handoff.question } }
+}
+
+// O Developer respondeu à pergunta do Reviewer; sem handoffAnswer, a resposta é registrada como evidência insuficiente.
+function buildClarificationAnswer(developerReport: DeveloperReportType, executionId: string, state: TaskExecutionStateType): TechnicalHandoffType | undefined {
+  const pendingHandoff = findPendingHandoff(state)
+  if (pendingHandoff?.to !== HandoffAgentEnum.DEVELOPER) return undefined
+  const handoffAnswer = developerReport.handoffAnswer ?? {
+    outcome: HandoffOutcomeEnum.INSUFFICIENT_EVIDENCE,
+    answer: 'O Developer não respondeu à pergunta.',
+    evidence: [],
+  }
+  return answerHandoff(pendingHandoff, handoffAnswer, { executionId, planVersion: state.planVersion })
+}
+
+// O esclarecimento acompanha a reprovação: aprovado, não há o que perguntar. Rota proibida é descartada e o veredito segue.
+function buildReviewerClarification(reviewVerdict: ReviewVerdictType, executionId: string, state: TaskExecutionStateType): Partial<TaskExecutionStateType> {
+  if (!reviewVerdict.clarification || reviewVerdict.approved) return {}
+  const remainingHops = (state.reviewRoundLimit ?? MAX_REVIEW_ROUNDS) - state.reviewRounds - 1
+  const handoff = openHandoff(
+    { request: reviewVerdict.clarification, from: HandoffAgentEnum.REVIEWER, stage: buildReviewerStage(state.reviewRounds + 1), executionId, remainingHops },
+    state,
+  )
+  return { technicalHandoffs: [handoff], pendingHandoffId: handoff.status === HandoffStatusEnum.PENDING ? handoff.id : undefined }
+}
+
+function buildAnswerForRequester(handoff: TechnicalHandoffType | undefined) {
+  if (!handoff?.answer) return undefined
+  return { question: handoff.question, outcome: handoff.answer.outcome, answer: handoff.answer.answer, evidence: handoff.answer.evidence }
 }
 
 // O Developer contestou com evidência e o Reviewer manteve o ponto no mesmo arquivo: mais rodadas só gastariam orçamento.
@@ -402,11 +504,6 @@ function requireStateField<Value>(value: Value | undefined, field: string): Valu
 
 function buildAgentContext(state: TaskExecutionStateType): AgentRunContextType {
   return { taskId: state.taskId, workspacePath: state.workspacePath }
-}
-
-// Os perfis de pesquisa e de envio de texto não têm dúvida técnica no relatório.
-function extractTechnicalQuestion(developerOutput: object): string | undefined {
-  return 'technicalQuestion' in developerOutput && typeof developerOutput.technicalQuestion === 'string' ? developerOutput.technicalQuestion : undefined
 }
 
 // Proposta de decisão técnica vai para a mensagem final como pergunta ao dono; o registro só acontece no repositório autorizado.
