@@ -17,6 +17,7 @@ export type PlanContractType = {
 
 const WRITE_TASK_TYPES = new Set(['feature', 'bug', 'refactoring', 'infrastructure', 'technical_debt', 'improvement', 'testing'])
 const DOCS_TASK_TYPES = new Set(['documentation', 'research'])
+const VALIDATION_TASK_TYPES = new Set(['testing', 'research'])
 const MIN_CRITERION_LENGTH = 12
 const GENERIC_CRITERION = /^(?:funcionar|funciona|funcionando|ok|testar|testado|feito|pronto|concluir|entregar)(?: bem| corretamente)?\.?$/i
 
@@ -53,6 +54,8 @@ function findIncompatibleTasks(record: OperationalRecord, proposals: PlannedTask
     return proposals
       .filter((proposal) => WRITE_TASK_TYPES.has(proposal.type))
       .map((proposal) => 'tarefa de escrita numa operação só de leitura: ' + proposal.title)
+  if (access === 'test')
+    return proposals.filter((proposal) => !VALIDATION_TASK_TYPES.has(proposal.type)).map((proposal) => 'tarefa fora da validação: ' + proposal.title)
   if (access === 'docs')
     return proposals.filter((proposal) => !DOCS_TASK_TYPES.has(proposal.type)).map((proposal) => 'tarefa fora da documentação: ' + proposal.title)
   return []

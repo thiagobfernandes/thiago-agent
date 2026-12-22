@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { WorkflowJournal } from './workflow-journal.js'
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
-import { Operation, policies } from '../../../../shared/agent-kit/domain/operation-policy.js'
+import { isValidationPath, Operation, policies } from '../../../../shared/agent-kit/domain/operation-policy.js'
 import type { WorkflowStepListenerType } from '../../../../shared/agent-kit/application/workflow/base.workflow.js'
 import { END, START, StateGraph } from '@langchain/langgraph'
 import { Injectable } from '@nestjs/common'
@@ -14,6 +14,7 @@ import {
   DeveloperAgent,
   DocumentationAgent,
   ExecutionTrackEnum,
+  requiresProjectCard,
   FinalizerAgent,
   LearningPathArchitectAgent,
   ReviewerAgent,
@@ -91,7 +92,7 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
       const access = policies[policy.operation].access
       const mayWrite =
         node === TaskExecutionNodeEnum.DOCUMENTATION ||
-        (node === TaskExecutionNodeEnum.DEVELOPER && (access === 'write' || access === 'docs' || !!policy.fetch))
+        (node === TaskExecutionNodeEnum.DEVELOPER && (access === 'write' || access === 'docs' || access === 'test' || !!policy.fetch))
       const result = await this.journal.run(state.taskId, key, mayWrite, async () => {
         if (policy.operation === Operation.Management && policy.cardOnly) {
           const summary = 'Cartão confirmado no Trello · ' + state.trelloCardId
@@ -137,9 +138,9 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
         if (output.executionPlan)
           output.executionPlan = {
             ...output.executionPlan,
-            track: access === 'write' || access === 'docs' ? ExecutionTrackEnum.DEVELOPMENT : ExecutionTrackEnum.RESEARCH,
+            track: buildTrackForAccess(access),
           }
-        if (output.developerReport?.changedFiles.length && access !== 'write' && access !== 'docs') throw Error('Alteração fora do escopo autorizado')
+        if (isOutsideAuthorizedScope(access, output.developerReport?.changedFiles ?? [])) throw Error('Alteração fora do escopo autorizado')
         return output
       })
       await this.listener.getStore()?.({ nodeName: node, stateUpdate: result })
@@ -216,7 +217,7 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
         const followUp = pendingHandoff?.to === HandoffAgentEnum.SUPERVISOR
         const plan = followUp && state.executionPlan ? { ...result.output, track: state.executionPlan.track } : result.output
         if (followUp) return buildSupervisorAnswerUpdate(pendingHandoff, plan, result, state)
-        if (plan.track === ExecutionTrackEnum.DEVELOPMENT && !state.trelloCardId && !plan.blockingQuestions.length) {
+        if (requiresProjectCard(plan.track) && !state.trelloCardId && !plan.blockingQuestions.length) {
           return {
             needsProjectPlan: true,
             executionPlan: { ...plan, blockingQuestions: [UNTRACKED_DEVELOPMENT] },
@@ -331,8 +332,20 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
   }
 }
 
+function buildTrackForAccess(access: string): ExecutionTrackEnum {
+  if (access === 'write' || access === 'docs') return ExecutionTrackEnum.DEVELOPMENT
+  if (access === 'test') return ExecutionTrackEnum.VALIDATION
+  return ExecutionTrackEnum.RESEARCH
+}
+
+function isOutsideAuthorizedScope(access: string, changedFiles: string[]): boolean {
+  if (!changedFiles.length || access === 'write' || access === 'docs') return false
+  if (access === 'test') return changedFiles.some((changedFile) => !isValidationPath(changedFile))
+  return true
+}
+
 function routeAfterPlanning(state: TaskExecutionStateType): TaskExecutionNodeEnum.DEVELOPER | TaskExecutionNodeEnum.LEARNING_PATH_ARCHITECT | typeof END {
-  if (hasBlockingQuestions(state) || (state.executionPlan?.track === ExecutionTrackEnum.DEVELOPMENT && !state.trelloCardId)) return END
+  if (hasBlockingQuestions(state) || (requiresProjectCard(state.executionPlan?.track) && !state.trelloCardId)) return END
   if (state.executionPlan?.track === ExecutionTrackEnum.LEARNING_ROADMAP) return TaskExecutionNodeEnum.LEARNING_PATH_ARCHITECT
   return TaskExecutionNodeEnum.DEVELOPER
 }
@@ -343,6 +356,8 @@ function routeAfterDevelopment(state: TaskExecutionStateType): TaskExecutionNode
   const track = state.executionPlan?.track
   const skipsCodeReview = track === ExecutionTrackEnum.TEXT_DELIVERY || track === ExecutionTrackEnum.RESEARCH
   if (!state.trelloCardId && state.developerReport?.changedFiles.length) throw new Error(UNTRACKED_DEVELOPMENT)
+  // A validação só grava o relatório e os arquivos de teste (garantido pelo hook e pelo journal): não há código para revisar nem documentar.
+  if (track === ExecutionTrackEnum.VALIDATION) return TaskExecutionNodeEnum.FINALIZER
   if (skipsCodeReview && state.developerReport?.changedFiles.length === 0) return TaskExecutionNodeEnum.FINALIZER
   return TaskExecutionNodeEnum.REVIEWER
 }
@@ -449,6 +464,12 @@ function buildDeveloperUpdate(
   const answeredClarification = buildClarificationAnswer(developerReport, executionId, state)
   const handoffRequest = extractDeveloperHandoffRequest(developerReport)
   const base = { totalCostUsd: costUsd, pendingHandoffId: undefined, technicalHandoffs: answeredClarification ? [answeredClarification] : [] }
+  if (developerReport.ownerDecision && state.executionPlan)
+    return {
+      ...base,
+      developerReport: { ...developerReport, technicalQuestion: undefined },
+      ...buildBlockedQuestion(developerReport.ownerDecision, state.executionPlan),
+    }
   if (!handoffRequest) return { ...base, developerReport: { ...developerReport, technicalQuestion: undefined } }
   const stage = buildDeveloperStage(state)
   const remainingHops = MAX_HANDOFF_HOPS_PER_STAGE - countStageHops(state, HandoffAgentEnum.DEVELOPER, stage)

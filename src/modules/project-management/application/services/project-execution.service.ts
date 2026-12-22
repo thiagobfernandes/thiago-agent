@@ -4,7 +4,8 @@ import { RepositoryHostToolsService } from './repository-host-tools.service.js'
 import { AgentRoleEnum } from '../../../../shared/agent-kit/domain/agent-role.enum.js'
 import { TaskManager } from './task-manager.service.js'
 import { redactSecretText } from '../../../../shared/application/secret-text.redactor.js'
-import { Injectable } from '@nestjs/common'
+import { Injectable, Logger } from '@nestjs/common'
+import { LogEventEnum } from '../../../../shared/observability/logger/log-event.enum.js'
 import { UnitOfWorkPort } from '../../../../shared/application/ports/unit-of-work.port.js'
 import { createEnvironment } from '../../../../shared/infrastructure/configuration/environment.configuration.js'
 import { ExceptionStatusEnum } from '../../../../shared/domain/enums/exception-status.enum.js'
@@ -18,11 +19,14 @@ import { TaskActivityTypeEnum } from '../../domain/enums/task-activity-type.enum
 import { ProjectBoardPort } from '../../domain/ports/project-board.port.js'
 import { ProjectRepositoryPort } from '../../domain/ports/project.repository.port.js'
 import { ProjectTaskRepositoryPort } from '../../domain/ports/project-task.repository.port.js'
+import { RoadmapDocumentPort } from '../../domain/ports/roadmap-document.port.js'
 import type { PlanRevisionType } from '../../domain/types/plan-revision.type.js'
 import { ProjectManagementEnvironmentSchema } from '../../infrastructure/project-management-environment.schema.js'
 import type { RecordProjectExecutionStepDTO } from '../dtos/record-project-execution-step.dto.js'
 import { buildApprovalMessages, buildStageMessages, isCardWorthy } from './project-execution-message.builder.js'
 import { describeTask } from './project-plan.builder.js'
+import { buildProjectQueue } from './project-queue.builder.js'
+import { markRoadmapItemDone } from './roadmap-document.parser.js'
 import { buildStepComment } from './project-step-comment.builder.js'
 import { ProjectTaskTrackerService } from './project-task-tracker.service.js'
 import { describeTaskStatus } from './task-status-label.builder.js'
@@ -64,9 +68,18 @@ function isApprovalOlderThan(sentAt: Date | undefined, planRevision: PlanRevisio
   return sentAt.getTime() < planRevision.shownAt.getTime() - APPROVAL_CLOCK_TOLERANCE_MS
 }
 
+export type DemandCompletedListenerType = (demandRoot: ProjectTaskEntity, requesterId: string) => Promise<void>
+
+// Projeto com outra tarefa em andamento ou parada: a demanda aprovada espera a vez.
+export function buildQueueWaitText(holder: ProjectTaskEntity): string {
+  return ' Entra na fila do projeto: antes, ' + holder.code + ' (' + describeTaskStatus(holder.status) + ') precisa terminar, ser retomada ou cancelada.'
+}
+
 @Injectable()
 export class ProjectExecutionService {
+  private readonly logger = new Logger(ProjectExecutionService.name)
   private readonly config = createEnvironment(ProjectManagementEnvironmentSchema)
+  private readonly demandCompletedListeners: DemandCompletedListenerType[] = []
   constructor(
     private readonly unit: UnitOfWorkPort,
     private readonly projects: ProjectRepositoryPort,
@@ -77,7 +90,13 @@ export class ProjectExecutionService {
     private readonly gateway?: McpGateway,
     private readonly repositoryHostTools?: RepositoryHostToolsService,
     private readonly requeueTask?: RequeueTaskUseCase,
+    private readonly roadmapDocuments?: RoadmapDocumentPort,
   ) {}
+
+  // Avisado depois do commit, quando todas as tarefas de uma demanda terminam (o Atlas monta a próxima fase do roadmap).
+  onDemandCompleted(listener: DemandCompletedListenerType): void {
+    this.demandCompletedListeners.push(listener)
+  }
 
   // Retomada pedida pelo dono: a mesma execução volta para a fila e continua pelo diário de etapas, sem abrir outra tarefa.
   async resume(blocked: ProjectTaskEntity): Promise<string> {
@@ -146,32 +165,39 @@ export class ProjectExecutionService {
       if (planRevision) await this.tracker.approvePlanRevision(planRevision, approvalEvent?.eventId, explicitCode === root.code ? 'code' : 'implicit')
       for (const task of demand) await this.tracker.recordActivity(task, TaskActivityTypeEnum.APPROVED, 'owner', 'Aprovação explícita de ' + root.code)
       await this.tracker.enqueueCardComment(root, root.code + ' · Pedido original do proprietário:\n\n' + root.description, 'owner-request')
-      await this.scheduleReady(project, demand, requesterId)
+      const holder = await this.scheduleNext(project, requesterId)
       const ready = this.board.isEnabled() && project.integrations.trello?.boardId
       return (
         'Plano ' +
         root.code +
         ' aprovado. ' +
-        (ready ? 'Cada execução aguarda o cartão no Trello e suas dependências.' : 'Execução pendente. Ative e vincule o Trello e rode trello:sync.')
+        (ready ? 'Cada execução aguarda o cartão no Trello e suas dependências.' : 'Execução pendente. Ative e vincule o Trello e rode trello:sync.') +
+        (holder && !demand.some((task) => task.id === holder.id) ? buildQueueWaitText(holder) : '')
       )
     })
   }
 
-  private async scheduleReady(project: ProjectEntity, demand: ProjectTaskEntity[], requesterId: string) {
-    const done = new Set(demand.filter((t) => t.status === Status.DONE).map((t) => t.id))
-    for (const task of demand) {
-      if (task.status !== Status.TODO || task.executionTaskIds.length || !task.dependsOnTaskIds.every((id) => done.has(id))) continue
-      const execution = await this.create.execute({ request: describeTask(task, demand), origin: TaskOriginEnum.WHATSAPP, requesterId }, 'after-card')
-      task.linkExecution(execution.id)
-      // A aprovação já enfileirou o sync inicial na mesma transação. Dependências liberadas depois exigem nova entrega.
-      if (task.dependsOnTaskIds.length) await this.tracker.saveAndSync(task)
-      else await this.tasks.save(task)
-      await this.tracker.recordActivity(task, TaskActivityTypeEnum.EXECUTION_LINKED, 'project_manager', 'Execução ' + execution.id)
-      await this.tracker.sendMessages(
-        { projectEntity: project, rootTaskEntity: task, executionId: execution.id, dedupePrefix: execution.id + ':assigned' },
-        buildApprovalMessages(task, 1),
-      )
-    }
+  // Libera a fila do projeto depois de uma conclusão ou cancelamento. Devolve quem ainda segura a fila, se houver.
+  async releaseQueue(projectId: string, requesterId: string): Promise<ProjectTaskEntity | undefined> {
+    return this.unit.run(async () => this.scheduleNext(await this.projects.findOneById(projectId), requesterId))
+  }
+
+  private async scheduleNext(project: ProjectEntity, requesterId: string): Promise<ProjectTaskEntity | undefined> {
+    await this.projects.lockProject(project.id)
+    const projectTasks = await this.tasks.findManyByProject(project.id)
+    const { holder, next } = buildProjectQueue(projectTasks)
+    if (!next) return holder
+    const demand = projectTasks.filter((task) => task.demandId === next.demandId)
+    const execution = await this.create.execute({ request: describeTask(next, demand), origin: TaskOriginEnum.WHATSAPP, requesterId }, 'after-card')
+    next.linkExecution(execution.id)
+    // A aprovação enfileira o sync inicial na mesma transação; quem entra depois (dependência ou fila) exige nova entrega.
+    await this.tracker.saveAndSync(next)
+    await this.tracker.recordActivity(next, TaskActivityTypeEnum.EXECUTION_LINKED, 'project_manager', 'Execução ' + execution.id)
+    await this.tracker.sendMessages(
+      { projectEntity: project, rootTaskEntity: next, executionId: execution.id, dedupePrefix: execution.id + ':assigned' },
+      buildApprovalMessages(next, 1),
+    )
+    return undefined
   }
 
   // Só bloqueada sem pedido de cancelamento é retomável. Concluída e cancelada não reabrem: trabalho novo vira plano novo.
@@ -191,7 +217,7 @@ export class ProjectExecutionService {
   }
 
   // A execução parou no fim de uma etapa por pedido do dono: a tarefa passa a cancelada (via bloqueada, a transição permitida).
-  async finishCancellation(executionTaskId: string): Promise<void> {
+  async finishCancellation(executionTaskId: string, requesterId?: string): Promise<void> {
     const linked = await this.tasks.findOneByExecutionTaskId(executionTaskId)
     if (!linked) return
     await this.unit.run(async () => {
@@ -206,6 +232,7 @@ export class ProjectExecutionService {
           blockedReason: CANCELED_EXECUTION_REASON,
           withoutComment: true,
         })
+      if (requesterId) await this.scheduleNext(await this.projects.findOneById(task.projectId), requesterId)
     })
   }
 
@@ -308,7 +335,8 @@ export class ProjectExecutionService {
   async record(step: RecordProjectExecutionStepDTO, requesterId?: string) {
     const linked = await this.tasks.findOneByExecutionTaskId(step.executionTaskId)
     if (!linked) return
-    return this.unit.run(async () => {
+    let completedDemandRoot: ProjectTaskEntity | undefined
+    const recorded = await this.unit.run(async () => {
       const demand = await this.tasks.lockDemand(linked.demandId)
       const current = demand.find((t) => t.id === linked.id)
       if (!current || current.isClosed || current.status === Status.BLOCKED || current.executionTaskIds.at(-1) !== step.executionTaskId) return
@@ -364,8 +392,37 @@ export class ProjectExecutionService {
         },
         buildStageMessages(step, { sensitive }),
       )
-      if (target === Status.DONE && requesterId) await this.scheduleReady(project, demand, requesterId)
+      if (target === Status.DONE) {
+        await this.markRoadmapItem(project, current)
+        if (demand.every((task) => task.status === Status.DONE)) completedDemandRoot = demand.find((task) => task.isDemandRoot)
+      }
+      if (target === Status.DONE && requesterId) await this.scheduleNext(project, requesterId)
       return true
     })
+    if (completedDemandRoot && requesterId) await this.notifyDemandCompleted(completedDemandRoot, requesterId)
+    return recorded
+  }
+
+  // Best-effort: o documento pode ter mudado; a tarefa concluída não volta atrás por isso.
+  private async markRoadmapItem(project: ProjectEntity, task: ProjectTaskEntity): Promise<void> {
+    const roadmap = task.externalReferences.roadmap
+    if (!roadmap || !project.workspacePath || !this.roadmapDocuments) return
+    try {
+      const marked = markRoadmapItemDone(await this.roadmapDocuments.read(project.workspacePath, roadmap.path), roadmap.item)
+      if (marked !== undefined) return await this.roadmapDocuments.write(project.workspacePath, roadmap.path, marked)
+      this.logger.warn({ event: LogEventEnum.PROJECT_ROADMAP_ITEM_NOT_MARKED, taskCode: task.code, message: 'roadmap item not open anymore' })
+    } catch (error) {
+      this.logger.warn({ event: LogEventEnum.PROJECT_ROADMAP_ITEM_NOT_MARKED, taskCode: task.code, error })
+    }
+  }
+
+  private async notifyDemandCompleted(demandRoot: ProjectTaskEntity, requesterId: string): Promise<void> {
+    for (const listener of this.demandCompletedListeners) {
+      try {
+        await listener(demandRoot, requesterId)
+      } catch (error) {
+        this.logger.error({ event: LogEventEnum.PROJECT_ROADMAP_CONTINUE_FAILED, taskCode: demandRoot.code, error })
+      }
+    }
   }
 }

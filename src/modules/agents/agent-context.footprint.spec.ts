@@ -2,12 +2,16 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { ConversationSummarizerDefinition } from './conversation-summarizer/conversation-summarizer.definition.js'
 import { ConversationalDefinition } from './conversational/conversational.definition.js'
-import { DeveloperDefinition, ResearchDefinition, TextDeliveryDefinition } from './developer/developer.definition.js'
+import { DeveloperDefinition, ResearchDefinition, TextDeliveryDefinition, ValidationDefinition } from './developer/developer.definition.js'
 import { DocumentationDefinition } from './documentation/documentation.definition.js'
 import { FinalizerDefinition } from './finalizer/finalizer.definition.js'
 import { LearningPathArchitectDefinition } from './learning-path-architect/learning-path-architect.definition.js'
 import { MastersAdvisorDefinition } from './masters-advisor/masters-advisor.definition.js'
-import { ProjectManagerAnswerDefinition, ProjectManagerPlanningDefinition } from './project-manager/project-manager.definition.js'
+import {
+  ProjectManagerAnswerDefinition,
+  ProjectManagerPlanningDefinition,
+  ProjectManagerRoadmapDefinition,
+} from './project-manager/project-manager.definition.js'
 import { ReviewerDefinition } from './reviewer/reviewer.definition.js'
 import { StudyGuideDefinition } from './study-guide/study-guide.definition.js'
 import { SupervisorDefinition } from './supervisor/supervisor.definition.js'
@@ -23,6 +27,7 @@ const definitions = {
   developer: DeveloperDefinition,
   research: ResearchDefinition,
   textDelivery: TextDeliveryDefinition,
+  validation: ValidationDefinition,
   reviewer: ReviewerDefinition,
   documentation: DocumentationDefinition,
   finalizer: FinalizerDefinition,
@@ -31,6 +36,7 @@ const definitions = {
   mastersAdvisor: MastersAdvisorDefinition,
   atlasPlanning: ProjectManagerPlanningDefinition,
   atlasConversation: ProjectManagerAnswerDefinition,
+  atlasRoadmap: ProjectManagerRoadmapDefinition,
   debateRisk: buildDebateOpinionDefinition(DebatePerspectiveEnum.RISK),
   debateSynthesis: DebateSynthesisDefinition,
 }
@@ -40,10 +46,11 @@ const definitions = {
 const CONTEXT_BUDGET_CHARS: Record<keyof typeof definitions, number> = {
   james: 25_500,
   summarizer: 9_000,
-  supervisor: 15_500,
+  supervisor: 18_500,
   developer: 32_000,
   research: 13_000,
   textDelivery: 11_500,
+  validation: 19_500,
   reviewer: 31_500,
   documentation: 12_500,
   finalizer: 11_500,
@@ -52,6 +59,7 @@ const CONTEXT_BUDGET_CHARS: Record<keyof typeof definitions, number> = {
   mastersAdvisor: 17_500,
   atlasPlanning: 34_000,
   atlasConversation: 18_000,
+  atlasRoadmap: 34_000,
   debateRisk: 9_000,
   debateSynthesis: 9_000,
 }

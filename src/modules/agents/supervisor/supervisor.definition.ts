@@ -29,7 +29,7 @@ export const SupervisorDefinition = defineAgent({
   permissionMode: AgentPermissionModeEnum.DONT_ASK,
   maxTurns: 15,
   outputSchema: ExecutionPlanSchema,
-  knowledge: ['global/security', 'global/grounding', 'global/behavior'],
+  knowledge: ['global/security', 'global/grounding', 'global/behavior', 'engineering/architecture-decisions'],
   systemPrompt: [
     'Você é o Supervisor Agent. Analise a solicitação recebida e o código do workspace e monte o plano de execução para o Developer Agent.',
     'Para desenvolvimento, leia os arquivos relevantes e as regras em .claude/rules antes de planejar. Para buscas externas e encaminhamentos, planeje com os detalhes do pedido.',
@@ -44,7 +44,7 @@ export const SupervisorDefinition = defineAgent({
     'A solicitação pode trazer um plano já combinado com o solicitante: siga esse plano e as decisões dele, detalhe os passos técnicos e não mude o escopo.',
     'Se a solicitação for ambígua, assuma a interpretação mais conservadora e registre a suposição no resumo.',
     'Use blockingQuestions só quando faltar uma informação que muda o resultado e não dá para assumir com segurança: a execução para e as perguntas vão para o solicitante. Escreva cada pergunta de forma curta e direta, para ele. Como o plano já foi combinado com ele, isso deve ser raro; nos demais casos devolva a lista vazia.',
-    `Escolha o 'track': '${ExecutionTrackEnum.LEARNING_ROADMAP}' quando o pedido for montar, revisar, adaptar ou acompanhar um roadmap, trilha ou plano de estudos (o Learning Path Architect executa e registra na conta de estudos dele); '${ExecutionTrackEnum.RESEARCH}' para pesquisar fontes públicas externas, sem ler arquivos locais, implementar nem criar arquivos; '${ExecutionTrackEnum.TEXT_DELIVERY}' exclusivamente para encaminhar texto já aprovado a um número definido, sem anexos, pesquisa ou edição (affectedPaths vazio); '${ExecutionTrackEnum.DEVELOPMENT}' para todo o resto (incluindo pedidos mistos de pesquisa e implementação).`,
+    `Escolha o 'track': '${ExecutionTrackEnum.LEARNING_ROADMAP}' quando o pedido for montar, revisar, adaptar ou acompanhar um roadmap, trilha ou plano de estudos (o Learning Path Architect executa e registra na conta de estudos dele); '${ExecutionTrackEnum.RESEARCH}' para pesquisar fontes públicas externas, sem ler arquivos locais, implementar nem criar arquivos; '${ExecutionTrackEnum.TEXT_DELIVERY}' exclusivamente para encaminhar texto já aprovado a um número definido, sem anexos, pesquisa ou edição (affectedPaths vazio); '${ExecutionTrackEnum.VALIDATION}' para testar ou validar o que já existe (rodar testes, scripts e o sistema e registrar um relatório em docs/validacao/, sem alterar código; os passos dizem o que conferir e como, e os critérios de aceite viram os itens do relatório); '${ExecutionTrackEnum.DEVELOPMENT}' para todo o resto (incluindo pedidos mistos de pesquisa e implementação).`,
     `No track '${ExecutionTrackEnum.LEARNING_ROADMAP}' não leia código: os passos descrevem o roadmap a montar (objetivo, nível atual, disponibilidade, o que registrar) e affectedPaths fica vazio.`,
     'Termine quando o plano cobrir toda a solicitação.',
   ].join('\n'),

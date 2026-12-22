@@ -24,6 +24,7 @@ export type { DebateSynthesisOutputType } from './debate/debate-synthesis.defini
 export type { DebateBriefType, DebateOpinionRecordType } from './debate/debate.types.js'
 export { MastersAdvisorAgent } from './masters-advisor/masters-advisor.agent.js'
 export { ProjectManagerAgent } from './project-manager/project-manager.agent.js'
+export { MAX_ROADMAP_ITEMS_PER_PHASE, MAX_ROADMAP_PHASES } from './project-manager/project-manager.definition.js'
 export { PROJECT_MANAGER_NAME } from './project-manager/project-manager.definition.js'
 export {
   PlannedTaskAgentEnum,
@@ -41,7 +42,7 @@ export type {
 } from './project-manager/project-manager.types.js'
 export { SpecialistEnum } from './conversational/specialist.enum.js'
 export { ProjectIntentEnum } from './conversational/project-intent.enum.js'
-export { ExecutionTrackEnum } from './supervisor/execution-track.enum.js'
+export { ExecutionTrackEnum, requiresProjectCard } from './supervisor/execution-track.enum.js'
 export { HandoffOutcomeEnum } from './technical-handoff.schema.js'
 export type { HandoffAnswerType, HandoffRequestType } from './technical-handoff.schema.js'
 export type {

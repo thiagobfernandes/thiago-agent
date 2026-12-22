@@ -1,6 +1,7 @@
 export enum ProjectManagerModeEnum {
   PLAN = 'plan',
   ANSWER = 'answer',
+  ROADMAP = 'roadmap',
 }
 
 export enum PlannedTaskTypeEnum {

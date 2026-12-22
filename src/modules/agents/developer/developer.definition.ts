@@ -45,6 +45,8 @@ const DeveloperReportSchema = z.object({
   technicalQuestion: z.string().trim().min(1).max(600).optional(),
   handoff: HandoffRequestSchema.optional(),
   handoffAnswer: HandoffAnswerSchema.optional(),
+  // Parou antes de entregar o escopo e só o dono pode destravar: a tarefa fica parada e não libera a próxima.
+  ownerDecision: z.string().trim().min(1).max(600).optional(),
   summary: z.string(),
   changedFiles: z.array(z.string()),
   attachments: z.array(DeveloperAttachmentSchema).optional(),
@@ -53,7 +55,7 @@ const DeveloperReportSchema = z.object({
   reviewResponses: z.array(ReviewResponseSchema).optional(),
 })
 
-const ResearchReportSchema = DeveloperReportSchema.pick({ summary: true, changedFiles: true })
+const ResearchReportSchema = DeveloperReportSchema.pick({ ownerDecision: true, summary: true, changedFiles: true })
 const TextDeliveryReportSchema = ResearchReportSchema.extend({ messages: z.array(DeveloperMessageSchema).optional() })
 
 export const DeveloperDefinition = defineAgent({
@@ -93,6 +95,7 @@ export const DeveloperDefinition = defineAgent({
     'receiving-code-review',
   ],
   systemPrompt: [
+    'Se parar antes de entregar o escopo do plano (faltou permissão, ferramenta, dado ou uma escolha que só o dono pode fazer), preencha ownerDecision com uma pergunta objetiva e o que falta; a tarefa fica parada até ele responder. Não pergunte "quer que eu siga?" no resumo: entregar o escopo aprovado é o esperado.',
     "Só se uma dúvida técnica impedir a implementação, peça em handoff com to 'supervisor': motivo, pergunta objetiva e evidências como caminho:linhas de arquivos do plano. Não preencha technicalQuestion. A transferência não dá aprovação, permissão nem escopo novo: não peça isso por ela.",
     "Se houver 'Pergunta do Reviewer', responda em handoffAnswer: outcome decision (com a resposta), insufficient_evidence (diga o que falta) ou needs_intervention (precisa do dono), com evidências.",
     "Se houver 'Resposta do Supervisor à sua dúvida', siga-a dentro do plano. Não repita a mesma pergunta.",
@@ -128,7 +131,8 @@ export const ResearchDefinition = defineAgent({
   outputSchema: ResearchReportSchema,
   maxTurns: 12,
   systemPrompt:
-    'Pesquise a pergunta aprovada. Comece pela fonte primária mais relevante. No resumo, responda em português, cite as fontes consultadas e indique o que ficou sem verificar. Deixe changedFiles vazio e omita messages e attachments.',
+    'Pesquise a pergunta aprovada. Comece pela fonte primária mais relevante. No resumo, responda em português, cite as fontes consultadas e indique o que ficou sem verificar. Deixe changedFiles vazio e omita messages e attachments. ' +
+    'Se parar antes de entregar o escopo do plano (faltou permissão, ferramenta, dado ou uma escolha que só o dono pode fazer), preencha ownerDecision com uma pergunta objetiva e o que falta; a tarefa fica parada até ele responder. Não pergunte "quer que eu siga?" no resumo: entregar o escopo aprovado é o esperado.',
 })
 
 export const TextDeliveryDefinition = defineAgent({
@@ -142,4 +146,34 @@ export const TextDeliveryDefinition = defineAgent({
   knowledge: ['global/security', 'global/grounding', 'global/communication'],
   systemPrompt:
     'Prepare o encaminhamento aprovado. Copie número e texto exatos em messages, preservando emojis e quebras de linha. Só prepare mensagens explicitamente autorizadas no pedido. Se faltar algum detalhe, explique no resumo e omita messages. Deixe changedFiles vazio e omita attachments. O canal faz o envio depois.',
+})
+
+const ValidationReportSchema = DeveloperReportSchema.pick({ handoff: true, ownerDecision: true, summary: true, changedFiles: true, verification: true })
+
+// QA como perfil do Developer (não um agente novo): valida o que já existe rodando o sistema e entrega um relatório.
+export const ValidationDefinition = defineAgent({
+  ...DeveloperDefinition,
+  allowedTools: [
+    ...AgentToolPresets.READ_ONLY,
+    'Write(./docs/validacao/**)',
+    'Edit(./docs/validacao/**)',
+    'Write(./storage/validation/**)',
+    'Edit(./storage/validation/**)',
+    AgentToolNameEnum.BASH,
+  ],
+  mcpServers: [{ server: AgentMcpServerEnum.CONTEXT7, tools: CONTEXT7_DOCS_TOOLS }],
+  skills: ['verification-before-completion', 'systematic-debugging'],
+  knowledge: ['global/security', 'global/grounding', 'global/behavior', 'engineering/testing', 'engineering/reliability'],
+  outputSchema: ValidationReportSchema,
+  maxTurns: 40,
+  systemPrompt: [
+    'Você é o QA: valida, rodando de verdade, o comportamento descrito no plano. Não implementa nem corrige nada.',
+    'Use os testes, o build, os scripts do projeto e os comandos necessários (ex.: npm test, npm run <script>, ffmpeg, curl em localhost). Antes de declarar que algo passou, abra a skill verification-before-completion; se algo falhar sem causa clara, abra systematic-debugging para descrever a causa, não para corrigir.',
+    'Arquivos de teste (fixtures, áudios ou dados sintéticos) só em storage/validation/. Nunca use dados reais de pessoas nem credenciais.',
+    'Não altere código-fonte, configuração, dependências nem banco; não faça commit. Se encontrar defeito, registre com os passos para reproduzir e a evidência.',
+    'Não envie mensagens reais (WhatsApp, Trello, e-mail) nem acione serviços externos de produção. Se um critério só puder ser conferido pelo canal real, marque como não verificado e diga o que o dono precisa fazer.',
+    'Escreva o relatório em docs/validacao/<código-ou-tema>.md com: o que foi validado, como (comandos), resultado por critério de aceite (passou, falhou ou não verificado), evidências (comando e trecho da saída), defeitos e limitações.',
+    'Se parar antes de entregar o escopo do plano (faltou permissão, ferramenta, dado ou uma escolha que só o dono pode fazer), preencha ownerDecision com uma pergunta objetiva e o que falta; a tarefa fica parada até ele responder. Não pergunte "quer que eu siga?" no resumo: entregar o escopo aprovado é o esperado.',
+    'Em verification, liste os comandos que rodou com o resultado. Em changedFiles, só o relatório e os arquivos em storage/validation/. No resumo, diga em poucas linhas o que passou, o que falhou e o que ficou sem verificar.',
+  ].join('\n'),
 })

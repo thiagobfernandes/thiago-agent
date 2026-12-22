@@ -11,9 +11,10 @@ export enum Operation {
   Documentation = 'documentation',
   Infrastructure = 'infrastructure',
   Prospecting = 'prospecting',
+  Validation = 'validation',
 }
 
-type Rules = { card: boolean; technical: boolean; access: 'none' | 'public' | 'read' | 'write' | 'docs'; complexity: 'low' | 'medium' | 'high' }
+type Rules = { card: boolean; technical: boolean; access: 'none' | 'public' | 'read' | 'write' | 'docs' | 'test'; complexity: 'low' | 'medium' | 'high' }
 export const policies: Record<Operation, Rules> = {
   [Operation.Conversation]: { card: false, technical: false, access: 'none', complexity: 'low' },
   [Operation.Query]: { card: false, technical: false, access: 'read', complexity: 'low' },
@@ -25,7 +26,24 @@ export const policies: Record<Operation, Rules> = {
   [Operation.Documentation]: { card: true, technical: true, access: 'docs', complexity: 'medium' },
   [Operation.Infrastructure]: { card: true, technical: true, access: 'write', complexity: 'high' },
   [Operation.Prospecting]: { card: true, technical: false, access: 'public', complexity: 'medium' },
+  [Operation.Validation]: { card: true, technical: true, access: 'test', complexity: 'medium' },
 }
+
+// Validação (QA) roda comandos à vontade, mas só grava o relatório e os arquivos de teste nestas pastas, nunca o código.
+export const VALIDATION_WRITE_DIRS = ['docs/validacao', 'storage/validation'] as const
+
+export function isValidationPath(filePath: string): boolean {
+  const normalized = filePath.replace(/\\/g, '/')
+  if (normalized.split('/').includes('..')) return false
+  return VALIDATION_WRITE_DIRS.some(
+    (dir) => normalized.startsWith(dir + '/') || normalized.startsWith('./' + dir + '/') || normalized.includes('/' + dir + '/'),
+  )
+}
+
+// Pedido que começa mandando testar ou validar o que já existe. Só no início: a mesma palavra no meio de um plano descrito
+// (critério "testar o login") não muda a operação. Escrever teste automatizado no código é desenvolvimento, reconhecido antes.
+const VALIDATION_REQUEST =
+  /^(?:atlas[, ]+)?(?:por favor[, ]+)?(?:(?:quero|preciso) que (?:voce )?)?(?:valide|validar|valida|teste|testar|testa|homologue|homologar|reproduza|reproduzir|rode os testes|rodar os testes|faca (?:o |um )?qa)\b/
 
 export function normalizeRequest(text: string) {
   return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim()
@@ -59,6 +77,7 @@ export function classifyRequest(text: string): Operation {
       /\b(?:scripts?|skills?|rules?|codigo|endpoints?|migrations?|backend|frontend|bug|api|testes? automatizados)\b/.test(t))
   )
     return Operation.Development
+  if (VALIDATION_REQUEST.test(t) && !requiresSpecificApproval(t)) return Operation.Validation
   if (
     /\b(?:planeje|planejar|organize|organizar|crie|criar|abra|registre|atualize|mova)\b.*\b(?:projeto|sprint|tarefas?|cards?|cartao|milestone|backlog|trello|quadro)\b/.test(
       t,

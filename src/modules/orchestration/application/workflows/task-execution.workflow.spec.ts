@@ -217,6 +217,32 @@ describe('approved text delivery', () => {
     expect(callOrder).toEqual(['supervisor', 'developer', 'reviewer', 'documentation', 'finalizer'])
   })
 
+  it('sends a validation straight to the finalizer, even with the report written', async () => {
+    const { workflow, callOrder } = buildFakeAgents([], ExecutionTrackEnum.VALIDATION, ['docs/validacao/nous-013.md'])
+    await workflow.run(workflowInput, 'thread-validation')
+    expect(callOrder).toEqual(['supervisor', 'developer', 'finalizer'])
+  })
+
+  it('stops a validation without a confirmed card before the developer', async () => {
+    const { workflow, callOrder } = buildFakeAgents([], ExecutionTrackEnum.VALIDATION, [])
+    await workflow.run({ ...workflowInput, trelloCardId: undefined }, 'thread-validation-untracked')
+    expect(callOrder).toEqual(['supervisor'])
+  })
+
+  it('parks the task with the question when the developer stops before delivering the scope', async () => {
+    const { workflow, callOrder, developer } = buildFakeAgents([], ExecutionTrackEnum.RESEARCH, [])
+    developer.execute.mockImplementationOnce(async () => {
+      callOrder.push('developer')
+      return buildResult({ summary: 'só fiz o levantamento', changedFiles: [], ownerDecision: 'Sigo com a cópia de segurança e a remoção?' }, 0.2)
+    })
+
+    const state = await workflow.run(workflowInput, 'thread-owner-decision')
+
+    expect(callOrder).toEqual(['supervisor', 'developer'])
+    expect(TaskExecutionOutputDTO.fromState(state).awaitingAnswers).toBe(true)
+    expect(state.finalMessage).toContain('Sigo com a cópia de segurança e a remoção?')
+  })
+
   it('reviews development even when the developer reports no changes', async () => {
     const { workflow, callOrder } = buildFakeAgents([], ExecutionTrackEnum.DEVELOPMENT, [])
     await workflow.run(workflowInput, 'thread-no-changes')
@@ -353,6 +379,25 @@ it('forces an audit into read-only delivery without sending its contents to a pe
   expect(callOrder).toEqual(['supervisor', 'developer'])
   expect(state.finalMessage).toBe('feito')
   expect(state.executionPlan?.track).toBe(ExecutionTrackEnum.RESEARCH)
+})
+
+it('turns an approved validation into the validation track and rejects a change outside the report folders', async () => {
+  const policy = {
+    slug: 'nous',
+    professional: false,
+    confidential: false,
+    operation: Operation.Validation,
+    complexity: 'medium' as const,
+    approved: true,
+    repositories: [],
+  }
+  const allowed = buildFakeAgents([], ExecutionTrackEnum.DEVELOPMENT, ['docs/validacao/nous-013.md', 'storage/validation/a.ogg'], journalFixture())
+  const state = await CorrelationContext.run({ policy }, () => allowed.workflow.run(workflowInput, 'thread', vi.fn()))
+  expect(state.executionPlan?.track).toBe(ExecutionTrackEnum.VALIDATION)
+  expect(allowed.callOrder).toEqual(['supervisor', 'developer', 'finalizer'])
+
+  const outside = buildFakeAgents([], ExecutionTrackEnum.DEVELOPMENT, ['src/a.ts'], journalFixture())
+  await expect(CorrelationContext.run({ policy }, () => outside.workflow.run(workflowInput, 'thread', vi.fn()))).rejects.toThrow('fora do escopo')
 })
 
 it('confirms a card-only management operation without invoking a Claude account', async () => {

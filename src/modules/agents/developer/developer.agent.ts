@@ -3,7 +3,7 @@ import { BaseAgent } from '../../../shared/agent-kit/application/base.agent.js'
 import { AgentRuntimePort } from '../../../shared/agent-kit/application/ports/agent-runtime.port.js'
 import { buildExecutionPlanSection, buildPrompt, buildPromptList, buildPromptSection } from '../prompt-section.builder.js'
 import { ExecutionTrackEnum } from '../supervisor/execution-track.enum.js'
-import { DeveloperDefinition, ResearchDefinition, TextDeliveryDefinition } from './developer.definition.js'
+import { DeveloperDefinition, ResearchDefinition, TextDeliveryDefinition, ValidationDefinition } from './developer.definition.js'
 import { DeveloperInputType, DeveloperReportType, SupervisorReadingType } from './developer.types.js'
 
 function buildHandoffSections(developerInput: DeveloperInputType): string[] {
@@ -54,6 +54,7 @@ export class DeveloperAgent extends BaseAgent<DeveloperInputType, DeveloperRepor
   protected override definitionFor(input: DeveloperInputType) {
     if (input.executionPlan.track === ExecutionTrackEnum.RESEARCH) return ResearchDefinition
     if (input.executionPlan.track === ExecutionTrackEnum.TEXT_DELIVERY) return TextDeliveryDefinition
+    if (input.executionPlan.track === ExecutionTrackEnum.VALIDATION) return ValidationDefinition
     return this.definition
   }
 

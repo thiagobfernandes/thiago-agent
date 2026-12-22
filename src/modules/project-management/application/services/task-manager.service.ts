@@ -67,6 +67,7 @@ export class TaskManager {
       [Operation.Infrastructure]: 'Infraestrutura',
       [Operation.Management]: 'Gestão do projeto',
       [Operation.Prospecting]: 'Prospecção comercial',
+      [Operation.Validation]: 'Validação',
     }
     return {
       ref: 'principal',
@@ -78,7 +79,9 @@ export class TaskManager {
           ? PlannedTaskTypeEnum.RESEARCH
           : record.category === Operation.Documentation
             ? PlannedTaskTypeEnum.DOCUMENTATION
-            : PlannedTaskTypeEnum.IMPROVEMENT,
+            : record.category === Operation.Validation
+              ? PlannedTaskTypeEnum.TESTING
+              : PlannedTaskTypeEnum.IMPROVEMENT,
       priority: PlannedTaskPriorityEnum.MEDIUM,
       assignedAgent: PlannedTaskAgentEnum.DEVELOPER,
       functionalRequirements: [],
