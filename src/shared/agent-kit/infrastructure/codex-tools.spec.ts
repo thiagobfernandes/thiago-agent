@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { ValidationDefinition } from '../../../modules/agents/developer/developer.definition.js'
 import { ReviewerDefinition } from '../../../modules/agents/reviewer/reviewer.definition.js'
 import { AgentToolPresets } from '../domain/agent-tool.js'
 import { makeCodexTools } from './codex-tools.js'
@@ -47,6 +48,16 @@ describe('makeCodexTools', () => {
     const tools = buildTools()
 
     await expect(tools.get(toolName)!.call(toolArgs)).rejects.toThrow('protected file')
+  })
+
+  it('should write only inside the validation folders when the definition limits writes to them', async () => {
+    const tools = buildTools(ValidationDefinition)
+
+    await tools.get('Write')!.call({ path: 'docs/validacao/nous-013.md', content: 'relatório' })
+
+    await expect(realpath(path.join(workspaceRoot, 'docs/validacao/nous-013.md'))).resolves.toBeDefined()
+    expect(() => tools.get('Write')!.call({ path: 'src/a.ts', content: 'x' })).toThrow('outside the allowed folders')
+    expect(() => tools.get('Write')!.call({ path: 'docs/validacao/../../src/a.ts', content: 'x' })).toThrow('outside the allowed folders')
   })
 
   it('should not create the file when Write targets a protected path', async () => {

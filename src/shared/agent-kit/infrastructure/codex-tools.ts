@@ -92,7 +92,9 @@ export function makeCodexTools(definition: AgentDefinitionType<unknown>, root: s
       catch(error) { if ((error as {code?:number}).code === 1) return ''; throw new Error('Search failed or exceeded output limit') }
     })
   }
-  const writable = definition.allowedTools.some(t=>t==='Write(./**/*.md)'||t==='Edit(./**/*.md)')?z.object({path:z.string().endsWith('.md')}):file
+  // Escrita limitada a pastas (ex.: o QA só grava em docs/validacao/ e storage/validation/): o caminho precisa começar por uma delas.
+  const writeScopes = definition.allowedTools.flatMap(rule => rule.match(/^(?:Write|Edit)\(\.\/([\w./-]+)\/\*\*\)$/)?.[1] ?? [])
+  const writable = definition.allowedTools.some(t=>t==='Write(./**/*.md)'||t==='Edit(./**/*.md)')?z.object({path:z.string().endsWith('.md')}):writeScopes.length?z.object({path:z.string().refine(path=>!path.split('/').includes('..')&&writeScopes.some(scope=>path.replace(/^\.\//,'').startsWith(scope+'/')),'path outside the allowed folders')}):file
   if (allowed.has('Write')) add('Write','Create or overwrite a workspace file',writable.extend({content:z.string()}),({path,content})=>writeText(root,path,content))
   if (allowed.has('Edit')) add('Edit','Replace one unique excerpt in a workspace file',writable.extend({before:z.string().min(1),after:z.string()}),({path,before,after})=>writeText(root,path,'',{before,after}))
   const commands = definition.allowedTools.flatMap(rule => rule.match(/^Bash\((npm (?:test|run [\w-]+)):\*\)$/)?.[1] ?? [])

@@ -41,7 +41,7 @@ export type {
 } from './project-manager/project-manager.types.js'
 export { SpecialistEnum } from './conversational/specialist.enum.js'
 export { ProjectIntentEnum } from './conversational/project-intent.enum.js'
-export { ExecutionTrackEnum } from './supervisor/execution-track.enum.js'
+export { ExecutionTrackEnum, requiresProjectCard } from './supervisor/execution-track.enum.js'
 export { HandoffOutcomeEnum } from './technical-handoff.schema.js'
 export type { HandoffAnswerType, HandoffRequestType } from './technical-handoff.schema.js'
 export type {

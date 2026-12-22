@@ -143,3 +143,32 @@ export const TextDeliveryDefinition = defineAgent({
   systemPrompt:
     'Prepare o encaminhamento aprovado. Copie número e texto exatos em messages, preservando emojis e quebras de linha. Só prepare mensagens explicitamente autorizadas no pedido. Se faltar algum detalhe, explique no resumo e omita messages. Deixe changedFiles vazio e omita attachments. O canal faz o envio depois.',
 })
+
+const ValidationReportSchema = DeveloperReportSchema.pick({ handoff: true, summary: true, changedFiles: true, verification: true })
+
+// QA como perfil do Developer (não um agente novo): valida o que já existe rodando o sistema e entrega um relatório.
+export const ValidationDefinition = defineAgent({
+  ...DeveloperDefinition,
+  allowedTools: [
+    ...AgentToolPresets.READ_ONLY,
+    'Write(./docs/validacao/**)',
+    'Edit(./docs/validacao/**)',
+    'Write(./storage/validation/**)',
+    'Edit(./storage/validation/**)',
+    AgentToolNameEnum.BASH,
+  ],
+  mcpServers: [{ server: AgentMcpServerEnum.CONTEXT7, tools: CONTEXT7_DOCS_TOOLS }],
+  skills: ['verification-before-completion', 'systematic-debugging'],
+  knowledge: ['global/security', 'global/grounding', 'global/behavior', 'engineering/testing', 'engineering/reliability'],
+  outputSchema: ValidationReportSchema,
+  maxTurns: 40,
+  systemPrompt: [
+    'Você é o QA: valida, rodando de verdade, o comportamento descrito no plano. Não implementa nem corrige nada.',
+    'Use os testes, o build, os scripts do projeto e os comandos necessários (ex.: npm test, npm run <script>, ffmpeg, curl em localhost). Antes de declarar que algo passou, abra a skill verification-before-completion; se algo falhar sem causa clara, abra systematic-debugging para descrever a causa, não para corrigir.',
+    'Arquivos de teste (fixtures, áudios ou dados sintéticos) só em storage/validation/. Nunca use dados reais de pessoas nem credenciais.',
+    'Não altere código-fonte, configuração, dependências nem banco; não faça commit. Se encontrar defeito, registre com os passos para reproduzir e a evidência.',
+    'Não envie mensagens reais (WhatsApp, Trello, e-mail) nem acione serviços externos de produção. Se um critério só puder ser conferido pelo canal real, marque como não verificado e diga o que o dono precisa fazer.',
+    'Escreva o relatório em docs/validacao/<código-ou-tema>.md com: o que foi validado, como (comandos), resultado por critério de aceite (passou, falhou ou não verificado), evidências (comando e trecho da saída), defeitos e limitações.',
+    'Em verification, liste os comandos que rodou com o resultado. Em changedFiles, só o relatório e os arquivos em storage/validation/. No resumo, diga em poucas linhas o que passou, o que falhou e o que ficou sem verificar.',
+  ].join('\n'),
+})

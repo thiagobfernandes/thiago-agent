@@ -9,7 +9,7 @@ import {
   ProjectExecutionStageEnum as Stage,
 } from '../../../project-management/index.js'
 import type { ProjectHandoffStepType } from '../../../project-management/index.js'
-import { ExecutionTrackEnum } from '../../../agents/index.js'
+import { ExecutionTrackEnum, requiresProjectCard } from '../../../agents/index.js'
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
 import { Injectable, Logger } from '@nestjs/common'
 import { AgentUsageLimitError } from '../../../../shared/agent-kit/domain/agent-usage-limit.error.js'
@@ -283,7 +283,9 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
                 if (!count && project.policy && recorded !== false) await this.projects?.confirmCard(executionTaskId, recorded === true)
               } else if (update.developerReport) {
                 const changedFilesCount = update.developerReport.changedFiles.length
-                const goesToReview = changedFilesCount > 0 || (track !== ExecutionTrackEnum.RESEARCH && track !== ExecutionTrackEnum.TEXT_DELIVERY)
+                const goesToReview =
+                  track !== ExecutionTrackEnum.VALIDATION &&
+                  (changedFilesCount > 0 || (track !== ExecutionTrackEnum.RESEARCH && track !== ExecutionTrackEnum.TEXT_DELIVERY))
                 freshStep =
                   (await this.projects?.record({
                     executionTaskId,
@@ -329,7 +331,7 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
     if (
       !project &&
       this.atlas &&
-      taskExecutionState.executionPlan?.track === ExecutionTrackEnum.DEVELOPMENT &&
+      requiresProjectCard(taskExecutionState.executionPlan?.track) &&
       !taskExecutionState.developerReport &&
       taskExecutionState.needsProjectPlan
     ) {

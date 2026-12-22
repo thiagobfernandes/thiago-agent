@@ -666,3 +666,20 @@ O teto de cada agente fica em `agent-context.footprint.spec.ts` (medido + ~10%).
 - **Limiar para reabrir:** 5 pedidos do mesmo tipo por mês, com 30% ou mais terminando em falha, limite de turnos, revisão esgotada ou esclarecimento repetido, medido pelo `costs:report`. **Para revisão.**
 - **Comercial.** Não é preciso código novo para respeitar "pesquisa não autoriza contato". O schema da pesquisa já não tem `messages` nem `attachments`, e o envio a terceiros exige pedido explícito do dono e passa pelo autorizador do WhatsApp.
 
+
+## Papéis de agente após o roadmap (22/12/2026)
+
+O dono avaliou uma tabela de papéis: James, Atlas, CTO, Tech Lead, Developer, QA, Reviewer, DevOps, Documentation e Finalizer. Ficou decidido seguir a ordem do RM-030: primeiro um serviço determinístico, depois um perfil com skill e só por último um agente novo.
+
+- **QA vira perfil do Developer, não agente novo.** Motivo: a NOUS-013 rodou sem ferramentas porque um pedido de validação caía em gestão ou pesquisa.
+  - Nova operação `validation` (acesso `test`), reconhecida quando o pedido começa com valide, teste, homologue, reproduza ou rode os testes.
+  - Novo track `validation` com o `ValidationDefinition`.
+  - O QA lê o workspace e roda comandos. Só grava em `docs/validacao/` (relatório) e em `storage/validation/` (arquivos de teste), e o hook de operação e o journal conferem isso.
+  - Vai direto ao Finalizer, sem Reviewer nem Documentation, porque não altera código.
+  - Exige cartão confirmado, como o desenvolvimento. A palavra no meio de um plano descrito não conta, para não mudar a operação na revisão do plano.
+- **O "CTO" é o Supervisor com conhecimento de decisão** (`knowledge/engineering/architecture-decisions.md`): reaproveitar antes de criar, ordem de comparação entre caminhos e quando perguntar.
+  - O teto de contexto do Supervisor (RM-022) sobe de 15 500 para 18 500 caracteres: medido 17 044, folga de ~8%.
+  - O teto do novo perfil `validation` fica em 19 500 (medido 17 495).
+- **Tech Lead descartado.** A coordenação já é feita pelo Supervisor, pelo handoff (RM-024/025) e pelo ciclo entre Reviewer e Developer.
+- **DevOps adiado.** A operação `infrastructure` já existe com aprovação específica. Um perfil próprio só entra com a primeira demanda real.
+- **Para revisão.** Pedido misto ("implemente e valide") continua como desenvolvimento, e a tarefa `testing` dentro dele roda com o Developer comum.

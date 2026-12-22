@@ -1,6 +1,6 @@
 import { AgentAccountEnum as Account } from '../../domain/agent-account.enum.js'
 import { AgentRoleEnum as Role } from '../../domain/agent-role.enum.js'
-import { Operation as Op, policies, classifyRequest, requiresSpecificApproval, type ExecutionPolicy } from '../../domain/operation-policy.js'
+import { Operation as Op, policies, classifyRequest, requiresSpecificApproval, isValidationPath, type ExecutionPolicy } from '../../domain/operation-policy.js'
 import { AgentPermissionModeEnum } from '../../domain/agent-permission-mode.enum.js'
 import { AgentToolPresets } from '../../domain/agent-tool.js'
 import { routeAccount, routeContextProjectAccount } from './account-router.js'
@@ -116,5 +116,44 @@ describe('acesso total em tarefa de projeto (AGENT_FULL_ACCESS)', () => {
 
     expect(applyPolicy(reviewer, reviewContext, 't', true).allowedTools.some((tool) => /Edit|Write|Bash/.test(tool))).toBe(false)
     expect(applyPolicy(finalizer, reviewContext, 't', true).allowedTools).toEqual([])
+  })
+})
+
+describe('validação (QA)', () => {
+  it.each([
+    'Valide a transcrição de áudio entregue na NOUS-012, nenhum áudio vai para terceiros',
+    'Atlas, teste o login de ponta a ponta',
+    'quero que você valide o fluxo de restart',
+    'rode os testes e me diga o que quebrou',
+  ])('classifies %s as validation', (text) => {
+    expect(classifyRequest(text)).toBe(Op.Validation)
+  })
+
+  it.each([
+    ['crie testes automatizados para o parser', Op.Development],
+    ['corrija o bug do áudio e teste', Op.Development],
+    ['valide e publique em produção', Op.Infrastructure],
+    ['valide e apague os dados antigos', Op.Management],
+  ])('keeps %s out of validation', (text, operation) => {
+    expect(classifyRequest(text)).toBe(operation)
+  })
+
+  it('ignores the words in the middle of a described plan', () => {
+    expect(classifyRequest('Login\nCritério: testar o login com usuário inválido')).not.toBe(Op.Validation)
+  })
+
+  it('gives the developer read, commands and writes only in the validation folders; reviewer stays read-only', () => {
+    const validation = { ...context, policy: { ...policy, operation: Op.Validation }, projectAgents: ['developer', 'reviewer'] }
+    const tools = applyPolicy(def, validation, 't').allowedTools
+    expect(tools).toEqual(expect.arrayContaining(['Read(./**)', 'Bash', 'Write(./docs/validacao/**)', 'Edit(./storage/validation/**)']))
+    expect(tools).not.toContain('Write(./**)')
+    expect(applyPolicy({ ...def, role: Role.REVIEWER }, validation, 't').allowedTools.some((tool) => /Write|Edit|Bash/.test(tool))).toBe(false)
+  })
+
+  it('accepts only report paths inside the validation folders', () => {
+    expect(isValidationPath('docs/validacao/nous-013.md')).toBe(true)
+    expect(isValidationPath('/ws/nous/storage/validation/a.ogg')).toBe(true)
+    expect(isValidationPath('src/a.ts')).toBe(false)
+    expect(isValidationPath('docs/validacao/../../src/a.ts')).toBe(false)
   })
 })

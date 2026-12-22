@@ -3,7 +3,7 @@ import { HookCallback, Options } from '@anthropic-ai/claude-agent-sdk'
 import { CorrelationContext } from '../../observability/context/correlation-context.js'
 import { LogEventEnum } from '../../observability/logger/log-event.enum.js'
 import { ExecutionRestrictionRegistry } from '../application/execution-restriction.registry.js'
-import { Operation, policies } from '../domain/operation-policy.js'
+import { isValidationPath, Operation, policies } from '../domain/operation-policy.js'
 
 const logger = new Logger('OperationAccessHook')
 
@@ -12,6 +12,8 @@ const COMMAND_TOOLS = new Set(['Bash'])
 const WRITE_CAPABLE_TOOLS_MATCHER = [...FILE_WRITE_TOOLS, ...COMMAND_TOOLS].join('|')
 const DENY_REASON = 'this task was approved as read-only: do not change files or run commands. Report what you found and what would need to change'
 const DOCS_DENY_REASON = 'this task may only change documentation (.md files): report any other change it would need'
+const TEST_DENY_REASON =
+  'this validation task may only write its report in docs/validacao/ and test files in storage/validation/: report any defect instead of fixing it'
 const WITHDRAWN_DENY_REASON = 'the owner withdrew permission to change this repository during the task: do not touch it and report what would be needed there'
 
 type AccessContextType = { operation: Operation; executionTaskId?: string; withdrawnRepositories: string[]; fullAccess: boolean }
@@ -41,6 +43,7 @@ export function findOperationDenial(operation: Operation | undefined, toolName: 
   if (!operation) return undefined
   const access = policies[operation]?.access
   if (access === 'write') return undefined
+  if (access === 'test') return FILE_WRITE_TOOLS.has(toolName) && !isValidationPath(extractFilePath(toolInput)) ? TEST_DENY_REASON : undefined
   if (access === 'docs') {
     if (COMMAND_TOOLS.has(toolName)) return DOCS_DENY_REASON
     return FILE_WRITE_TOOLS.has(toolName) && !extractFilePath(toolInput).endsWith('.md') ? DOCS_DENY_REASON : undefined
