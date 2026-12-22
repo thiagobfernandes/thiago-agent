@@ -32,6 +32,15 @@ export class CardPendingError extends Error {
   }
 }
 
+// Cancelada pelo dono: a execução para antes da próxima etapa e não repete nem retenta.
+export class ExecutionCanceledError extends Error {
+  constructor(readonly taskCode: string) {
+    super('Execução cancelada pelo proprietário')
+  }
+}
+
+export const CANCELED_EXECUTION_REASON = 'Cancelada pelo proprietário'
+
 const transitions: Partial<Record<Stage, Status>> = {
   [Stage.PLANNED]: Status.IN_DEVELOPMENT,
   [Stage.BLOCKED]: Status.BLOCKED,
@@ -75,7 +84,8 @@ export class ProjectExecutionService {
       const demand = await this.tasks.lockDemand(blocked.demandId)
       const task = demand.find((demandTask) => demandTask.id === blocked.id)
       if (!task || task.projectId !== blocked.projectId) return 'Não encontrei ' + blocked.code + ' neste projeto.'
-      if (task.status !== Status.BLOCKED) return task.code + ' não está bloqueada (estado atual: ' + task.status + ').'
+      const notResumable = await this.describeNotResumable(task)
+      if (notResumable) return notResumable
       const project = await this.projects.findOneById(task.projectId)
       if (!project.isActive || (!project.workspacePath && (!task.operation || policies[task.operation.category].technical)))
         return 'O projeto de ' + task.code + ' não está ativo ou não tem diretório autorizado. A tarefa continua bloqueada.'
@@ -163,10 +173,46 @@ export class ProjectExecutionService {
     }
   }
 
+  // Só bloqueada sem pedido de cancelamento é retomável. Concluída e cancelada não reabrem: trabalho novo vira plano novo.
+  private async describeNotResumable(task: ProjectTaskEntity): Promise<string | undefined> {
+    if (task.status === Status.DONE) return task.code + ' já foi concluída. Não há o que retomar; se precisa de algo novo, me pede um plano.'
+    if (task.status === Status.CANCELED) return task.code + ' foi cancelada. Retomar não reabre; se ainda precisa, me pede um plano novo.'
+    if (await this.tracker.hasCancelRequest(task)) return task.code + ' está parando a seu pedido. Não retomo uma tarefa com cancelamento pedido.'
+    if (task.status !== Status.BLOCKED) return task.code + ' não está bloqueada (estado atual: ' + task.status + ').'
+    return undefined
+  }
+
+  // Chamado antes de começar e depois de cada etapa: cancelada, ou com parada pedida, não segue para a próxima etapa.
+  async validateNotCanceled(executionTaskId: string): Promise<void> {
+    const task = await this.tasks.findOneByExecutionTaskId(executionTaskId)
+    if (!task || task.executionTaskIds.at(-1) !== executionTaskId) return
+    if (task.status === Status.CANCELED || (!task.isClosed && (await this.tracker.hasCancelRequest(task)))) throw new ExecutionCanceledError(task.code)
+  }
+
+  // A execução parou no fim de uma etapa por pedido do dono: a tarefa passa a cancelada (via bloqueada, a transição permitida).
+  async finishCancellation(executionTaskId: string): Promise<void> {
+    const linked = await this.tasks.findOneByExecutionTaskId(executionTaskId)
+    if (!linked) return
+    await this.unit.run(async () => {
+      const demand = await this.tasks.lockDemand(linked.demandId)
+      const task = demand.find((demandTask) => demandTask.id === linked.id)
+      if (!task || task.isClosed) return
+      for (const targetStatus of [Status.BLOCKED, Status.CANCELED])
+        await this.tracker.transition([task], {
+          actor: 'owner',
+          targetStatus,
+          summary: 'Execução parada a pedido do proprietário',
+          blockedReason: CANCELED_EXECUTION_REASON,
+          withoutComment: true,
+        })
+    })
+  }
+
   // Antes de QUEUED → RUNNING, inclusive para jobs antigos ou reentregues.
   async confirmCard(executionId: string, justMoved = false) {
     const task = await this.tasks.findOneByExecutionTaskId(executionId)
     if (!task) return undefined
+    if (task.status === Status.CANCELED && task.executionTaskIds.at(-1) === executionId) throw new ExecutionCanceledError(task.code)
     const project = await this.projects.findOneById(task.projectId)
     const ref = task.externalReferences.trello
     const integration = project.integrations.trello

@@ -1,6 +1,8 @@
 import type { HookInput } from '@anthropic-ai/claude-agent-sdk'
 import { ExecutionRestrictionRegistry } from '../../src/shared/agent-kit/application/execution-restriction.registry.js'
-import { ConversationIntentEnum } from '../../src/modules/agents/index.js'
+import { ConversationActionEnum, ConversationIntentEnum } from '../../src/modules/agents/index.js'
+import { ExecutionCanceledError } from '../../src/modules/project-management/application/services/project-execution.service.js'
+import type { ProjectTaskEntity } from '../../src/modules/project-management/domain/entities/project-task.entity.js'
 import { AgentAccountEnum } from '../../src/shared/agent-kit/domain/agent-account.enum.js'
 import { Operation, type ExecutionPolicy } from '../../src/shared/agent-kit/domain/operation-policy.js'
 import { buildOperationAccessHooks } from '../../src/shared/agent-kit/infrastructure/operation-access.hook.js'
@@ -140,6 +142,79 @@ describe('estado real para o James (RM-010)', () => {
     await scenario.send('Agora sobre o Caderno: como está?', james.reply('Nada por lá.'))
     expect(statusOf(scenario)).not.toContain(code)
     expect(scenario.jamesContexts.at(-1)).toBeUndefined()
+  })
+})
+
+describe('cancelamento e retomada (RM-014)', () => {
+  async function withApprovedDemand(): Promise<{ scenario: NousScenarioType; code: string; root: ProjectTaskEntity; executionId: string }> {
+    const { scenario, code } = await withPendingPlan()
+    await scenario.send('pode seguir', james.approve())
+    const root = scenario.demands().find((demand) => demand.code === code)!
+    return { scenario, code, root, executionId: root.executionTaskIds.at(-1)! }
+  }
+
+  async function withBlockedDemand() {
+    const approved = await withApprovedDemand()
+    await approved.scenario.executions.record({ executionTaskId: approved.executionId, stage: ProjectExecutionStageEnum.PLANNED })
+    await approved.scenario.executions.record({ executionTaskId: approved.executionId, stage: ProjectExecutionStageEnum.FAILED, failureReason: 'Falha' })
+    expect(approved.root.status).toBe('blocked')
+    return approved
+  }
+
+  it('C31 cancelar e retomar ao mesmo tempo: o lock da demanda decide, e o estado final é coerente com o que foi respondido', async () => {
+    for (const order of ['cancel-first', 'resume-first'] as const) {
+      const { scenario, code, root, executionId } = await withBlockedDemand()
+      const commands = order === 'cancel-first' ? [`cancela ${code}`, `retoma ${code}`] : [`retoma ${code}`, `cancela ${code}`]
+      const replies = await Promise.all(commands.map((command) => scenario.send(command)))
+      const [cancelReply, resumeReply] = order === 'cancel-first' ? replies : [replies[1], replies[0]]
+      if (order === 'cancel-first') {
+        expect(cancelReply.reply).toContain(code + ': cancelada.')
+        expect(resumeReply.reply).toContain('foi cancelada')
+        expect(root.status).toBe('canceled')
+        expect(scenario.requeues).toEqual([])
+        await expect(scenario.executions.confirmCard(executionId)).rejects.toBeInstanceOf(ExecutionCanceledError)
+      } else {
+        expect(resumeReply.reply).toContain('retomada')
+        expect(cancelReply.reply).toContain('pedi para parar')
+        expect(root.status).toBe('in_development')
+        expect(scenario.requeues).toEqual([executionId])
+        await expect(scenario.executions.validateNotCanceled(executionId)).rejects.toBeInstanceOf(ExecutionCanceledError)
+        await scenario.executions.finishCancellation(executionId)
+        expect(root.status).toBe('canceled')
+      }
+    }
+  })
+
+  it('cancelar tarefa aprovada que só está na fila cancela na hora; o worker recusa ao começar, sem efeito', async () => {
+    const { scenario, code, root, executionId } = await withApprovedDemand()
+    expect(root.status).toBe('todo')
+    const reply = await scenario.send(`cancela ${code}`)
+    expect(reply.reply).toBe(code + ': cancelada.')
+    await expect(scenario.executions.confirmCard(executionId)).rejects.toBeInstanceOf(ExecutionCanceledError)
+  })
+
+  it('retomar tarefa concluída não reabre nem enfileira nada', async () => {
+    const { scenario, code, root, executionId } = await withApprovedDemand()
+    for (const stage of [
+      ProjectExecutionStageEnum.PLANNED,
+      ProjectExecutionStageEnum.DEVELOPED,
+      ProjectExecutionStageEnum.REVIEW_APPROVED,
+      ProjectExecutionStageEnum.COMPLETED,
+    ])
+      await scenario.executions.record({ executionTaskId: executionId, stage, goesToReview: true, reviewRound: 1 })
+    expect(root.status).toBe('done')
+    const reply = await scenario.send(`retoma ${code}`)
+    expect(reply.reply).toContain('já foi concluída')
+    expect(scenario.requeues).toEqual([])
+    expect(root.status).toBe('done')
+  })
+
+  it('retomar em texto livre nunca reinicia o aplicativo: retomada e reinício são caminhos distintos', async () => {
+    const { scenario, code } = await withBlockedDemand()
+    const reply = await scenario.send(`retoma a ${code} pra mim`, james.intent({ intent: ConversationIntentEnum.RESUME, demandCode: code }))
+    expect(reply.action).not.toBe(ConversationActionEnum.RESTART)
+    expect(reply.reply).toContain('retomada')
+    expect(scenario.requeues).toHaveLength(1)
   })
 })
 
@@ -750,7 +825,6 @@ describe('repetição e recuperação', () => {
     expect(JSON.stringify(scenario.jamesInputs.at(-1)!.history)).not.toContain('Bom dia')
   })
 
-  it.todo('C31 cancelamento e retomada concorrentes respeitam a transição registrada (RM-014)')
   it.todo('C32 duas dúvidas internas e um bloqueio geram só o aviso de bloqueio (RM-015)')
 })
 

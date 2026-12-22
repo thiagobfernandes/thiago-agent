@@ -10,6 +10,7 @@ export enum LogEventEnum {
   JOB_DELAYED_USAGE_LIMIT = 'job.usage_limit.delayed',
   JOB_DELAYED_AUTOMATIC_RETRY = 'job.automatic_retry.delayed',
   TASK_AUTOMATIC_RETRY_SCHEDULED = 'task.automatic_retry.scheduled',
+  TASK_EXECUTION_CANCELED = 'task.execution.canceled',
   TASK_USAGE_LIMIT_PAUSED = 'task.usage_limit.paused',
 
   WORKFLOW_STARTED = 'workflow.started',

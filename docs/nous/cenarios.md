@@ -18,7 +18,7 @@ Suíte offline dos cenários do anexo A do roadmap. Roda no `npm test`, sem rede
 - `it.fails` → expectativa correta **ainda não atendida**. O teste descreve o certo; quando a tarefa indicada corrigir, ele passa a "falhar" e precisa virar `it`. Não conta como sucesso.
 - `it.todo` → fluxo que ainda não existe para testar.
 
-Resultado na branch `feat/roadmap-evolucao` depois de RM-013: **81 cenários passam · nenhuma falha conhecida · 4 pendentes** (o contrato de intenção e o roteador também têm provas de unidade, listadas abaixo) (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
+Resultado na branch `feat/roadmap-evolucao` depois de RM-014: **85 cenários passam · nenhuma falha conhecida · 3 pendentes** (o contrato de intenção e o roteador também têm provas de unidade, listadas abaixo) (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
 
 ## Cobertura por cenário
 
@@ -76,7 +76,9 @@ Resultado na branch `feat/roadmap-evolucao` depois de RM-013: **81 cenários pas
 | C04 filtro de distância: plano específico e testável com repositórios, fora do escopo, complexidade com motivo e custo desconhecido; revisão 1 no WhatsApp | atendido (RM-009) | — |
 | C24 repositório estranho: uma correção do modelo e depois recusa com a causa, sem demanda; correção que resolve vira o plano; checklist vazio e critério genérico recusados | atendido (RM-009) | — |
 | WhatsApp e cartão mostram o mesmo número de revisão; pedido de leitura continua só leitura com o plano local | atendido (RM-009) | — |
-| C31 | pendente | RM-014 |
+| C31 cancelar e retomar ao mesmo tempo, nas duas ordens: o lock da demanda decide e o estado final bate com as respostas | atendido (RM-014) | — |
+| Cancelar tarefa só na fila cancela na hora e o worker recusa ao começar; retomar tarefa concluída não reabre nem enfileira; retomada em texto livre não reinicia o app | atendido (RM-014) | — |
+| Cancelamento durante a execução: a etapa que acabou fica registrada, a próxima não começa, sem nova tentativa nem aviso de falha (`execute-task.use-case.spec.ts`) | atendido (RM-014) | — |
 | C32 | pendente | RM-015 |
 | C08 | pendente | RM-027 |
 | C09 | pendente | RM-023 |

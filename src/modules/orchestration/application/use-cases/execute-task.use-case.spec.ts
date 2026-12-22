@@ -1,7 +1,7 @@
 import { AgentAccountEnum } from '../../../../shared/agent-kit/domain/agent-account.enum.js'
 import { ExecutionTrackEnum } from '../../../agents/index.js'
 import type { DeveloperAttachmentType, DeveloperMessageType } from '../../../agents/index.js'
-import { CardPendingError } from '../../../project-management/index.js'
+import { CardPendingError, ExecutionCanceledError } from '../../../project-management/index.js'
 import type { AtlasService, ProjectExecutionService } from '../../../project-management/index.js'
 import { TaskOriginEnum, TaskStatusEnum } from '../../../tasks/index.js'
 import type { CompleteTaskUseCase, FailTaskUseCase, FindTaskByIdUseCase, StartTaskUseCase, TaskOutputDTO } from '../../../tasks/index.js'
@@ -241,6 +241,7 @@ it('should notify only the new steps when a project task resumes after the card 
     context: vi.fn().mockResolvedValue({ taskCode: 'ORB-001', trelloCardId: 'card', workspacePath: '/tmp/workspace' }),
     record: vi.fn(async ({ stage }: { stage: string }) => stage !== 'planned'),
     checkTokens: vi.fn(),
+    validateNotCanceled: vi.fn(),
   }
   const { taskNotifier, taskExecutionWorkflow, startTaskUseCase, completeTaskUseCase, failTaskUseCase } = {
     ...buildExecuteTaskUseCase(undefined, undefined, projects as unknown as ProjectExecutionService),
@@ -273,12 +274,101 @@ it('should notify only the new steps when a project task resumes after the card 
   expect(texts).toContain('[ORB-001] Revisão ok! Vou só atualizar a documentação e já te conto o resultado.')
 })
 
+it('should stop before the next step when the owner canceled during the execution, without retrying or repeating the finished step (RM-014)', async () => {
+  const projects = {
+    confirmCard: vi.fn().mockResolvedValue('card'),
+    context: vi.fn().mockResolvedValue({ taskCode: 'ORB-007', trelloCardId: 'card', workspacePath: '/tmp/workspace' }),
+    record: vi.fn(async () => true),
+    checkTokens: vi.fn(),
+    validateNotCanceled: vi.fn().mockResolvedValueOnce(undefined).mockRejectedValue(new ExecutionCanceledError('ORB-007')),
+    finishCancellation: vi.fn(),
+  }
+  const { taskNotifier, taskExecutionWorkflow, startTaskUseCase, failTaskUseCase } = buildExecuteTaskUseCase(
+    undefined,
+    undefined,
+    projects as unknown as ProjectExecutionService,
+  )
+  const nodesRun: string[] = []
+  taskExecutionWorkflow.run.mockImplementation(async (...args: unknown[]) => {
+    const onStep = args[2] as (step: { nodeName: string; stateUpdate: Partial<TaskExecutionStateType> }) => Promise<void>
+    const finalState = buildFinalState()
+    const steps: [string, Partial<TaskExecutionStateType>][] = [
+      ['supervisor', { executionPlan: finalState.executionPlan }],
+      ['developer', { developerReport: finalState.developerReport }],
+      ['reviewer', { reviewVerdict: { approved: true, issues: [] }, reviewRounds: 1 }],
+    ]
+    for (const [nodeName, stateUpdate] of steps) {
+      nodesRun.push(nodeName)
+      await onStep({ nodeName, stateUpdate })
+    }
+    return finalState
+  })
+
+  const output = await executeTaskUseCase(projects, { taskNotifier, taskExecutionWorkflow, startTaskUseCase, failTaskUseCase }).execute(executeTaskDTO)
+
+  expect(nodesRun).toEqual(['supervisor', 'developer'])
+  expect(projects.finishCancellation).toHaveBeenCalledOnce()
+  expect(failTaskUseCase.execute).toHaveBeenCalledWith(expect.objectContaining({ failureReason: 'Cancelada pelo proprietário' }))
+  expect(projects.record).not.toHaveBeenCalledWith(expect.objectContaining({ stage: 'failed' }))
+  expect(output.finalMessage).toContain('ORB-007 parou, como você pediu')
+  const texts = taskNotifier.notify.mock.calls.map(([notification]) => notification.text)
+  expect(texts.at(-1)).toContain('nada foi desfeito')
+})
+
+it('should not start a queued execution whose task was canceled, and should not retry it (RM-014)', async () => {
+  const projects = { confirmCard: vi.fn().mockRejectedValue(new ExecutionCanceledError('ORB-008')), finishCancellation: vi.fn(), record: vi.fn() }
+  const { taskNotifier, taskExecutionWorkflow, startTaskUseCase, failTaskUseCase } = buildExecuteTaskUseCase(
+    undefined,
+    undefined,
+    projects as unknown as ProjectExecutionService,
+  )
+  const queuedTask = Object.assign(buildTaskOutputDTO(), { status: TaskStatusEnum.QUEUED })
+  const findTask = { execute: vi.fn(async () => queuedTask) }
+  const useCase = new ExecuteTaskUseCase(
+    taskExecutionWorkflow as unknown as TaskExecutionWorkflow,
+    startTaskUseCase as unknown as StartTaskUseCase,
+    { execute: vi.fn() } as unknown as CompleteTaskUseCase,
+    failTaskUseCase as unknown as FailTaskUseCase,
+    taskNotifier,
+    projects as unknown as ProjectExecutionService,
+    undefined,
+    undefined,
+    findTask as unknown as FindTaskByIdUseCase,
+  )
+
+  const output = await useCase.execute(executeTaskDTO)
+
+  expect(startTaskUseCase.execute).not.toHaveBeenCalled()
+  expect(taskExecutionWorkflow.run).not.toHaveBeenCalled()
+  expect(projects.record).not.toHaveBeenCalled()
+  expect(failTaskUseCase.execute).toHaveBeenCalledWith(expect.objectContaining({ failureReason: 'Cancelada pelo proprietário' }))
+  expect(output.finalMessage).toContain('ORB-008 parou')
+})
+
+function executeTaskUseCase(
+  projects: unknown,
+  collaborators: Pick<ReturnType<typeof buildExecuteTaskUseCase>, 'taskNotifier' | 'taskExecutionWorkflow' | 'startTaskUseCase' | 'failTaskUseCase'>,
+): ExecuteTaskUseCase {
+  return new ExecuteTaskUseCase(
+    collaborators.taskExecutionWorkflow as unknown as TaskExecutionWorkflow,
+    collaborators.startTaskUseCase as unknown as StartTaskUseCase,
+    { execute: vi.fn(async () => buildTaskOutputDTO()) } as unknown as CompleteTaskUseCase,
+    collaborators.failTaskUseCase as unknown as FailTaskUseCase,
+    collaborators.taskNotifier,
+    projects as ProjectExecutionService,
+    undefined,
+    undefined,
+    { execute: vi.fn(async () => buildTaskOutputDTO()) } as unknown as FindTaskByIdUseCase,
+  )
+}
+
 it('should pause instead of failing and warn once with the resume time when the model hits the usage limit', async () => {
   const projects = {
     confirmCard: vi.fn().mockResolvedValue('card'),
     context: vi.fn().mockResolvedValue({ taskCode: 'NOUS-002', trelloCardId: 'card', workspacePath: '/tmp/workspace' }),
     record: vi.fn(async () => true),
     checkTokens: vi.fn(),
+    validateNotCanceled: vi.fn(),
   }
   const { taskNotifier, taskExecutionWorkflow, startTaskUseCase, failTaskUseCase } = buildExecuteTaskUseCase(
     undefined,
@@ -319,6 +409,7 @@ function buildRecoveryScenario(failureLogOverrides: Partial<Record<'countAutomat
     context: vi.fn().mockResolvedValue({ taskCode: 'NOUS-003', trelloCardId: 'card', workspacePath: '/tmp/workspace' }),
     record: vi.fn(async () => true),
     checkTokens: vi.fn(),
+    validateNotCanceled: vi.fn(),
   }
   const { taskNotifier, taskExecutionWorkflow, startTaskUseCase, failTaskUseCase } = buildExecuteTaskUseCase(
     undefined,

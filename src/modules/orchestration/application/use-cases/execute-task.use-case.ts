@@ -1,6 +1,13 @@
 import { TransientStepError, UncertainStepError, WorkflowJournal, findFailedNode } from '../workflows/workflow-journal.js'
 import { classifyRequest, policies } from '../../../../shared/agent-kit/domain/operation-policy.js'
-import { CardPendingError, AtlasService, ProjectExecutionService, ProjectExecutionStageEnum as Stage } from '../../../project-management/index.js'
+import {
+  CardPendingError,
+  AtlasService,
+  CANCELED_EXECUTION_REASON,
+  ExecutionCanceledError,
+  ProjectExecutionService,
+  ProjectExecutionStageEnum as Stage,
+} from '../../../project-management/index.js'
 import { ExecutionTrackEnum } from '../../../agents/index.js'
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
 import { Injectable, Logger } from '@nestjs/common'
@@ -37,6 +44,10 @@ import { AUTO_RETRYABLE_FAILURES, classifyTaskFailure, describeTaskFailure } fro
 
 type RunWorkflowOptionsType = { confirmedCardId?: string; resuming: boolean; attempt: number; reviewRoundLimit: number }
 
+function buildCanceledExecutionText(taskCode: string): string {
+  return taskCode + ' parou, como você pediu. Nada novo começa e nada foi desfeito: o que já estava feito continua lá.'
+}
+
 const UNKNOWN_FAILURE_REASON = 'unknown error'
 
 @Injectable()
@@ -66,6 +77,7 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
     try {
       confirmedCardId = await this.projects?.confirmCard(executeTaskDTO.taskId)
     } catch (error) {
+      if (error instanceof ExecutionCanceledError && current) return this.stopCanceledExecution(current, error)
       if (!(error instanceof CardPendingError) && current) {
         await this.projects?.record({
           executionTaskId: current.id,
@@ -104,6 +116,7 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
       await this.sendAttachmentsSafely(taskOutputDTO, taskExecutionOutputDTO.attachments)
       return taskExecutionOutputDTO
     } catch (error) {
+      if (error instanceof ExecutionCanceledError) return this.stopCanceledExecution(taskOutputDTO, error)
       if (error instanceof AgentUsageLimitError) {
         await this.notifyUsageLimitPause(taskOutputDTO, executeTaskDTO, error, confirmedCardId)
         throw error
@@ -124,6 +137,20 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
       await this.notifyRequesterSafely(taskOutputDTO, taskCode ? buildAwaitingOwnerText(failureKind, taskCode) : TASK_FAILED_TEXT)
       throw error
     }
+  }
+
+  // Cancelada pelo dono: sem nova tentativa e sem aviso de falha. O que a etapa concluída fez fica como está.
+  private async stopCanceledExecution(taskOutputDTO: TaskOutputDTO, error: ExecutionCanceledError): Promise<TaskExecutionOutputDTO> {
+    this.logger.log({ event: LogEventEnum.TASK_EXECUTION_CANCELED, taskCode: error.taskCode })
+    await this.projects?.finishCancellation(taskOutputDTO.id)
+    try {
+      await this.failTaskUseCase.execute({ taskId: taskOutputDTO.id, failureReason: CANCELED_EXECUTION_REASON })
+    } catch (failTaskError) {
+      this.logger.error({ event: LogEventEnum.TASK_FAILURE_PERSISTENCE_FAILED, error: failTaskError })
+    }
+    const result = TaskExecutionOutputDTO.stored(taskOutputDTO.id, buildCanceledExecutionText(error.taskCode))
+    await this.notifyRequesterSafely(taskOutputDTO, result.finalMessage)
+    return result
   }
 
   // Só execução com diário (cartão confirmado) repete sozinha: as etapas concluídas voltam do diário e só a que falhou roda de novo.
@@ -288,6 +315,8 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
             }
             // Na retomada, as etapas já registradas voltam do diário; só a etapa nova gera aviso.
             if (!resuming || freshStep) await this.notifyProgress(taskOutputDTO, workflowStep, project?.taskCode)
+            // A etapa que acabou fica registrada; com cancelamento pedido, a próxima não começa.
+            if (project) await this.projects?.validateNotCanceled(taskOutputDTO.id)
           },
         ),
     )

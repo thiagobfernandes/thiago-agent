@@ -196,6 +196,10 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
     findManySince: async () => [],
     findTransitions: async () => [],
     findLatestByTask: async (taskId: string) => activityLog.filter((activity) => activity.projectTaskId === taskId).at(-1),
+    findMany: async ({ filter }: { filter: { projectTaskId?: string } }) => {
+      const taskActivities = activityLog.filter((activity) => !filter.projectTaskId || activity.projectTaskId === filter.projectTaskId)
+      return [taskActivities, taskActivities.length]
+    },
   }
   type HarnessOutboxMessageType = { idempotencyKey: string; operation: string; payload: Record<string, unknown> }
   const outboxMessages: HarnessOutboxMessageType[] = []
@@ -220,6 +224,7 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
     planRevisionRepository,
   )
   const jobs: { request: string }[] = []
+  const requeues: string[] = []
   const createTask = { execute: async (input: { request: string }) => (jobs.push(input), { id: crypto.randomUUID() }) }
   const executions = new ProjectExecutionService(
     asPort(unit),
@@ -230,7 +235,7 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
     board,
     undefined,
     undefined,
-    asPort({ execute: async () => undefined }),
+    asPort({ execute: async (executionId: string) => void requeues.push(executionId) }),
   )
   const plannedTasks = options.plannedTasks ?? [buildPlannedTask()]
   const plannerCalls: PlannerCallType[] = []
@@ -384,6 +389,7 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
     failJamesOnWorkAccount,
     plannerCalls,
     jobs,
+    requeues,
     rows,
     outboxMessages,
     executions,

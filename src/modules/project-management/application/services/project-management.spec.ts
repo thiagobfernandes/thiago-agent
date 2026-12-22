@@ -38,7 +38,7 @@ import { McpGateway } from './mcp-gateway.service.js'
 import { TaskManager } from './task-manager.service.js'
 import { ProjectTaskOrmEntity } from '../../infrastructure/persistence/project-task.orm-entity.js'
 import { AtlasService, type AtlasTurn } from './atlas.service.js'
-import { ProjectExecutionService } from './project-execution.service.js'
+import { ProjectExecutionService, ExecutionCanceledError } from './project-execution.service.js'
 
 // Simula a triagem do James, que decide em linguagem natural o que vai para o Atlas.
 const routedBy = (intent: ProjectIntentEnum, projectSlug = 'contexty') => ({
@@ -125,6 +125,12 @@ function setup() {
     save: vi.fn(),
     findManySince: async () => [],
     findLatestByTask: async () => undefined,
+    findMany: vi.fn(async ({ filter }: { filter: { projectTaskId?: string } }) => {
+      const taskActivities = activities.save.mock.calls
+        .map(([a]) => a as TaskActivityEntity)
+        .filter((a) => !filter.projectTaskId || a.projectTaskId === filter.projectTaskId)
+      return [taskActivities, taskActivities.length]
+    }),
     findTransitions: vi.fn(async (taskId: string, after: number, through: number): Promise<TaskActivityEntity[]> =>
       activities.save.mock.calls
         .map(([a]) => a as TaskActivityEntity)
@@ -389,7 +395,13 @@ it('cancels stopped demands on an owner command and refuses one that is running'
   expect(first.status).toBe(Status.IN_DEVELOPMENT)
 
   expect(await atlas.handle('cancela CTX-001', undefined, 'outra-pessoa')).toContain('somente para o proprietário')
-  expect(await atlas.handle('cancela CTX-001', 'cancel', 'owner')).toBe('CTX-001: está em execução agora. Espere terminar ou bloquear para cancelar.')
+  const cooperative = await atlas.handle('cancela CTX-001', 'cancel', 'owner')
+  expect(cooperative).toContain('CTX-001: pedi para parar. A etapa em andamento termina e nenhuma nova começa')
+  expect(cooperative).toContain('o desenvolvimento estava em andamento')
+  expect(cooperative).toContain('Nada é desfeito sozinho')
+  expect(first.status).toBe(Status.IN_DEVELOPMENT)
+  await expect(executions.validateNotCanceled(first.executionTaskIds[0])).rejects.toBeInstanceOf(ExecutionCanceledError)
+  expect(await atlas.handle('retoma CTX-001', 'resume', 'owner')).toContain('está parando a seu pedido')
 
   await executions.record({ executionTaskId: first.executionTaskIds[0], stage: Stage.FAILED, failureReason: 'Falha' }, 'owner')
   expect(await atlas.handle('cancela CTX-001 e CTX-404', 'cancel2', 'owner')).toBe('CTX-001: cancelada.\nCTX-404: não encontrei.')

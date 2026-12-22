@@ -65,6 +65,21 @@ export class ProjectTaskTrackerService {
     await this.planRevisionRepository.markApproved(planRevision.id, { approvedAt: new Date(), approvalEventId, approvalMethod })
   }
 
+  // Pedido de parada de uma execução em andamento (atividade CANCELED): o worker para no fim da etapa atual.
+  async requestCancel(projectTaskEntity: ProjectTaskEntity): Promise<void> {
+    await this.recordActivity(projectTaskEntity, TaskActivityTypeEnum.CANCELED, 'owner', 'Cancelamento pedido pelo proprietário durante a execução')
+  }
+
+  async hasCancelRequest(projectTaskEntity: ProjectTaskEntity): Promise<boolean> {
+    const [taskActivityEntities] = await this.taskActivityRepository.findMany({
+      filter: { projectTaskId: projectTaskEntity.id, projectId: projectTaskEntity.projectId },
+      unPaginated: true,
+    })
+    return taskActivityEntities.some(
+      (taskActivityEntity) => taskActivityEntity.projectTaskId === projectTaskEntity.id && taskActivityEntity.toProps().type === TaskActivityTypeEnum.CANCELED,
+    )
+  }
+
   async legacyApproval(task: ProjectTaskEntity) {
     const [history] = await this.taskActivityRepository.findMany({ filter: { projectTaskId: task.id, projectId: task.projectId }, unPaginated: true })
     return history.some(

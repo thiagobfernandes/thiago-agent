@@ -399,3 +399,46 @@ Isso resolve C29 mesmo quando o modelo erra a leitura. O cenário que prova isso
 - C29 virou `it`;
 - a comparação de observação com C29 em `approve`, que bloqueia;
 - integração no Postgres de `plan_revisions` com `approval_method` (3/3, banco descartável).
+
+## RM-014
+
+### Quatro situações distintas
+
+| Situação | Comando | Efeito |
+|---|---|---|
+| Rascunho em discussão | "cancela" / desistência (intenção `cancel`) | Descarta a proposta; nada foi executado |
+| Tarefa aprovada na fila, ou bloqueada | `cancela CÓDIGO` | Cancela na hora. `confirmCard` lança `ExecutionCanceledError` e o worker encerra a execução como falha "Cancelada pelo proprietário", sem nova tentativa |
+| Execução em andamento | `cancela CÓDIGO` | Grava a atividade `canceled` (pedido de parada). Depois de cada etapa, `validateNotCanceled` impede a próxima, e `finishCancellation` leva a tarefa a bloqueada e depois a cancelada. A resposta diz até onde foi |
+| Excluir o que já foi feito | — | Não existe por comando de cancelamento. Exige pedido e autorização próprios (ação protegida) |
+
+### Decisões (para revisão)
+
+- **Pedido de parada como atividade, sem coluna nova.** O valor `canceled` de `task_activity_type_enum` existia desde a primeira migração e não era usado. O worker faz uma consulta de atividades por etapa (poucas linhas por tarefa).
+- **A parada é cooperativa, não aborta o agente.** A etapa em andamento (por exemplo, o Developer escrevendo) termina, e só então a execução para. Interromper o SDK no meio deixaria arquivos pela metade, sem registro no diário.
+- **Em execução não vai direto para cancelada:** passa por bloqueada. A tabela de transições (`kanban.md`) não foi alterada.
+- **O cartão do cancelado agora é sincronizado.** O handler já arquiva cartão de tarefa cancelada, mas o cancelamento antigo só salvava a tarefa (`tasks.save`) e o cartão ficava aberto no quadro.
+- **Retomada recusada** em quatro casos, cada um com sua mensagem:
+  - concluída: trabalho novo vira plano novo;
+  - cancelada;
+  - parando: cancelamento pedido;
+  - não bloqueada.
+
+### O que já existia e foi conferido
+
+- **Item 3:** a retomada usa o diário. `RequeueTaskUseCase` mantém o mesmo id de execução. Efeito incerto vira `UncertainStepError` e o dono reconcilia (RM-002/PR #5).
+- **Item 4:** o classificador de falha separa falha temporária, limite de uso, credencial e falta de dado. Há no máximo `MAX_AUTOMATIC_RETRIES` tentativas automáticas, só com diário, e o id lógico se preserva.
+- **Item 5:** `restart` é ação própria do James, só para o dono, e passa por `RestartApplicationUseCase`. A retomada vai para o Atlas (`ATLAS_COMMAND`, RM-012).
+
+### Provas
+
+- Cenários "cancelamento e retomada (RM-014)":
+  - C31 nas duas ordens;
+  - fila;
+  - concluída;
+  - retomada ≠ reinício.
+- `execute-task.use-case.spec.ts`:
+  - parada depois do Developer: o Reviewer não roda, sem falha nem nova tentativa;
+  - execução cancelada na fila não começa.
+- `project-management.spec.ts`: cancelamento cooperativo e retomada recusada enquanto para.
+- Os cenários de queda (C10, C21, C23) continuam passando.
+- Não validado: um worker BullMQ real com Postgres. A concorrência é provada com o lock simulado do harness, que imita o `SELECT … FOR UPDATE`.

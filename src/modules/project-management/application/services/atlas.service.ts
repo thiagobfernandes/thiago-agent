@@ -256,7 +256,8 @@ export class AtlasService implements OnModuleInit {
     return lines.join('\n')
   }
 
-  // Só demanda parada: o que está em desenvolvimento, revisão ou documentação termina antes, para não deixar efeito pela metade.
+  // Parada e na fila: cancela na hora (o worker recusa ao começar). Em andamento: pede parada cooperativa; a etapa atual termina,
+  // nenhuma nova começa e nada é desfeito sozinho. Excluir o que já foi feito é outra decisão, com autorização própria.
   private async cancelDemand(code: string): Promise<string> {
     const project = (await this.projects.findAllActive()).find((activeProject) => activeProject.taskPrefix.toUpperCase() === code.split('-')[0])
     if (!project) return code + ': não achei projeto ativo com esse código.'
@@ -267,14 +268,15 @@ export class AtlasService implements OnModuleInit {
       const demand = await this.tasks.lockDemand(root.id)
       const open = demand.filter((task) => !task.isClosed)
       if (!open.length) return code + ': já estava encerrada.'
-      if (open.some((task) => !CANCELABLE_STATUSES.includes(task.status) || (task.status === Status.TODO && task.executionTaskIds.length)))
-        return code + ': está em execução agora. Espere terminar ou bloquear para cancelar.'
-      for (const task of open) {
+      const running = open.filter((task) => !CANCELABLE_STATUSES.includes(task.status))
+      for (const task of open.filter((openTask) => CANCELABLE_STATUSES.includes(openTask.status))) {
         task.moveTo(Status.CANCELED)
-        await this.tasks.save(task)
+        await this.tracker.saveAndSync(task)
         await this.tracker.recordActivity(task, TaskActivityTypeEnum.STATUS_CHANGED, 'project_manager', 'Demanda cancelada pelo proprietário')
       }
-      return code + ': cancelada.'
+      if (!running.length) return code + ': cancelada.'
+      for (const task of running) if (!(await this.tracker.hasCancelRequest(task))) await this.tracker.requestCancel(task)
+      return buildCooperativeCancelReply(code, running)
     })
   }
 
@@ -1000,6 +1002,22 @@ function buildUnclearOperationReply(projectName: string): string {
 
 function buildApprovalHint(code: string, shortApproval: boolean): string {
   return shortApproval ? 'Se estiver certo, é só falar “pode seguir”.' : 'Essa precisa de autorização explícita: envie “aprovo ' + code + '”.'
+}
+
+const CONFIRMED_EFFECTS: Partial<Record<Status, string>> = {
+  [Status.IN_DEVELOPMENT]: 'o desenvolvimento estava em andamento',
+  [Status.IN_REVIEW]: 'o código já foi escrito e estava em revisão',
+  [Status.DOCUMENTATION]: 'o código já foi revisado; faltava a documentação',
+}
+
+function buildCooperativeCancelReply(code: string, running: ProjectTaskEntity[]): string {
+  const effects = running.map((task) => task.code + ': ' + (CONFIRMED_EFFECTS[task.status] ?? task.status)).join('; ')
+  return (
+    code +
+    ': pedi para parar. A etapa em andamento termina e nenhuma nova começa. Até agora: ' +
+    effects +
+    '. Nada é desfeito sozinho: o que já foi alterado fica para você decidir.'
+  )
 }
 
 const CANCELABLE_STATUSES: readonly Status[] = [Status.BACKLOG, Status.PLANNING, Status.AWAITING_APPROVAL, Status.TODO, Status.BLOCKED]
