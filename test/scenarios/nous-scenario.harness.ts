@@ -1,0 +1,268 @@
+import { HandleConversationMessageUseCase, ConversationChannelEnum } from '../../src/modules/conversations/index.js'
+import { ConversationEntity } from '../../src/modules/conversations/domain/entities/conversation.entity.js'
+import { ConversationMessageEntity } from '../../src/modules/conversations/domain/entities/conversation-message.entity.js'
+import { ConversationOrmEntity } from '../../src/modules/conversations/infrastructure/persistence/conversation.orm-entity.js'
+import { AgentAccountEnum } from '../../src/shared/agent-kit/domain/agent-account.enum.js'
+import { AgentRoleEnum } from '../../src/shared/agent-kit/domain/agent-role.enum.js'
+import { CorrelationContext } from '../../src/shared/observability/context/correlation-context.js'
+import { AgentMentionSubscriptionService } from '../../src/modules/agent-communication/index.js'
+import {
+  ConversationActionEnum,
+  PlannedTaskAgentEnum,
+  PlannedTaskPriorityEnum,
+  PlannedTaskTypeEnum,
+  ProjectIntentEnum,
+} from '../../src/modules/agents/index.js'
+import type { ConversationDecisionType, ConversationalInputType, PlannedTaskType } from '../../src/modules/agents/index.js'
+import { ProjectEntity } from '../../src/modules/project-management/domain/entities/project.entity.js'
+import type { ProjectTaskEntity } from '../../src/modules/project-management/domain/entities/project-task.entity.js'
+import type { TaskActivityEntity } from '../../src/modules/project-management/domain/entities/task-activity.entity.js'
+import { ProjectCategoryEnum } from '../../src/modules/project-management/domain/enums/project-category.enum.js'
+import { ProjectPriorityEnum } from '../../src/modules/project-management/domain/enums/project-priority.enum.js'
+import { ProjectStatusEnum } from '../../src/modules/project-management/domain/enums/project-status.enum.js'
+import { TaskActivityTypeEnum } from '../../src/modules/project-management/domain/enums/task-activity-type.enum.js'
+import { InMemoryProjectBoardAdapter } from '../../src/modules/project-management/infrastructure/trello/in-memory-project-board.adapter.js'
+import { AtlasService } from '../../src/modules/project-management/application/services/atlas.service.js'
+import { McpGateway } from '../../src/modules/project-management/application/services/mcp-gateway.service.js'
+import { ProjectExecutionService } from '../../src/modules/project-management/application/services/project-execution.service.js'
+import { ProjectResolver } from '../../src/modules/project-management/application/services/project-resolver.service.js'
+import { ProjectTaskTrackerService } from '../../src/modules/project-management/application/services/project-task-tracker.service.js'
+
+// Cenários sintéticos do roadmap (anexo A). Tudo em memória: sem rede, sem banco, sem modelo.
+// O James é roteirizado: cada cenário diz o que o modelo decidiria, e o harness mede o que o backend faz com isso.
+
+export const ISOLATION_MARKERS = { orbita: 'MARCADOR-ORBITA-7781', nimbus: 'MARCADOR-NIMBUS-4410', caderno: 'MARCADOR-CADERNO-0093' } as const
+
+type ProjectSeedType = { name: string; slug: string; prefix: string; professional: boolean; repositories: string[] }
+
+const PROJECT_SEEDS: ProjectSeedType[] = [
+  { name: 'Orbita', slug: 'orbita', prefix: 'ORB', professional: true, repositories: ['orbita-api', 'orbita-front', 'orbita-docs'] },
+  { name: 'Nimbus', slug: 'nimbus', prefix: 'NIM', professional: true, repositories: ['nimbus-api'] },
+  { name: 'Caderno', slug: 'caderno', prefix: 'CAD', professional: false, repositories: ['caderno-app'] },
+]
+
+export function buildPlannedTask(overrides: Partial<PlannedTaskType> = {}): PlannedTaskType {
+  return {
+    ref: 'a',
+    title: 'Filtro de distância no relatório',
+    objective: 'Filtrar o relatório por intervalo de distância sem mudar a consulta sem filtro',
+    description: 'Parâmetros opcionais de distância mínima e máxima na API',
+    type: PlannedTaskTypeEnum.FEATURE,
+    priority: PlannedTaskPriorityEnum.MEDIUM,
+    assignedAgent: PlannedTaskAgentEnum.DEVELOPER,
+    functionalRequirements: ['Aceitar distância mínima e máxima'],
+    technicalRequirements: ['Sem migração'],
+    acceptanceCriteria: ['Sem parâmetros, a fixture devolve os mesmos registros'],
+    checklist: ['Rodar os testes do relatório'],
+    dependsOn: [],
+    ...overrides,
+  }
+}
+
+export type JamesScriptType = (input: ConversationalInputType) => Partial<ConversationDecisionType>
+
+// Atalhos para o que o James decidiria em cada tipo de mensagem.
+export const james = {
+  reply:
+    (reply = 'Beleza.'): JamesScriptType =>
+    () => ({ action: ConversationActionEnum.REPLY, reply }),
+  plan:
+    (projectSlug: string): JamesScriptType =>
+    () => ({
+      action: ConversationActionEnum.PROJECT,
+      reply: 'Vou passar pro Atlas.',
+      projectIntent: ProjectIntentEnum.PLAN,
+      projectSlug,
+    }),
+  query:
+    (projectSlug: string): JamesScriptType =>
+    () => ({
+      action: ConversationActionEnum.PROJECT,
+      reply: 'Vou ver com o Atlas.',
+      projectIntent: ProjectIntentEnum.QUERY,
+      projectSlug,
+    }),
+  approve: (): JamesScriptType => () => ({ action: ConversationActionEnum.EXECUTE, reply: 'Fechado.', approvesPlan: true }),
+}
+
+function buildProject(seed: ProjectSeedType): ProjectEntity {
+  return ProjectEntity.create({
+    name: seed.name,
+    slug: seed.slug,
+    taskPrefix: seed.prefix,
+    account: seed.professional ? AgentAccountEnum.WORK : AgentAccountEnum.PERSONAL,
+    category: seed.professional ? ProjectCategoryEnum.PROFESSIONAL : ProjectCategoryEnum.PERSONAL,
+    status: ProjectStatusEnum.ACTIVE,
+    priority: ProjectPriorityEnum.HIGH,
+    availableAgents: [AgentRoleEnum.DEVELOPER],
+    workspacePath: '/tmp/' + seed.slug,
+    settings: { repositories: seed.repositories },
+    objectives: [],
+  })
+}
+
+const asPort = <T>(value: unknown) => value as T
+
+export type PlannerCallType = { request: string; account?: AgentAccountEnum; planningProject?: { slug: string; professional: boolean } }
+
+export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] } = {}) {
+  const projects = PROJECT_SEEDS.map(buildProject)
+  const reservedNumbers = new Map<string, number>()
+  const projectRepository = {
+    findMany: async () => [projects, projects.length],
+    findAllActive: async () => projects,
+    findOneById: async (id: string) => projects.find((project) => project.id === id),
+    lockProject: async () => undefined,
+    save: async () => undefined,
+    reserveTaskNumbers: async (projectId: string, count: number) => {
+      const start = reservedNumbers.get(projectId) ?? 0
+      reservedNumbers.set(projectId, start + count)
+      return Array.from({ length: count }, (_, index) => start + index + 1)
+    },
+  }
+  const rows = new Map<string, ProjectTaskEntity>()
+  const taskRepository = {
+    findManyByProject: async (projectId: string) => [...rows.values()].filter((task) => task.projectId === projectId),
+    findManyByDemand: async (demandId: string) => [...rows.values()].filter((task) => task.demandId === demandId),
+    findMany: async ({ filter }: { filter: { projectId: string; code: string } }) => {
+      const found = [...rows.values()].filter((task) => task.projectId === filter.projectId && task.code === filter.code)
+      return [found, found.length]
+    },
+    save: async (task: ProjectTaskEntity) => rows.set(task.id, task),
+    lockDemand: async (demandId: string) => [...rows.values()].filter((task) => task.demandId === demandId),
+    findOneById: async (id: string) => rows.get(id),
+    findOneByExecutionTaskId: async (id: string) => [...rows.values()].find((task) => task.executionTaskIds.includes(id)),
+    findOneByTrelloCardId: async (id: string) => [...rows.values()].find((task) => task.externalReferences.trello?.cardId === id),
+    saveExternalReferences: async (id: string, refs: ProjectTaskEntity['externalReferences']) => rows.get(id)?.linkExternalReferences(refs),
+    usage: async () => ({ tokens: 0, cost: 0 }),
+  }
+  const recordedEvents = new Set<string>()
+  const activityLog: TaskActivityEntity[] = []
+  const activityRepository = {
+    recordEvent: async (id: string) => {
+      if (recordedEvents.has(id)) return false
+      recordedEvents.add(id)
+      return true
+    },
+    save: async (activity: TaskActivityEntity) => activityLog.push(activity),
+    findManySince: async () => [],
+    findTransitions: async () => [],
+  }
+  const outboxMessages: unknown[] = []
+  const outbox = { enqueue: async (message: unknown) => outboxMessages.push(message) }
+  const agentMessages = { execute: async () => undefined, findMany: async () => [[], 0] }
+  const unit = { run: async <T>(work: () => Promise<T>) => work() }
+  const board = new InMemoryProjectBoardAdapter()
+  const tracker = new ProjectTaskTrackerService(asPort(taskRepository), asPort(activityRepository), asPort(outbox), asPort(agentMessages))
+  const jobs: { request: string }[] = []
+  const createTask = { execute: async (input: { request: string }) => (jobs.push(input), { id: crypto.randomUUID() }) }
+  const executions = new ProjectExecutionService(
+    asPort(unit),
+    asPort(projectRepository),
+    asPort(taskRepository),
+    tracker,
+    asPort(createTask),
+    board,
+    undefined,
+    undefined,
+    asPort({ execute: async () => undefined }),
+  )
+  const plannedTasks = options.plannedTasks ?? [buildPlannedTask()]
+  const plannerCalls: PlannerCallType[] = []
+  let plannerError: Error | undefined
+  const planner = {
+    execute: async (input: { request: string; projects: { slug: string }[] }, options?: { account?: AgentAccountEnum }) => {
+      plannerCalls.push({ request: input.request, account: options?.account, planningProject: CorrelationContext.get().planningProject })
+      if (plannerError) throw plannerError
+      return { output: { projectSlug: input.projects[0].slug, tasks: plannedTasks } }
+    },
+  }
+  const gateway = new McpGateway(asPort({ read: async () => [] }))
+  const resolver = new ProjectResolver(asPort(projectRepository), { entries: async () => [] }, gateway)
+  const atlas = new AtlasService(
+    asPort(unit),
+    asPort(projectRepository),
+    asPort(taskRepository),
+    asPort(activityRepository),
+    tracker,
+    executions,
+    asPort(planner),
+    board,
+    new AgentMentionSubscriptionService(),
+    asPort(outbox),
+    asPort(agentMessages),
+    resolver,
+    gateway,
+  )
+
+  let conversation = ConversationEntity.create({ channel: ConversationChannelEnum.WHATSAPP, requesterId: 'owner-chat' })
+  const history: ConversationMessageEntity[] = []
+  const conversationHistory = {
+    findOrCreateConversation: async () => ConversationOrmEntity.fromModel(conversation).toModel(),
+    findRecentMessages: async () => history.slice(-20),
+    appendMessage: async (props: Parameters<typeof ConversationMessageEntity.create>[0]) => history.push(ConversationMessageEntity.create(props)),
+    saveConversation: async (saved: ConversationEntity) => {
+      conversation = saved
+    },
+  }
+  const jamesInputs: ConversationalInputType[] = []
+  let script: JamesScriptType = james.reply()
+  const conversationalAgent = {
+    execute: async (input: ConversationalInputType) => {
+      jamesInputs.push(input)
+      return { output: { action: ConversationActionEnum.REPLY, reply: 'Beleza.', ...script(input) } }
+    },
+  }
+  const legacyTasks: unknown[] = []
+  const useCase = new HandleConversationMessageUseCase(
+    asPort(unit),
+    asPort(conversationHistory),
+    asPort(conversationalAgent),
+    asPort({ execute: async (input: unknown) => (legacyTasks.push(input), { id: crypto.randomUUID() }) }),
+    asPort({}),
+    asPort({}),
+    atlas,
+  )
+
+  // Uma mensagem do dono no chat individual. `messageId` fixo simula a reentrega do mesmo evento.
+  async function send(text: string, jamesScript: JamesScriptType = james.reply(), messageId: string = crypto.randomUUID()) {
+    script = jamesScript
+    return useCase.execute({ channel: ConversationChannelEnum.WHATSAPP, requesterId: 'owner-chat', text, ownerMessageId: messageId })
+  }
+
+  async function sendAsGuest(text: string, jamesScript: JamesScriptType = james.reply()) {
+    script = jamesScript
+    return useCase.execute({ channel: ConversationChannelEnum.WHATSAPP, requesterId: 'guest-chat', text })
+  }
+
+  const demands = () => [...rows.values()].filter((task) => task.isDemandRoot)
+  const snapshot = () => ({
+    demands: demands().length,
+    openDemands: demands().filter((task) => !task.isClosed).length,
+    approvals: activityLog.filter((activity) => activity.toProps().type === TaskActivityTypeEnum.APPROVED).length,
+    jobs: jobs.length + legacyTasks.length,
+    plannerCalls: plannerCalls.length,
+    outbox: outboxMessages.length,
+  })
+
+  return {
+    send,
+    sendAsGuest,
+    failPlanner: (error: Error) => {
+      plannerError = error
+    },
+    snapshot,
+    demands,
+    project: (slug: string) => projects.find((project) => project.slug === slug)!,
+    pending: () => conversation.pendingProject,
+    pendingPlan: () => conversation.pendingPlan,
+    history,
+    jamesInputs,
+    plannerCalls,
+    jobs,
+    rows,
+    outboxMessages,
+  }
+}
+
+export type NousScenarioType = ReturnType<typeof createNousScenario>

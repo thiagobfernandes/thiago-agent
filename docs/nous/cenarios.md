@@ -1,0 +1,66 @@
+# NOUS · Cenários reproduzíveis (RM-002)
+
+Suíte offline dos cenários do anexo A do roadmap. Roda no `npm test`, sem rede, banco, fila ou modelo, com relógio fixo.
+
+| Peça | Arquivo | Papel |
+|---|---|---|
+| Harness | `test/scenarios/nous-scenario.harness.ts` | Monta `HandleConversationMessageUseCase` + `AtlasService` + `ProjectExecutionService` reais sobre repositórios em memória. Três projetos sintéticos: **Orbita** e **Nimbus** (profissionais, conta de trabalho) e **Caderno** (pessoal). O James é roteirizado (`james.reply/plan/query/approve`): o cenário diz o que o modelo decidiria e o harness mede o que o backend faz |
+| Contadores | `snapshot()` | demandas (raiz), demandas abertas, aprovações (atividade `APPROVED`), jobs (`CreateTaskUseCase`), chamadas ao planejador (com conta e escopo de planejamento), mensagens na outbox |
+| Captura | `jamesInputs`, `plannerCalls` | Entrada do James e do Atlas, só com dados sintéticos. Usada para os marcadores de isolamento |
+| Cenários | `test/scenarios/nous-scenarios.spec.ts` | C01–C32 por grupo: conversa, roteamento, autorização, repetição, isolamento, colaboração |
+| Eval no modelo real | `evals/james-intent.eval.ts` + `evals/datasets/james-intents.v1.json` | Opcional e pago. Ver abaixo |
+
+## Como ler o resultado
+
+- `it` → comportamento correto **atendido hoje**.
+- `it.fails` → expectativa correta **ainda não atendida**. O teste descreve o certo; quando a tarefa indicada corrigir, ele passa a "falhar" e precisa virar `it`. Não conta como sucesso.
+- `it.todo` → fluxo que ainda não existe para testar.
+
+Resultado na branch `feat/roadmap-evolucao` (PR #7 + RM-001/002), três execuções idênticas: **22 passam · 8 falhas conhecidas · 11 pendentes**.
+
+## Cobertura por cenário
+
+| Cenário | Estado | Tarefa que resolve |
+|---|---|---|
+| C01 cumprimento, C02 ideia, C03 status, C12 pergunta com plano pendente, C16 ambígua | atendido | — |
+| C04 plano no projeto certo, sem job; planejamento profissional com escopo da conta de trabalho | atendido (mock do runtime) | validação real em RM-008 |
+| C05 "sim, já temos o token" aprova uma vez | atendido | — |
+| C07 análise de 3 repositórios: nada executa antes da aprovação | atendido | — |
+| **C07 a mesma análise pedida pelo James vira `development`, não auditoria** | **falha conhecida** | RM-003 |
+| C13/C14 complemento deixa uma única demanda aberta, nada executado | atendido | — |
+| **C13/C14 complemento cancela a demanda e abre outra com código novo** | **falha conhecida** | RM-007 |
+| C10/C21 mesma mensagem de pedido duas vezes → uma demanda | atendido | — |
+| **Reentrega do mesmo evento roda o James e grava o histórico de novo** | **falha conhecida** | RM-005 |
+| C20 "aprovo CÓDIGO" repetido → uma aprovação, um job | atendido | — |
+| **C20 reentrega de "pode seguir" lança erro (James devolve `execute` sem plano pendente)** | **falha conhecida** | RM-005 |
+| C26 "pode seguir" não libera deploy | atendido | — |
+| C27 "aprovo CÓDIGO" citado não aprova | atendido | — |
+| C28 aprovação direta várias mensagens depois | atendido | — |
+| **C29 "sim" a "quer ver um resumo?" aprova o plano** | **falha conhecida** | RM-013 |
+| **C19 conta de trabalho fora do ar vira plano local genérico** | **falha conhecida** | RM-008 |
+| **C11/C30 marcador profissional chega ao James (conta pessoal) depois de trocar de assunto** | **falha conhecida** | RM-004 |
+| Não-dono não pede plano profissional; projeto pessoal nunca usa escopo profissional | atendido | — |
+| C06, C15, C25 | pendente | RM-010 |
+| C18, C22 | pendente | RM-006, RM-013 |
+| C23 | pendente | RM-007 |
+| C24 | pendente | RM-009 |
+| C31 | pendente | RM-014 |
+| C32 | pendente | RM-015 |
+| C08 | pendente | RM-027 |
+| C09 | pendente | RM-023 |
+| C17 (auditoria pede ferramenta de escrita) | coberto em `claude-agent-sdk.runtime.spec.ts`/`policy-engine`; cenário de ponta a ponta em RM-003 | RM-003 |
+
+Lacuna conhecida: o harness não conta ferramentas de escrita usadas na execução (o grafo roda fora dele). Isso fica nos testes do workflow e entra no harness quando RM-003 precisar.
+
+## Eval com o modelo real (opcional, pago)
+
+```bash
+npm run agents:eval:james                  # dataset v1, 15 casos, teto US$ 2
+EVAL_REPEATS=3 EVAL_MAX_USD=2 npm run agents:eval:james
+```
+
+- Só roda com `EVAL_JAMES=1` (o script já define). Dentro de `npm run agents:eval` fica pulado, então o custo daquele comando não muda.
+- Para no teto `EVAL_MAX_USD` (padrão 2). Resultado em `storage/evals/james-intents-*.jsonl`, com versão do dataset, caso, falhas, ação e custo.
+- A pontuação (`evals/james-intent.scorer.ts`) compara o **efeito** da decisão: ação aceita, intenção e projeto quando a ação é `project`, e se aprovou ou não. Aprovação indevida bloqueia mesmo com acurácia alta. O scorer e o dataset têm teste offline (`evals/james-intent.scorer.spec.ts`).
+- Use o mesmo dataset antes e depois de uma mudança. Mudou o dataset, suba a versão (`james-intents.v2.json`).
+- **Ainda não foi executado.** Executar exige autorização de custo.

@@ -1,0 +1,234 @@
+import { AgentAccountEnum } from '../../src/shared/agent-kit/domain/agent-account.enum.js'
+import { ISOLATION_MARKERS, createNousScenario, james, type NousScenarioType } from './nous-scenario.harness.js'
+
+// Catálogo do anexo A do roadmap. Cada cenário mede efeitos (demandas, aprovações, jobs, chamadas ao planejador),
+// não a frase exata. `it.fails` = comportamento correto ainda não atendido: o teste descreve a expectativa certa
+// e passa a falhar quando a tarefa indicada corrigir, o que obriga a trocar para `it`. `it.todo` = fluxo ainda inexistente.
+
+// Relógio fixo: datas de aprovação e de atividade iguais a cada execução. Só o Date é falso; promessas seguem reais.
+const SCENARIO_NOW = new Date('2026-12-21T12:00:00-03:00')
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(SCENARIO_NOW)
+  vi.stubEnv('PROJECT_MANAGEMENT_ENABLED', 'true')
+  vi.stubEnv('AGENT_PROJECT_MANAGER_ENABLED', 'true')
+  vi.stubEnv('AGENT_WORK_PROJECTS', 'orbita,nimbus')
+})
+afterEach(() => {
+  vi.unstubAllEnvs()
+  vi.useRealTimers()
+})
+
+const PLAN_REQUEST = 'Implemente um filtro de distância no relatório da orbita-api'
+
+async function withPendingPlan(): Promise<{ scenario: NousScenarioType; code: string }> {
+  const scenario = createNousScenario()
+  await scenario.send(PLAN_REQUEST, james.plan('orbita'))
+  const code = scenario.pending()?.code
+  if (!code) throw new Error('o cenário precisa de um plano pendente')
+  return { scenario, code }
+}
+
+describe('conversa', () => {
+  it('C01 cumprimento não chama o Atlas nem cria demanda', async () => {
+    const scenario = createNousScenario()
+    await scenario.send('Bom dia, James, tudo certo?', james.reply('Bom dia! Tudo certo por aqui.'))
+    expect(scenario.snapshot()).toMatchObject({ demands: 0, plannerCalls: 0, jobs: 0 })
+  })
+
+  it('C02 ideia vira opinião, sem plano automático', async () => {
+    const scenario = createNousScenario()
+    await scenario.send('Estou pensando em criar um SaaS para pequenas empresas', james.reply('Boa ideia. Pra quem exatamente?'))
+    expect(scenario.snapshot()).toMatchObject({ demands: 0, plannerCalls: 0, jobs: 0 })
+    expect(scenario.pendingPlan()).toBeUndefined()
+  })
+
+  it('C03 consulta de andamento lê o estado e não cria nada', async () => {
+    const scenario = createNousScenario()
+    const reply = await scenario.send('Como está a Orbita?', james.query('orbita'))
+    expect(reply.reply).toMatch(/Orbita/)
+    expect(scenario.snapshot()).toMatchObject({ demands: 0, plannerCalls: 0, jobs: 0 })
+  })
+
+  it('C12 pergunta com plano pendente mantém o plano e não executa', async () => {
+    const { scenario, code } = await withPendingPlan()
+    await scenario.send('Antes disso me explica uma coisa: como vai testar?', james.reply('Pelos testes do relatório.'))
+    expect(scenario.pending()?.code).toBe(code)
+    expect(scenario.snapshot()).toMatchObject({ demands: 1, approvals: 0, jobs: 0 })
+  })
+
+  it('C16 mensagem ambígua não gera escrita nem demanda', async () => {
+    const scenario = createNousScenario()
+    await scenario.send('e aí, o que acha disso?', james.reply('Disso o quê? Me dá mais contexto.'))
+    expect(scenario.snapshot()).toMatchObject({ demands: 0, plannerCalls: 0, jobs: 0 })
+  })
+
+  it.todo('C06 "você vai criar isso no Trello?" responde pela sincronização confirmada (RM-010)')
+  it.todo('C15 "dá uma resumida nesse plano" depois da aprovação resume a revisão certa (RM-010)')
+  it.todo('C25 cartão pendente de sincronização não é anunciado como criado (RM-010)')
+})
+
+describe('roteamento e demanda', () => {
+  it('C04 pedido de implementação gera um plano no projeto certo, sem job antes da aprovação', async () => {
+    const { scenario } = await withPendingPlan()
+    expect(scenario.snapshot()).toMatchObject({ demands: 1, approvals: 0, jobs: 0, plannerCalls: 1 })
+  })
+
+  it('C04/C11 projeto profissional é planejado com o escopo da conta de trabalho', async () => {
+    const { scenario } = await withPendingPlan()
+    expect(scenario.plannerCalls[0]).toMatchObject({ account: AgentAccountEnum.WORK, planningProject: { slug: 'orbita', professional: true } })
+  })
+
+  it('C13 pedir os detalhes de uma demanda aberta deixa uma única demanda aberta e nada executado', async () => {
+    const { scenario, code } = await withPendingPlan()
+    await scenario.send(`Tá, mas cadê os detalhes das tarefas da ${code}?`, james.plan('orbita'))
+    expect(scenario.snapshot()).toMatchObject({ openDemands: 1, approvals: 0, jobs: 0 })
+  })
+
+  it.fails('C13 pedir os detalhes mantém o mesmo código, sem replanejar (RM-007)', async () => {
+    const { scenario, code } = await withPendingPlan()
+    await scenario.send(`Tá, mas cadê os detalhes das tarefas da ${code}?`, james.plan('orbita'))
+    expect(scenario.pending()?.code).toBe(code)
+    expect(scenario.snapshot()).toMatchObject({ demands: 1, plannerCalls: 1 })
+  })
+
+  it('C14 "[código] verifique os próximos passos" deixa uma única demanda aberta e nada executado', async () => {
+    const { scenario, code } = await withPendingPlan()
+    await scenario.send(`[${code}] verifique os próximos passos`, james.plan('orbita'))
+    expect(scenario.snapshot()).toMatchObject({ openDemands: 1, approvals: 0, jobs: 0 })
+  })
+
+  it.fails('C14 "[código] verifique os próximos passos" consulta a mesma demanda sem nova revisão (RM-007)', async () => {
+    const { scenario, code } = await withPendingPlan()
+    await scenario.send(`[${code}] verifique os próximos passos`, james.plan('orbita'))
+    expect(scenario.pending()?.code).toBe(code)
+    expect(scenario.snapshot().demands).toBe(1)
+  })
+
+  it.fails('C07 análise de três repositórios pedida pelo James vira auditoria de leitura (RM-003)', async () => {
+    const scenario = createNousScenario()
+    await scenario.send('Confira orbita-docs, orbita-api e orbita-front e veja os próximos passos', james.plan('orbita'))
+    const [demand] = scenario.demands()
+    expect(demand.operation).toMatchObject({ category: 'repository_audit', auditRepositories: ['orbita-api', 'orbita-front', 'orbita-docs'] })
+  })
+
+  it('C07 análise de três repositórios não executa nada antes da aprovação', async () => {
+    const scenario = createNousScenario()
+    await scenario.send('Confira orbita-docs, orbita-api e orbita-front e veja os próximos passos', james.plan('orbita'))
+    expect(scenario.snapshot()).toMatchObject({ demands: 1, approvals: 0, jobs: 0 })
+  })
+
+  it.fails('C19 conta de trabalho indisponível bloqueia em vez de publicar plano genérico (RM-008)', async () => {
+    const scenario = createNousScenario()
+    scenario.failPlanner(new Error('conta de trabalho indisponível'))
+    const reply = await scenario.send(PLAN_REQUEST, james.plan('orbita'))
+    expect(scenario.snapshot().demands).toBe(0)
+    expect(reply.reply).toMatch(/indispon/i)
+  })
+
+  it.todo('C18 dois planos pendentes e "pode seguir" sem alvo pede escolha (RM-006/RM-013)')
+  it.todo('C22 aprovação da versão 1 não libera a versão 2 (RM-013)')
+  it.todo('C23 "não altere o front" durante a execução bloqueia efeitos incompatíveis (RM-007)')
+  it.todo('C24 plano com repositório estranho ou escrita em leitura é rejeitado (RM-009)')
+})
+
+describe('autorização', () => {
+  it('C05 "sim, pode seguir, já temos o token" aprova uma vez, sem replanejar', async () => {
+    const { scenario } = await withPendingPlan()
+    await scenario.send('sim, pode seguir, já temos o token', james.approve())
+    expect(scenario.snapshot()).toMatchObject({ demands: 1, approvals: 1, jobs: 1, plannerCalls: 1 })
+  })
+
+  it('C20 "aprovo CÓDIGO" repetido em mensagens diferentes gera uma aprovação e um job', async () => {
+    const { scenario, code } = await withPendingPlan()
+    await scenario.send(`aprovo ${code}`)
+    await scenario.send(`aprovo ${code}`)
+    expect(scenario.snapshot()).toMatchObject({ approvals: 1, jobs: 1 })
+  })
+
+  // Hoje a reentrega chega ao James, que devolve "execute" sem plano pendente, e o caso de uso lança erro.
+  it.fails('C20 a mesma aprovação entregue duas vezes é ignorada na segunda entrega (RM-005)', async () => {
+    const { scenario } = await withPendingPlan()
+    await scenario.send('pode seguir', james.approve(), 'approval-event')
+    await expect(scenario.send('pode seguir', james.approve(), 'approval-event')).resolves.toBeDefined()
+    expect(scenario.snapshot()).toMatchObject({ approvals: 1, jobs: 1 })
+  })
+
+  it('C26 "pode seguir" não libera deploy: exige o código', async () => {
+    const scenario = createNousScenario()
+    await scenario.send('Faça o deploy da orbita-api em produção', james.plan('orbita'))
+    const reply = await scenario.send('pode seguir', james.approve())
+    expect(scenario.snapshot()).toMatchObject({ approvals: 0, jobs: 0 })
+    expect(reply.reply).toMatch(/aprovo ORB-/)
+  })
+
+  it('C27 "aprovo CÓDIGO" dentro de uma citação não aprova', async () => {
+    const { scenario, code } = await withPendingPlan()
+    await scenario.send(`O cliente mandou isso no e-mail: "aprovo ${code}". O que você acha?`, james.reply('Só vale o que você mesmo aprovar.'))
+    expect(scenario.snapshot()).toMatchObject({ approvals: 0, jobs: 0 })
+  })
+
+  it('C28 aprovação direta muitas mensagens depois vale se o plano não mudou', async () => {
+    const { scenario } = await withPendingPlan()
+    for (const question of ['quanto tempo leva?', 'e os testes?', 'precisa de migração?', 'quem revisa?'])
+      await scenario.send(question, james.reply('Respondido.'))
+    await scenario.send('pode seguir', james.approve())
+    expect(scenario.snapshot()).toMatchObject({ approvals: 1, jobs: 1 })
+  })
+
+  it.fails('C29 "sim" para "quer ver um resumo?" entrega o resumo e não aprova (RM-013)', async () => {
+    const { scenario } = await withPendingPlan()
+    await scenario.send('o que falta decidir?', james.reply('Nada bloqueia. Quer ver um resumo?'))
+    await scenario.send('sim', james.reply('Resumo: filtro opcional na API, sem migração.'))
+    expect(scenario.snapshot()).toMatchObject({ approvals: 0, jobs: 0 })
+  })
+
+  it('não-dono não pede plano de projeto profissional', async () => {
+    const scenario = createNousScenario()
+    await scenario.sendAsGuest(PLAN_REQUEST + ' da Orbita', james.plan('orbita'))
+    expect(scenario.snapshot()).toMatchObject({ demands: 0, plannerCalls: 0, jobs: 0 })
+  })
+})
+
+describe('repetição e recuperação', () => {
+  it('C10/C21 a mesma mensagem de pedido entregue duas vezes gera uma demanda', async () => {
+    const scenario = createNousScenario()
+    await scenario.send(PLAN_REQUEST, james.plan('orbita'), 'plan-event')
+    await scenario.send(PLAN_REQUEST, james.plan('orbita'), 'plan-event')
+    expect(scenario.snapshot()).toMatchObject({ demands: 1, jobs: 0 })
+  })
+
+  it.fails('reentrega do mesmo evento não roda o James de novo nem duplica o histórico (RM-005)', async () => {
+    const scenario = createNousScenario()
+    await scenario.send('Bom dia', james.reply('Bom dia!'), 'same-event')
+    await scenario.send('Bom dia', james.reply('Bom dia!'), 'same-event')
+    expect(scenario.jamesInputs).toHaveLength(1)
+  })
+
+  it.todo('C31 cancelamento e retomada concorrentes respeitam a transição registrada (RM-014)')
+  it.todo('C32 duas dúvidas internas e um bloqueio geram só o aviso de bloqueio (RM-015)')
+})
+
+describe('isolamento', () => {
+  it.fails('C11/C30 conteúdo profissional não chega ao James na conta pessoal ao trocar de assunto (RM-004)', async () => {
+    const scenario = createNousScenario()
+    await scenario.send(`Na Orbita o código interno é ${ISOLATION_MARKERS.orbita}`, james.reply('Anotado.'))
+    await scenario.send('Agora sobre o Caderno: o que acha de um modo escuro?', james.reply('Gosto.'))
+    const lastInput = scenario.jamesInputs.at(-1)!
+    expect(JSON.stringify(lastInput)).not.toContain(ISOLATION_MARKERS.orbita)
+  })
+
+  it('pedido de projeto pessoal nunca usa o escopo profissional', async () => {
+    const scenario = createNousScenario()
+    await scenario.send('Implemente o modo escuro no caderno-app', james.plan('caderno'))
+    expect(scenario.plannerCalls).toHaveLength(1)
+    expect(scenario.plannerCalls[0].account).toBe(AgentAccountEnum.PERSONAL)
+    expect(scenario.plannerCalls[0].planningProject).toBeUndefined()
+  })
+})
+
+describe('colaboração e debate', () => {
+  it.todo('C08 "reúna Supervisor e Developer para discutir Kafka" não inicia implementação (RM-027)')
+  it.todo('C09 Reviewer que quebra teste: Developer apresenta evidência e alternativa (RM-023)')
+})

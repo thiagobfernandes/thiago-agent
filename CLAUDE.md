@@ -81,6 +81,7 @@ As regras em `.claude/rules/` são carregadas automaticamente e prevalecem sobre
 - `npm run build` / `npm test` / `npm run lint` / `npm run format`
 - `npm run skills:check` — confere as skills dos agentes contra o lock (`-- --update` regrava os hashes depois de revisar)
 - `npm run agents:eval` — compara os agentes com e sem as capacidades no modelo real (gasta tokens; `EVAL_REPEATS=3` repete; resultado em `storage/evals/`)
+- `npm run agents:eval:james` — acerto de intenção do James no dataset sintético `evals/datasets/james-intents.v1.json` (gasta tokens; teto `EVAL_MAX_USD`, padrão 2). Cenários offline de conversa e aprovação: `test/scenarios/` (ver `docs/nous/cenarios.md`)
 - `npm run library:sync` — baixa de novo as fontes dos especialistas (`library/`)
 - `./scripts/restart.sh` — compila e (re)inicia o app no pm2 em segundo plano (logs em `storage/logs/`)
 - `npx pm2 logs thiago-agent` / `npx pm2 status` — acompanhar o app rodando pelo pm2
