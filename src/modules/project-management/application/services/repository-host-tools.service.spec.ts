@@ -11,7 +11,7 @@ function buildProject(repositoryHost?: Record<string, unknown>, repositories?: s
     {
       name: 'Orbita',
       slug: 'orbita',
-      taskPrefix: 'KRO',
+      taskPrefix: 'ORB',
       category: ProjectCategoryEnum.PROFESSIONAL,
       account: 'work',
       ...(repositories ? { repositories } : {}),

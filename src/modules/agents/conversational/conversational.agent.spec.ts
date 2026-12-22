@@ -52,11 +52,11 @@ describe('ConversationalAgent', () => {
   it('should list the registered projects in the prompt when the owner has projects', async () => {
     const { run, conversationalAgent } = buildConversationalAgent({ action: ConversationActionEnum.REPLY, reply: 'Bora!' })
 
-    await conversationalAgent.execute({ message: 'como tá a orbita?', history: [], projects: ['Orbita (KRO)', 'Contexty (CTX)'] })
+    await conversationalAgent.execute({ message: 'como tá a orbita?', history: [], projects: ['Orbita (ORB)', 'Contexty (CTX)'] })
 
     expect(run).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ prompt: expect.stringContaining('Projetos cadastrados:\n- Orbita (KRO)\n- Contexty (CTX)') }),
+      expect.objectContaining({ prompt: expect.stringContaining('Projetos cadastrados:\n- Orbita (ORB)\n- Contexty (CTX)') }),
     )
   })
 
