@@ -54,6 +54,7 @@ export enum LogEventEnum {
   PROJECT_TASK_TRANSITION_IGNORED = 'project.task.transition_ignored',
   PROJECT_TRACKING_FAILED = 'project.tracking.failed',
   PROJECT_DEMAND_PLANNED = 'project.demand.planned',
+  PROJECT_PLANNING_FALLBACK = 'project.planning.fallback',
   PROJECT_DEMAND_APPROVED = 'project.demand.approved',
   PROJECT_BUDGET_EXCEEDED = 'project.budget.exceeded',
   PROJECT_REPORT_FAILED = 'project.report.failed',

@@ -7,6 +7,7 @@ export type OperationalRecord = {
   cardOnly?: boolean
   fetch: boolean
   auditRepositories?: string[]
+  complexity?: 'low' | 'medium' | 'high'
   approval?: { digest: string; owner: string; at: string; boardId?: string; cardId?: string }
 }
 

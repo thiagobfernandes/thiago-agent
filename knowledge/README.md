@@ -2,12 +2,13 @@
 
 Conhecimentos em Markdown que os agentes da plataforma compartilham. O módulo `src/modules/knowledge` localiza e lê os arquivos; cada agente declara o que usa no campo `knowledge` da sua definição.
 
-| Pasta | Conteúdo |
-|---|---|
-| `global/` | Segurança, informação confiável (contra alucinação), comportamento e comunicação |
-| `engineering/` | Arquitetura, SOLID, testes, código confiável e documentação de bibliotecas |
+| Pasta                 | Conteúdo                                                                                                                    |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `global/`             | Segurança, informação confiável (contra alucinação), comportamento e comunicação                                            |
+| `engineering/`        | Arquitetura, SOLID, testes, código confiável e documentação de bibliotecas                                                  |
 | `project-management/` | Planejamento, decomposição, critérios de aceite, priorização, riscos, delegação, Kanban e colaboração entre agentes (Atlas) |
-| `skills/` | Roteiros passo a passo, um `SKILL.md` por pasta |
+| `conversational/`     | Personalidade do James (jeito de ser e de falar), separada das regras de decisão do prompt                                  |
+| `skills/`             | Roteiros passo a passo, um `SKILL.md` por pasta                                                                             |
 
 ## Identificadores
 

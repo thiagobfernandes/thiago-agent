@@ -2,7 +2,7 @@ import { redactSecretText } from '../../application/secret-text.redactor.js'
 import { repositoryAudit } from './repository-audit.tool.js'
 import { Operation } from '../domain/operation-policy.js'
 import { applyPolicy } from '../application/services/policy-engine.js'
-import { routeAccount } from '../application/services/account-router.js'
+import { routeAccount, routePlanningAccount } from '../application/services/account-router.js'
 import path from 'node:path'
 import { createSdkMcpServer, ModelUsage, Options, SDKAssistantMessage, SDKMessage, SDKResultMessage, tool } from '@anthropic-ai/claude-agent-sdk'
 import { Injectable } from '@nestjs/common'
@@ -84,7 +84,9 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
       if (audit?.fetch && repositories.some((repository) => !verified.has(repository))) throw Error('Faltam evidências do fetch dos repositórios autorizados')
       return result
     }
-    const { account, model: claudeModel } = routeAccount(definition.role, projectScope.policy, this.environment, definition.economyModel, definition.model)
+    const { account, model: claudeModel } = projectScope.planningProject
+      ? routePlanningAccount(definition.role, projectScope.planningProject, this.environment, definition.economyModel, definition.model)
+      : routeAccount(definition.role, projectScope.policy, this.environment, definition.economyModel, definition.model)
     if (input.account && input.account !== account) throw Error('Conta solicitada fora do escopo autorizado')
     input = { ...input, account }
     if (projectScope.policy?.confidential && definition.role === 'finalizer') throw Error('Entrega confidencial exige resumo local')

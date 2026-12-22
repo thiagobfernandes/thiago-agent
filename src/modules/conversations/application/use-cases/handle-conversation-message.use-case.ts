@@ -218,7 +218,8 @@ function mapConversationTurn(conversationMessageEntity: ConversationMessageEntit
 }
 
 // A decisão do modelo sozinha não autoriza o efeito. Uma ressalva depois do aceite exige outra rodada.
-// A aprovação curta vale enquanto o plano ainda está entre as últimas mensagens; um "sim" antigo não aprova um plano esquecido.
+// Só a recuperação de planos legados (sem demanda no Atlas) exige o plano entre as últimas mensagens. No fluxo do Atlas, o "sim"
+// aprova a versão pendente a qualquer momento, e o Atlas recusa se ela tiver mudado.
 const PLAN_VIEW_WINDOW = 6
 
 function isPlanStillInView(recentMessages: ConversationMessageEntity[], pendingPlan?: string): boolean {

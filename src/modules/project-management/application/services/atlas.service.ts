@@ -5,15 +5,19 @@ import { AgentRoleEnum } from '../../../../shared/agent-kit/domain/agent-role.en
 import { AgentAccountEnum } from '../../../../shared/agent-kit/domain/agent-account.enum.js'
 import { classifyRequest, policies, Operation } from '../../../../shared/agent-kit/domain/operation-policy.js'
 import { createHash } from 'node:crypto'
-import { Injectable, OnModuleInit } from '@nestjs/common'
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common'
 import { OutboxService } from '../../../../shared/outbox/index.js'
 import { UnitOfWorkPort } from '../../../../shared/application/ports/unit-of-work.port.js'
 import { redactSecretText } from '../../../../shared/application/secret-text.redactor.js'
 import { createEnvironment } from '../../../../shared/infrastructure/configuration/environment.configuration.js'
+import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
+import { LogEventEnum } from '../../../../shared/observability/logger/log-event.enum.js'
 import { AgentMentionSubscriptionService, AgentMessageRepositoryPort } from '../../../agent-communication/index.js'
 import { ProjectIntentEnum, ProjectManagerAgent, ProjectManagerModeEnum as Mode } from '../../../agents/index.js'
 import type { BoardCardType } from '../../domain/types/project-board.type.js'
 import type { ProjectEntity } from '../../domain/entities/project.entity.js'
+import type { ProjectTaskEntity } from '../../domain/entities/project-task.entity.js'
+import { ProjectCategoryEnum } from '../../domain/enums/project-category.enum.js'
 import { ProjectTaskStatusEnum as Status } from '../../domain/enums/project-task-status.enum.js'
 import { TaskActivityTypeEnum } from '../../domain/enums/task-activity-type.enum.js'
 import { ProjectBoardPort } from '../../domain/ports/project-board.port.js'
@@ -22,7 +26,7 @@ import { ProjectTaskRepositoryPort } from '../../domain/ports/project-task.repos
 import { TaskActivityRepositoryPort } from '../../domain/ports/task-activity.repository.port.js'
 import { ProjectManagementEnvironmentSchema } from '../../infrastructure/project-management-environment.schema.js'
 import { ProjectExecutionService } from './project-execution.service.js'
-import { buildPlan, describeTask, validatePlan } from './project-plan.builder.js'
+import { buildPlan, describeTask, describeTaskForOwner, validatePlan } from './project-plan.builder.js'
 import { findMentionedProjects, toProjectSnapshot, toTaskSnapshots } from './project-snapshot.builder.js'
 import { ProjectTaskTrackerService } from './project-task-tracker.service.js'
 import { kanbanReport } from './kanban-report.builder.js'
@@ -51,6 +55,9 @@ const software =
   /\b(?:c[oó]digo|scripts?|skills?|rules?|agent-workspace|endpoints?|bug|funcionalidade|migrations?|backend|frontend|testes? automatizados|fluxo do trello)\b/i
 const adjustment = /\b(?:mas|ajust[ae]|mud[ae]|troc[ae]|inclu[ai]|acrescent[ae]|prefiro|em vez|sim|verifique|dentro|use|utilize|tamb[eé]m)\b/i
 const qualifiedApproval = /^(?:sim|ok|fechado|pode seguir)[,\s]+mas\b/i
+const cancelCommand =
+  /^(?:cancel[ae]r?|descart[ae]r?|arquiv[ae]r?)\s+(?:as? |os? )?(?:demandas? |tarefas? )?((?:[A-Z][A-Z0-9]{1,5}-\d{3,}(?:\s*,\s*|\s+e\s+|\s+)?)+)[.!]*$/i
+const DEMAND_CODE = /\b[A-Z][A-Z0-9]{1,5}-\d{3,}\b/g
 const historyQuery = /\b(?:hist[oó]rico|conversas?|mensagens?)\b.*\b([a-z][a-z0-9]{1,5}-\d{3,})\b/i
 const command = /^@?atlas(?:[,:\s]+|$)/i
 // Aspas e pontuação aparecem quando o dono copia o código da própria mensagem do Atlas.
@@ -64,6 +71,7 @@ const statusQuery =
 
 @Injectable()
 export class AtlasService implements OnModuleInit {
+  private readonly logger = new Logger(AtlasService.name)
   private readonly config = createEnvironment(ProjectManagementEnvironmentSchema)
   constructor(
     private readonly unit: UnitOfWorkPort,
@@ -159,6 +167,34 @@ export class AtlasService implements OnModuleInit {
     return this.executions.resume(task)
   }
 
+  private async cancelDemands(codes: string[]): Promise<string> {
+    const lines: string[] = []
+    for (const code of codes) lines.push(await this.cancelDemand(code))
+    return lines.join('\n')
+  }
+
+  // Só demanda parada: o que está em desenvolvimento, revisão ou documentação termina antes, para não deixar efeito pela metade.
+  private async cancelDemand(code: string): Promise<string> {
+    const project = (await this.projects.findAllActive()).find((activeProject) => activeProject.taskPrefix.toUpperCase() === code.split('-')[0])
+    if (!project) return code + ': não achei projeto ativo com esse código.'
+    const [[root]] = await this.tasks.findMany({ filter: { projectId: project.id, code } })
+    if (!root || root.projectId !== project.id || root.code !== code) return code + ': não encontrei.'
+    if (!root.isDemandRoot) return code + ': é parte de outra demanda. Cancele pelo código da principal.'
+    return this.unit.run(async () => {
+      const demand = await this.tasks.lockDemand(root.id)
+      const open = demand.filter((task) => !task.isClosed)
+      if (!open.length) return code + ': já estava encerrada.'
+      if (open.some((task) => !CANCELABLE_STATUSES.includes(task.status) || (task.status === Status.TODO && task.executionTaskIds.length)))
+        return code + ': está em execução agora. Espere terminar ou bloquear para cancelar.'
+      for (const task of open) {
+        task.moveTo(Status.CANCELED)
+        await this.tasks.save(task)
+        await this.tracker.recordActivity(task, TaskActivityTypeEnum.STATUS_CHANGED, 'project_manager', 'Demanda cancelada pelo proprietário')
+      }
+      return code + ': cancelada.'
+    })
+  }
+
   private async history(project: ProjectEntity, code: string) {
     const [[task]] = await this.tasks.findMany({ filter: { projectId: project.id, code } })
     if (!task || task.projectId !== project.id || task.code !== code) return 'Não encontrei essa tarefa no projeto.'
@@ -189,17 +225,22 @@ export class AtlasService implements OnModuleInit {
     const shortcut = !directCode && pending && turn?.approval
     const historyCode = historyQuery.exec(request)?.[1].toUpperCase()
     const resumeCode = resumeCommand.exec(request)?.[1].toUpperCase()
+    const cancelCodes =
+      cancelCommand
+        .exec(request)?.[1]
+        .toUpperCase()
+        .match(/[A-Z][A-Z0-9]{1,5}-\d{3,}/g) ?? []
     const automatic = /fluxo.*autom[aá]tico|autom[aá]tico.*trello|trello.*autom[aá]tico/i.test(request) && request.endsWith('?')
     const boardQuery = automatic || (/trello/i.test(request) && /configurad|vinculad|ativad|habilitad|conectad/i.test(request) && !planning.test(request))
     if (!directCode && /^(?:aprovo|aprovar|aprovado)\b.*\b[A-Z][A-Z0-9]{1,5}-\d{3,}\b/is.test(request))
       return 'Nenhum plano foi aprovado. Para confirmar, envie só “aprovo” e o código da tarefa principal.'
     if (!this.enabled || !ownerMessageId)
-      return routed || explicit || directCode || historyCode || resumeCode || pending
+      return routed || explicit || directCode || historyCode || resumeCode || cancelCodes.length || pending
         ? 'Gestão de projetos disponível somente para o proprietário autorizado.'
         : undefined
     if (resumeCode && !directCode) return this.resume(resumeCode)
+    if (cancelCodes.length) return this.cancelDemands(cancelCodes)
     if (shortcut && !pending.code) return 'Ainda falta definir o plano. Nenhuma execução foi liberada.'
-    if (shortcut && !turn.immediate) return 'Pra confirmar esse plano, envie “aprovo ' + pending.code + '”.'
     const code = directCode ?? (shortcut ? pending.code : undefined)
     if (!explicit && !routed && !code && !historyCode && !pending && !turn?.development) return
     const cancel = Boolean(pending) && cancelPlan.test(request)
@@ -302,8 +343,48 @@ export class AtlasService implements OnModuleInit {
     }
     if (!plan && !resume && statusQuery.test(request) && !/trello/i.test(request)) return this.report(project, request)
     if (!plan && !resume && pending && !explicit) return
+    const referenced = !resume && plan ? await this.findReferencedDemand(project, request) : undefined
+    if (referenced) return this.continueDemand(project, referenced, request, ownerMessageId, requesterId, turn)
     return this.ask(project, request, ownerMessageId, requesterId, Boolean(plan || resume), undefined, undefined, turn, resume ? pending.rootId : undefined)
   }
+  // Projeto profissional planeja na conta de trabalho. Se ela não responder (sem configuração, limite), o plano local segura a demanda.
+  private async planOnWorkAccount<Output>(project: ProjectEntity, runPlanner: () => Promise<Output>, localOutput: () => Output): Promise<Output> {
+    try {
+      return await CorrelationContext.run({ planningProject: { slug: project.slug, professional: true } }, runPlanner)
+    } catch (error) {
+      this.logger.warn({ event: LogEventEnum.PROJECT_PLANNING_FALLBACK, message: 'professional planning fell back to the local plan', error })
+      return localOutput()
+    }
+  }
+
+  // Mensagem que cita uma demanda que ainda não terminou é sobre ela, não um pedido novo.
+  private async findReferencedDemand(project: ProjectEntity, request: string): Promise<ProjectTaskEntity | undefined> {
+    const codes = [...new Set(request.match(DEMAND_CODE) ?? [])].filter((code) => code.startsWith(project.taskPrefix.toUpperCase() + '-'))
+    if (codes.length !== 1) return undefined
+    const [[root]] = await this.tasks.findMany({ filter: { projectId: project.id, code: codes[0] } })
+    return root?.isDemandRoot && root.projectId === project.id && !root.isClosed ? root : undefined
+  }
+
+  private async continueDemand(
+    project: ProjectEntity,
+    root: ProjectTaskEntity,
+    request: string,
+    ownerMessageId: string,
+    requesterId: string,
+    turn?: AtlasTurn,
+  ): Promise<string> {
+    if (root.status === Status.AWAITING_APPROVAL && !root.externalReferences.trello) {
+      const demand = await this.tasks.findManyByDemand(root.id)
+      const original = demand.map((task) => describeTask(task, demand)).join('\n\n')
+      return this.ask(project, original + '\nComplemento do proprietário: ' + request, ownerMessageId, requesterId, true, undefined, undefined, turn, root.id)
+    }
+    if (root.status === Status.BLOCKED)
+      return (
+        root.code + ' está parada. Se quiser que eu continue de onde parou, manda “retoma ' + root.code + '”; se não precisa mais, “cancela ' + root.code + '”.'
+      )
+    return root.code + ' ainda está em andamento, então não abri outra demanda. Quando ela terminar, me fala o que mais precisa que eu monto o próximo plano.'
+  }
+
   private async discardPending(rootId: string, projectId: string) {
     const prior = await this.tasks.lockDemand(rootId)
     if (!prior.length || prior.some((t) => t.projectId !== projectId || t.status !== Status.AWAITING_APPROVAL || t.externalReferences.trello)) return false
@@ -358,7 +439,8 @@ export class AtlasService implements OnModuleInit {
     replaces?: string,
   ) {
     const tasks = await this.tasks.findManyByProject(project.id)
-    const record = TaskManager.identify(project, request, card?.id)
+    const development = Boolean(turn?.development || software.test(request) || internalScope.test(request))
+    const record = TaskManager.identify(project, request, card?.id, development)
     const duplicate = (items: typeof tasks) => {
       const found = plan && !replaces && TaskManager.duplicate(items, record)
       if (!found) return
@@ -366,33 +448,46 @@ export class AtlasService implements OnModuleInit {
       if (found.status === Status.AWAITING_APPROVAL) {
         turn?.change({ request, projectId: project.id, code: found.code, rootId: found.id })
         return [
-          'Plano existente',
-          ...items.filter((t) => t.demandId === found.id).map((t) => describeTask(t, items)),
-          'Para autorizar, envie “aprovo ' + found.code + '”.',
+          'Esse pedido já tem plano esperando sua aprovação:',
+          ...items.filter((t) => t.demandId === found.id).map((t) => describeTaskForOwner(t, items)),
+          buildApprovalHint(found.code, Boolean(turn) && !found.operation?.specific),
         ].join('\n\n')
       }
-      return 'Demanda já registrada · ' + found.code + ' · ' + found.status
+      return 'Esse pedido já está registrado como ' + found.code + '. Pergunta o andamento que eu te conto.'
     }
     const prior = duplicate(tasks)
     if (prior) return prior
     if (record.sensitive && !plan) return this.report(project, request)
     const reuse = turn?.legacyApproval && !record.specific && !card && !ownerDeliveryKey
+    const professional = isProfessional(project)
+    const localOutput = () => ({
+      projectSlug: project.slug,
+      tasks: [TaskManager.localPlan(request, record)],
+      questions: undefined,
+      risks: undefined,
+      reply: '',
+      complexity: undefined,
+    })
+    const runPlanner = async () =>
+      (
+        await this.agent.execute(
+          {
+            mode: plan ? Mode.PLAN : Mode.ANSWER,
+            request,
+            projects: [toProjectSnapshot(project)],
+            tasks: toTaskSnapshots(tasks.slice(-40)),
+            recentActivities: [],
+            tools: card || ownerDeliveryKey ? [] : [...trelloTools(this.board, project), ...this.gateway.tools(project, AgentRoleEnum.PROJECT_MANAGER)],
+          },
+          { account: professional ? AgentAccountEnum.WORK : AgentAccountEnum.PERSONAL },
+        )
+      ).output
     const output =
-      record.sensitive || reuse || record.cardOnly || record.category === Operation.Audit
-        ? { projectSlug: project.slug, tasks: [TaskManager.localPlan(request, record)], questions: undefined, risks: undefined, reply: '' }
-        : (
-            await this.agent.execute(
-              {
-                mode: plan ? Mode.PLAN : Mode.ANSWER,
-                request,
-                projects: [toProjectSnapshot(project)],
-                tasks: toTaskSnapshots(tasks.slice(-40)),
-                recentActivities: [],
-                tools: card || ownerDeliveryKey ? [] : [...trelloTools(this.board, project), ...this.gateway.tools(project, AgentRoleEnum.PROJECT_MANAGER)],
-              },
-              { account: AgentAccountEnum.PERSONAL },
-            )
-          ).output
+      (record.sensitive && !professional) || reuse || record.cardOnly || record.category === Operation.Audit
+        ? localOutput()
+        : professional
+          ? await this.planOnWorkAccount(project, runPlanner, localOutput)
+          : await runPlanner()
     if (ownerDeliveryKey && output.questions?.length) {
       await this.outbox.enqueue({
         target: 'owner',
@@ -411,6 +506,7 @@ export class AtlasService implements OnModuleInit {
     const proposals = (output.tasks ?? []).map((task, index) => (card && index === 0 ? { ...task, dueAt: card.due } : task))
     if (redactSecretText(JSON.stringify(proposals)) !== JSON.stringify(proposals))
       return 'O plano contém dados sensíveis. Remova as credenciais da demanda antes de planejar.'
+    record.complexity = output.complexity
     if (output.projectSlug !== project.slug || !validatePlan(project, proposals))
       return 'O plano tem dependências, critérios ou responsáveis inválidos. Preciso revisar antes de pedir aprovação.'
     return this.unit.run(async () => {
@@ -441,14 +537,11 @@ export class AtlasService implements OnModuleInit {
       turn?.change({ request, projectId: project.id, code: demand[0].code, rootId: demand[0].id })
       const reply = redactSecretText(
         [
-          '*Atlas · ' + project.name + '*',
-          ...(card ? ['Cartão ' + card.id + ' · A aprovação usará este cartão e o plano abaixo.'] : []),
-          ...demand.map((t) => describeTask(t, demand)),
-          ...(output.risks ?? []).map((r) => 'Risco — ' + r),
-          (turn && !record.specific ? 'Se estiver certo, manda “pode seguir” agora. ' : '') +
-            'Para autorizar o plano inteiro, envie “aprovo ' +
-            demand[0].code +
-            '”.',
+          'Plano pro ' + project.name + ':',
+          ...(card ? ['Vem do cartão ' + card.id + ' do Trello.'] : []),
+          ...demand.map((t) => describeTaskForOwner(t, demand)),
+          ...(output.risks?.length ? ['Riscos: ' + output.risks.join('; ')] : []),
+          buildApprovalHint(demand[0].code, Boolean(turn) && !record.specific),
         ].join('\n\n'),
       )
       if (ownerDeliveryKey) {
@@ -519,4 +612,14 @@ export class AtlasService implements OnModuleInit {
     ]
     return redactSecretText(summary.join('\n')).slice(0, 3500)
   }
+}
+
+function buildApprovalHint(code: string, shortApproval: boolean): string {
+  return shortApproval ? 'Se estiver certo, é só falar “pode seguir”.' : 'Essa precisa de autorização explícita: envie “aprovo ' + code + '”.'
+}
+
+const CANCELABLE_STATUSES: readonly Status[] = [Status.BACKLOG, Status.PLANNING, Status.AWAITING_APPROVAL, Status.TODO, Status.BLOCKED]
+
+function isProfessional(project: ProjectEntity): boolean {
+  return project.category === ProjectCategoryEnum.PROFESSIONAL && project.account === AgentAccountEnum.WORK
 }

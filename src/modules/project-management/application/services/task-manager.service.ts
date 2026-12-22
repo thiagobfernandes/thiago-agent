@@ -7,6 +7,8 @@ import type { ProjectEntity } from '../../domain/entities/project.entity.js'
 import type { OperationalRecord, ProjectTaskEntity } from '../../domain/entities/project-task.entity.js'
 import { ProjectCategoryEnum } from '../../domain/enums/project-category.enum.js'
 
+const ANALYSIS_REQUEST = /\b(?:verifiqu|verific|confir|analis|olh[ae]|vej[ae]|investig|levant|cheq|chec|avali|entend|diagnostiq|mapei|explor)\w*\b/
+
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
 export class TaskManager {
@@ -14,9 +16,15 @@ export class TaskManager {
     return project.category === ProjectCategoryEnum.PROFESSIONAL || project.settings.confidential === true
   }
 
-  static identify(project: ProjectEntity, request: string, cardId?: string): OperationalRecord {
+  // Pedido de análise que a regex não reconhece vira auditoria (só leitura), a não ser que o James tenha dito que é desenvolvimento:
+  // cair sempre na operação mais permissiva liberava escrita para "verifique os próximos passos".
+  static identify(project: ProjectEntity, request: string, cardId?: string, development = false): OperationalRecord {
     const classified = classifyRequest(request)
-    const category = policies[classified].card ? classified : Operation.Development
+    const category = policies[classified].card
+      ? classified
+      : !development && ANALYSIS_REQUEST.test(normalizeForMatch(request))
+        ? Operation.Audit
+        : Operation.Development
     const named = project.repositories.filter((repo) => containsWord(normalizeForMatch(request), normalizeForMatch(repo)))
     const auditRepositories = category === Operation.Audit ? (named.length ? named : project.repositories) : []
     const cardOnly =
@@ -27,7 +35,7 @@ export class TaskManager {
       category,
       cardOnly,
       auditRepositories,
-      fingerprint: digest([project.id, cardId, request.trim().normalize('NFC').replace(/\r\n/g, '\n')]),
+      fingerprint: digest([project.id, cardId, normalizeForFingerprint(request)]),
       sensitive: this.sensitive(project),
       specific: requiresSpecificApproval(request),
       fetch: category === Operation.Audit && /\bgit fetch\b/i.test(request) && !/\b(?:sem|nao|não|evite)\b[^.\n]*\bfetch\b/i.test(request),
@@ -108,11 +116,12 @@ export class TaskManager {
       op.fetch,
       op.auditRepositories,
       op.cardOnly,
+      ...(op.complexity ? [op.complexity] : []),
     ])
   }
 
   static authorize(project: ProjectEntity, task: ProjectTaskEntity, owner: string) {
-    const op = task.operation ?? this.identify(project, [task.title, task.description].join('\n'))
+    const op = task.operation ?? this.identify(project, [task.title, task.description].join('\n'), undefined, true)
     if (!owner.trim() || task.projectId !== project.id || !project.isActive || !task.assignedAgent || !project.availableAgents.includes(task.assignedAgent))
       throw Error('Aprovação fora do projeto')
     task.setOperation({
@@ -153,7 +162,7 @@ export class TaskManager {
       slug: project.slug,
       repositories: project.repositories,
       auditRepositories: op.auditRepositories,
-      complexity: rules.complexity,
+      complexity: op.complexity ?? rules.complexity,
       fetch: op.fetch,
     }
   }
@@ -170,4 +179,11 @@ function buildLocalPlanTitle(request: string): string {
       ?.trim() ?? ''
   if (firstSentence.length <= LOCAL_PLAN_TITLE_LIMIT) return firstSentence
   return firstSentence.slice(0, LOCAL_PLAN_TITLE_LIMIT - 1).trimEnd() + '…'
+}
+
+// Pedido repetido com outra pontuação, acento ou caixa é o mesmo pedido.
+function normalizeForFingerprint(request: string): string {
+  return normalizeForMatch(request)
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
 }

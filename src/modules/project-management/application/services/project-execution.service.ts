@@ -169,7 +169,7 @@ export class ProjectExecutionService {
         if (!saved || saved.status !== Status.TODO || saved.executionTaskIds.at(-1) !== executionId) throw Error('Execução legada requer reconciliação')
         if (!saved.operation) {
           if (!(await this.tracker.legacyApproval(saved))) throw Error('Falta evidência da aprovação original')
-          const op = TaskManager.identify(project, describeTask(saved, demand))
+          const op = TaskManager.identify(project, describeTask(saved, demand), undefined, true)
           if (op.specific || op.fetch) throw Error('Operação legada requer aprovação específica')
           saved.setOperation(op)
           TaskManager.authorize(project, saved, 'legacy-owner')

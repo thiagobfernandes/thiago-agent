@@ -5,6 +5,7 @@ import { ConversationMessageEntity } from '../../../conversations/domain/entitie
 import { ConversationOrmEntity } from '../../../conversations/infrastructure/persistence/conversation.orm-entity.js'
 import { createHmac } from 'node:crypto'
 import { AgentAccountEnum } from '../../../../shared/agent-kit/domain/agent-account.enum.js'
+import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
 import { AgentRoleEnum } from '../../../../shared/agent-kit/domain/agent-role.enum.js'
 import { OutboxHandlerRegistry, OutboxMessageEntity } from '../../../../shared/outbox/index.js'
 import { AgentMentionSubscriptionService } from '../../../agent-communication/index.js'
@@ -367,6 +368,50 @@ it('resumes the same execution of a blocked task when the owner asks, without cr
   expect(create.execute).toHaveBeenCalledTimes(1)
 })
 
+it('cancels stopped demands on an owner command and refuses one that is running', async () => {
+  const { atlas, rows, executions } = setup()
+  await atlas.handle('Atlas planeje login Contexty', 'plan', 'owner')
+  await atlas.handle('aprovo CTX-001', 'approval', 'owner')
+  const [first] = [...rows.values()]
+  await executions.record({ executionTaskId: first.executionTaskIds[0], stage: Stage.PLANNED })
+  expect(first.status).toBe(Status.IN_DEVELOPMENT)
+
+  expect(await atlas.handle('cancela CTX-001', undefined, 'outra-pessoa')).toContain('somente para o proprietário')
+  expect(await atlas.handle('cancela CTX-001', 'cancel', 'owner')).toBe('CTX-001: está em execução agora. Espere terminar ou bloquear para cancelar.')
+
+  await executions.record({ executionTaskId: first.executionTaskIds[0], stage: Stage.FAILED, failureReason: 'Falha' }, 'owner')
+  expect(await atlas.handle('cancela CTX-001 e CTX-404', 'cancel2', 'owner')).toBe('CTX-001: cancelada.\nCTX-404: não encontrei.')
+  expect(first.status).toBe(Status.CANCELED)
+})
+
+it('treats a message that cites an open demand as part of it instead of opening another one', async () => {
+  const { atlas, rows, executions, agent } = setup()
+  await atlas.handle('Atlas planeje login Contexty', 'plan', 'owner')
+  await atlas.handle('aprovo CTX-001', 'approval', 'owner')
+  const [first] = [...rows.values()]
+  await executions.record({ executionTaskId: first.executionTaskIds[0], stage: Stage.PLANNED })
+  const before = rows.size
+
+  expect(await atlas.handle('[CTX-001] verifique os próximos passos', 'm1', 'owner', routedPlan)).toContain('CTX-001 ainda está em andamento')
+
+  await executions.record({ executionTaskId: first.executionTaskIds[0], stage: Stage.FAILED, failureReason: 'Falha' }, 'owner')
+  expect(await atlas.handle('tá mas cadê os detalhes da CTX-001?', 'm2', 'owner', routedPlan)).toContain('“retoma CTX-001”')
+  expect(rows.size).toBe(before)
+  expect(agent.execute).toHaveBeenCalledTimes(1)
+})
+
+it('revises the plan still waiting for approval when a message cites it', async () => {
+  const { atlas, rows, agent } = setup()
+  await atlas.handle('Atlas planeje login Contexty', 'plan', 'owner')
+  const [original] = [...rows.values()]
+
+  expect(await atlas.handle('CTX-001 inclui o logout também', 'm1', 'owner', routedPlan)).toContain('Plano pro Contexty')
+
+  expect(agent.execute).toHaveBeenCalledTimes(2)
+  expect(JSON.stringify(agent.execute.mock.calls[1])).toContain('Complemento do proprietário: CTX-001 inclui o logout também')
+  expect(original.status).toBe(Status.CANCELED)
+})
+
 it('refuses to resume a task that is not blocked or comes from someone other than the owner', async () => {
   const { atlas, requeue } = setup()
   await atlas.handle('Atlas planeje login Contexty', 'plan', 'owner')
@@ -679,15 +724,16 @@ it('should approve the pending plan when James routes to the project but flags t
   expect((await send('manda bala nisso aí')).reply).toContain('CTX-001 aprovado')
 })
 
-it('should ask for the plan code when the short approval comes long after the plan', async () => {
-  const { atlas } = setup()
+it('should approve the unchanged pending plan with a short yes even when it comes long after the plan', async () => {
+  const { atlas, create } = setup()
   const { send, james } = ownerChat(atlas)
   await send('Crie login no Contexty')
   for (const message of ['oi', 'tudo bem?', 'e aí']) {
     james.execute.mockResolvedValueOnce({ output: { action: ConversationActionEnum.REPLY, reply: 'oi!' } } as never)
     await send(message)
   }
-  expect((await send('pode seguir')).reply).toContain('aprovo CTX-001')
+  expect((await send('pode seguir')).reply).toContain('aprovado')
+  expect(create.execute).toHaveBeenCalledTimes(1)
 })
 
 it('should replace a proposal without approving its earlier version on a qualified yes', async () => {
@@ -828,10 +874,10 @@ it('should keep an internal request in the configured project and revoke an aban
 it('reuses a persisted approval and rejects a workspace change', async () => {
   const { atlas, agent, project, rows, create } = setup()
   await atlas.handle('Corrija o login Contexty', 'msg1', 'owner', routedPlan)
-  expect(await atlas.handle('Corrija o login Contexty', 'msg2', 'owner', routedPlan)).toContain('Plano existente')
+  expect(await atlas.handle('Corrija o login Contexty', 'msg2', 'owner', routedPlan)).toContain('já tem plano esperando sua aprovação')
   expect(agent.execute).toHaveBeenCalledTimes(1)
   await atlas.handle('aprovo CTX-001', 'approval', 'owner')
-  expect(await atlas.handle('Corrija o login Contexty', 'msg3', 'owner', routedPlan)).toContain('já registrada')
+  expect(await atlas.handle('Corrija o login Contexty', 'msg3', 'owner', routedPlan)).toContain('já está registrado como CTX-001')
   expect(create.execute).toHaveBeenCalledTimes(1)
   const restored = ProjectTaskOrmEntity.fromModel([...rows.values()][0]).toModel()
   expect(TaskManager.policy(project, restored).approved).toBe(true)
@@ -953,6 +999,23 @@ it('plans a confidential audit locally, confirms once, and shows the full owner 
     }),
   )
   expect(await executions.confirmCard(task.executionTaskIds[0])).toBe(task.externalReferences.trello?.cardId)
+})
+
+it('plans a professional development on the work account and falls back to the local plan when it is unavailable', async () => {
+  const { atlas, agent, project } = setup()
+  project.redefine({ ...project.toProps(), category: ProjectCategoryEnum.PROFESSIONAL, account: AgentAccountEnum.WORK })
+  let planningProject: unknown
+  agent.execute.mockImplementationOnce(async () => {
+    planningProject = CorrelationContext.get().planningProject
+    return { output: { projectSlug: 'contexty', tasks: [plan], complexity: 'medium' } } as never
+  })
+
+  expect(await atlas.handle('Atlas implemente o login no Contexty', 'p1', 'owner')).toContain('Plano pro Contexty')
+  expect(agent.execute).toHaveBeenCalledWith(expect.anything(), { account: AgentAccountEnum.WORK })
+  expect(planningProject).toEqual({ slug: 'contexty', professional: true })
+
+  agent.execute.mockRejectedValueOnce(new Error('conta de trabalho sem configuração'))
+  expect(await atlas.handle('Atlas implemente o logout no Contexty', 'p2', 'owner')).toContain('implemente o logout no Contexty')
 })
 
 it('keeps an immediately approved legacy scope without asking James or the planner again', async () => {

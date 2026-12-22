@@ -76,3 +76,21 @@ export function describeTask(task: ProjectTaskEntity, demand: ProjectTaskEntity[
     .filter(Boolean)
     .join('\n')
 }
+
+const OWNER_REQUIREMENTS_LIMIT = 5
+
+// Versão para o dono ler no WhatsApp: sem prioridade, responsável e outros campos internos.
+export function describeTaskForOwner(task: ProjectTaskEntity, demand: ProjectTaskEntity[]): string {
+  const dependencies = demand.filter((t) => task.dependsOnTaskIds.includes(t.id)).map((t) => t.code)
+  const requirements = [...task.functionalRequirements, ...task.technicalRequirements].slice(0, OWNER_REQUIREMENTS_LIMIT)
+  return [
+    '*' + task.code + ' · ' + task.title + '*',
+    task.objective?.trim() === task.title.trim() ? '' : task.objective,
+    ...requirements.map((requirement) => '• ' + requirement),
+    task.acceptanceCriteria.length ? 'Pronto quando: ' + task.acceptanceCriteria.join('; ') : '',
+    task.dueAt ? 'Prazo: ' + task.dueAt : '',
+    dependencies.length ? 'Depois de ' + dependencies.join(', ') : '',
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
