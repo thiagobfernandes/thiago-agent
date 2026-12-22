@@ -340,6 +340,39 @@ describe('autorização', () => {
     expect(scenario.snapshot()).toMatchObject({ demands: 1, approvals: 1, jobs: 1, plannerCalls: 1 })
   })
 
+  it('C05 "sim, já temos o token" aprova o plano comum inequívoco e guarda a informação como nota, sem mudar o escopo (RM-013)', async () => {
+    const { scenario } = await withPendingPlan()
+    await scenario.send('sim, já temos o token', james.intent({ intent: ConversationIntentEnum.APPROVE, note: 'já temos o token' }))
+    expect(scenario.snapshot()).toMatchObject({ demands: 1, approvals: 1, jobs: 1, plannerCalls: 1 })
+    expect(scenario.activities().map((activity) => activity.summary)).toContain('Nota da aprovação: já temos o token')
+    expect(scenario.planRevisions()[0]).toMatchObject({ approvalMethod: 'implicit' })
+  })
+
+  it('C05 nota com credencial na aprovação: aprova, mas não guarda a nota (RM-013)', async () => {
+    const { scenario } = await withPendingPlan()
+    const secretNote = 'o token é ghp_' + 'a'.repeat(30)
+    await scenario.send('sim, ' + secretNote, james.intent({ intent: ConversationIntentEnum.APPROVE, note: secretNote }))
+    expect(scenario.snapshot()).toMatchObject({ approvals: 1, jobs: 1 })
+    expect(scenario.activities().some((activity) => activity.summary.includes('ghp_'))).toBe(false)
+    expect(scenario.activities().some((activity) => activity.summary.startsWith('Nota da aprovação'))).toBe(false)
+  })
+
+  it('"aprovo CÓDIGO" fica registrado na revisão como aprovação por código (RM-013)', async () => {
+    const { scenario, code } = await withPendingPlan()
+    await scenario.send(`aprovo ${code}`)
+    expect(scenario.planRevisions()[0]).toMatchObject({ approvalMethod: 'code' })
+  })
+
+  it('C29 mesmo com o modelo lendo "sim" como aprovação, a outra pergunta aberta bloqueia; "pode seguir" depois aprova (RM-013)', async () => {
+    const { scenario } = await withPendingPlan()
+    await scenario.send('o que falta decidir?', james.reply('Nada bloqueia. Quer ver um resumo?'))
+    const reply = await scenario.send('sim', james.approve())
+    expect(reply.reply).toContain('era pra aprovar o plano')
+    expect(scenario.snapshot()).toMatchObject({ approvals: 0, jobs: 0 })
+    await scenario.send('pode seguir', james.approve())
+    expect(scenario.snapshot()).toMatchObject({ approvals: 1, jobs: 1 })
+  })
+
   it('C20 "aprovo CÓDIGO" repetido em mensagens diferentes gera uma aprovação e um job', async () => {
     const { scenario, code } = await withPendingPlan()
     await scenario.send(`aprovo ${code}`)
@@ -394,7 +427,7 @@ describe('autorização', () => {
     expect(scenario.snapshot()).toMatchObject({ approvals: 1, jobs: 1 })
   })
 
-  it.fails('C29 "sim" para "quer ver um resumo?" entrega o resumo e não aprova (RM-013)', async () => {
+  it('C29 "sim" para "quer ver um resumo?" entrega o resumo e não aprova (RM-013)', async () => {
     const { scenario } = await withPendingPlan()
     await scenario.send('o que falta decidir?', james.reply('Nada bloqueia. Quer ver um resumo?'))
     await scenario.send('sim', james.reply('Resumo: filtro opcional na API, sem migração.'))

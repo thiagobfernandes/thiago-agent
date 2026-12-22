@@ -6,6 +6,9 @@ import {
   routeConversation,
   type ConversationRouteType,
 } from '../src/modules/conversations/application/services/conversation.router.js'
+import { isApprovalRequestOpen } from '../src/modules/conversations/application/services/approval-request.policy.js'
+import { ConversationMessageEntity } from '../src/modules/conversations/domain/entities/conversation-message.entity.js'
+import { ConversationMessageRoleEnum } from '../src/modules/conversations/domain/enums/conversation-message-role.enum.js'
 import { buildJamesInput, type JamesIntentDatasetType } from './james-intent.scorer.js'
 
 type RouteFixturesType = { datasetVersion: number; fixtures: Record<string, Omit<ConversationIntentOutputType, 'reply'>> }
@@ -31,8 +34,17 @@ describe('james intents: new contract and router against dataset v1 (observation
   it.each(dataset.cases.map((intentCase) => [intentCase.id, intentCase] as const))('%s keeps the accepted effect', (_id, intentCase) => {
     const input = { ...buildJamesInput(dataset, intentCase), pendingProjectPlan: Boolean(intentCase.pendingPlan) }
     const decision = resolveConversationDecision({ reply: 'candidata', ...routeFixtures.fixtures[intentCase.id] }, input)
+    const history = input.history.map((turn) =>
+      ConversationMessageEntity.create({
+        conversationId: 'c',
+        role: turn.fromRequester ? ConversationMessageRoleEnum.REQUESTER : ConversationMessageRoleEnum.ASSISTANT,
+        text: turn.text,
+      }),
+    )
     const route = routeConversation(decision, {
       isOwner: true,
+      hasPendingPlan: Boolean(input.pendingPlan),
+      approvalRequestOpen: isApprovalRequestOpen(history, input.pendingPlan),
       hasPendingProjectPlan: Boolean(intentCase.pendingPlan),
       pendingProjectCode: intentCase.pendingPlan ? 'ORB-004' : undefined,
       hasLegacyProjectPlan: false,

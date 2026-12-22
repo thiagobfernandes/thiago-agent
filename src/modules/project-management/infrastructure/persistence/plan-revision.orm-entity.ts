@@ -1,6 +1,6 @@
 import { Column, Entity, Index, PrimaryColumn } from 'typeorm'
 import { PlanRevisionReasonEnum } from '../../domain/enums/plan-revision-reason.enum.js'
-import type { PlanRevisionDetailsType, PlanRevisionType } from '../../domain/types/plan-revision.type.js'
+import type { PlanApprovalMethodType, PlanRevisionDetailsType, PlanRevisionType } from '../../domain/types/plan-revision.type.js'
 
 @Entity('plan_revisions')
 @Index('idx_plan_revisions_demand_id_revision', ['demandId', 'revision'], { unique: true })
@@ -54,6 +54,9 @@ export class PlanRevisionOrmEntity {
   @Column({ type: 'text', name: 'approval_event_id', nullable: true })
   approvalEventId: string | null
 
+  @Column({ type: 'text', name: 'approval_method', nullable: true })
+  approvalMethod: PlanApprovalMethodType | null
+
   static fromModel(planRevision: PlanRevisionType): PlanRevisionOrmEntity {
     const planRevisionOrmEntity = new PlanRevisionOrmEntity()
     planRevisionOrmEntity.id = planRevision.id
@@ -72,6 +75,7 @@ export class PlanRevisionOrmEntity {
     planRevisionOrmEntity.shownAt = planRevision.shownAt
     planRevisionOrmEntity.approvedAt = planRevision.approvedAt ?? null
     planRevisionOrmEntity.approvalEventId = planRevision.approvalEventId ?? null
+    planRevisionOrmEntity.approvalMethod = planRevision.approvalMethod ?? null
     return planRevisionOrmEntity
   }
 
@@ -93,6 +97,7 @@ export class PlanRevisionOrmEntity {
       shownAt: this.shownAt,
       approvedAt: this.approvedAt ?? undefined,
       approvalEventId: this.approvalEventId ?? undefined,
+      approvalMethod: this.approvalMethod ?? undefined,
     }
   }
 }

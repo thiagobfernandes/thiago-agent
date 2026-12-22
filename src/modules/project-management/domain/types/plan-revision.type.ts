@@ -30,6 +30,12 @@ export type PlanRevisionType = {
   shownAt: Date
   approvedAt?: Date
   approvalEventId?: string
+  // 'code' = “aprovo CÓDIGO”; 'implicit' = “sim”/“pode seguir” para o pedido de aprovação vigente.
+  approvalMethod?: PlanApprovalMethodType
 }
 
-export type CreatePlanRevisionType = Omit<PlanRevisionType, 'id' | 'revision' | 'approvedAt' | 'approvalEventId'>
+export type PlanApprovalMethodType = 'code' | 'implicit'
+
+export type PlanApprovalType = { approvedAt: Date; approvalEventId?: string; approvalMethod: PlanApprovalMethodType }
+
+export type CreatePlanRevisionType = Omit<PlanRevisionType, 'id' | 'revision' | 'approvedAt' | 'approvalEventId' | 'approvalMethod'>

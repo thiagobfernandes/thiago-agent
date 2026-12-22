@@ -11,7 +11,7 @@ import { TaskActivityTypeEnum } from '../../domain/enums/task-activity-type.enum
 import { ProjectTaskRepositoryPort } from '../../domain/ports/project-task.repository.port.js'
 import { TaskActivityRepositoryPort } from '../../domain/ports/task-activity.repository.port.js'
 import { PlanRevisionRepositoryPort } from '../../domain/ports/plan-revision.repository.port.js'
-import type { CreatePlanRevisionType, PlanRevisionType } from '../../domain/types/plan-revision.type.js'
+import type { CreatePlanRevisionType, PlanApprovalMethodType, PlanRevisionType } from '../../domain/types/plan-revision.type.js'
 import { StageMessageType } from './project-execution-message.builder.js'
 
 export const TRELLO_CARD_SYNC_OPERATION = 'card.sync'
@@ -61,8 +61,8 @@ export class ProjectTaskTrackerService {
     return this.planRevisionRepository.findRecentByRequester(requesterId, RECENT_PLAN_REVISIONS_LIMIT)
   }
 
-  async approvePlanRevision(planRevision: PlanRevisionType, approvalEventId?: string): Promise<void> {
-    await this.planRevisionRepository.markApproved(planRevision.id, new Date(), approvalEventId)
+  async approvePlanRevision(planRevision: PlanRevisionType, approvalEventId: string | undefined, approvalMethod: PlanApprovalMethodType): Promise<void> {
+    await this.planRevisionRepository.markApproved(planRevision.id, { approvedAt: new Date(), approvalEventId, approvalMethod })
   }
 
   async legacyApproval(task: ProjectTaskEntity) {

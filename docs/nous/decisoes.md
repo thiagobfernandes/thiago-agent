@@ -359,3 +359,43 @@ C29 está com `chat` porque é a leitura certa. Se o modelo disser `approve`, a 
   - o spec de comparação;
   - os testes antigos de plano legado, ajustados para a regra nova (o ajuste em texto livre chama o James uma vez; a frase fixa segue direto).
 - Não validado: a escolha de intenção no modelo real (eval pago).
+
+## RM-013
+
+### Regra
+
+Uma aprovação sem código só vale para o pedido de aprovação vigente. `isApprovalRequestOpen` (conversations) olha a última mensagem do James. O pedido segue aberto se ela:
+
+- é o plano pendente;
+- pede a aprovação (`pode/posso seguir|começar|executar|implementar|mandar` ou `aprovo CÓDIGO`);
+- não termina em pergunta.
+
+Se o James perguntou outra coisa, o pedido está fechado. A regra vale nos dois caminhos:
+
+- no atalho determinístico (`isExplicitApproval` antes do James);
+- na rota `execute` do James (`routeConversation`), que passa a devolver `BLOCKED` com a confirmação curta: "Esse “sim” era pra aprovar o plano X? Se for, manda “pode seguir”…".
+
+Isso resolve C29 mesmo quando o modelo erra a leitura. O cenário que prova isso usa `james.approve()` depois de "quer ver um resumo?".
+
+### Decisões (para revisão)
+
+- **A janela de 6 mensagens saiu.** Muitas mensagens depois, sem outra pergunta aberta, o plano que não mudou continua aprovável (C28). Antes, ele deixava de ser aprovável só pela contagem.
+- **Pergunta = termina em "?"** (com até 3 caracteres depois, por emoji). É uma heurística sobre o texto do próprio James, não sobre o do usuário. Uma resposta do James sem "?" mantém o pedido aberto, o que pode ser permissivo se ele fizer uma pergunta sem pontuação. O custo do erro, nesse caso, é o comportamento anterior. A alternativa seria guardar o "último pedido em aberto" como estado estruturado na conversa (o James devolveria `awaitingAnswer`). Isso muda o contrato do modelo e exige eval pago, por isso não fiz.
+- **Método de aprovação na revisão:** `approval_method` (`code` | `implicit`) entrou na migração não lançada 2026122200000, como o `details` em RM-009.
+- **A nota do aceite** ("sim, já temos o token") vem do campo `note` do James e vira atividade `NOTE_ADDED` ("Nota da aprovação: …"). Se `redactSecretText` alterar o texto, a nota não é guardada. A aprovação segue, porque a nota não muda o escopo.
+
+### O que já existia e foi conferido (itens 4 a 6)
+
+- Ações protegidas (deploy, push, exclusão, pagamento, envio a terceiros) exigem `aprovo CÓDIGO`: `TaskManager.identify(...).specific` em `ProjectExecutionService.approve` (C26).
+- Versão: `isApprovalOlderThan` recusa uma aprovação anterior à revisão exibida (C22, RM-006). Conflito de código bloqueia (RM-012).
+- Nota informativa x mudança executável: `classifyDemandMessage` e a mudança de escopo, que gera revisão nova e exige nova aprovação (RM-007).
+- Transição atômica: `lockDemand` com o estado esperado e dedupe da fila e do evento (C20, quatro cenários). O worker revalida o escopo vigente antes de efeitos (`confirmCard` e digest, RM-005).
+
+### Provas
+
+- `approval-request.policy.spec.ts`;
+- `conversation.router.spec.ts` (C29 e nota);
+- cenários C05 com nota e com credencial, método `code`, e C29 com o modelo errando a leitura;
+- C29 virou `it`;
+- a comparação de observação com C29 em `approve`, que bloqueia;
+- integração no Postgres de `plan_revisions` com `approval_method` (3/3, banco descartável).

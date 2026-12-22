@@ -1,5 +1,6 @@
 import { ConversationActionEnum as Action, ConversationIntentEnum as Intent, ProjectIntentEnum } from '../../../agents/index.js'
 import type { ConversationDecisionType } from '../../../agents/index.js'
+import { buildApprovalConfirmationReply } from './approval-request.policy.js'
 
 export enum ConversationRouteKindEnum {
   // Plano do Atlas em discussão + aceite do dono: a aprovação passa pela política única do Atlas.
@@ -16,7 +17,7 @@ export enum ConversationRouteKindEnum {
 }
 
 export type ConversationRouteType =
-  | { kind: ConversationRouteKindEnum.ATLAS_APPROVAL }
+  | { kind: ConversationRouteKindEnum.ATLAS_APPROVAL; note?: string }
   | { kind: ConversationRouteKindEnum.ATLAS_LEGACY_PLAN; approve: boolean }
   | { kind: ConversationRouteKindEnum.ATLAS_PROJECT; projectIntent: ProjectIntentEnum; projectSlug?: string }
   | { kind: ConversationRouteKindEnum.ATLAS_COMMAND; command: string }
@@ -27,7 +28,10 @@ export type ConversationRouteType =
 export type ConversationRouteContextType = {
   isOwner: boolean
   pendingProjectCode?: string
+  hasPendingPlan: boolean
   hasPendingProjectPlan: boolean
+  // O pedido de aprovação ainda é a última coisa que o James perguntou (isApprovalRequestOpen).
+  approvalRequestOpen: boolean
   // Plano salvo pelo James antes do Atlas existir e que descreve trabalho de projeto (cartão, código, skills...).
   hasLegacyProjectPlan: boolean
   // Frase fixa de aprovação ("pode seguir", "aprovo"), conferida no texto inteiro.
@@ -46,12 +50,17 @@ export function routeBeforeInterpretation(context: ConversationRouteContextType)
 export function routeConversation(decision: ConversationDecisionType, context: ConversationRouteContextType): ConversationRouteType {
   const conflict = findApprovalConflict(decision, context)
   if (conflict) return { kind: ConversationRouteKindEnum.BLOCKED, reply: conflict }
+  // Aceite do modelo quando a última pergunta do James era outra: na dúvida, confirmação curta e nada aprovado.
+  if (decision.action === Action.EXECUTE && context.hasPendingPlan && !context.approvalRequestOpen)
+    return { kind: ConversationRouteKindEnum.BLOCKED, reply: buildApprovalConfirmationReply(context.pendingProjectCode) }
   if (context.isOwner && context.hasLegacyProjectPlan && isLegacyPlanFollowUp(decision, context))
     return { kind: ConversationRouteKindEnum.ATLAS_LEGACY_PLAN, approve: context.explicitApproval || decision.action === Action.EXECUTE }
   const command = buildControlCommand(decision, context)
   if (command) return { kind: ConversationRouteKindEnum.ATLAS_COMMAND, command }
   if (context.hasPendingProjectPlan && decision.action === Action.EXECUTE)
-    return context.isOwner ? { kind: ConversationRouteKindEnum.ATLAS_APPROVAL } : { kind: ConversationRouteKindEnum.BLOCKED, reply: NOT_AUTHORIZED_REPLY }
+    return context.isOwner
+      ? { kind: ConversationRouteKindEnum.ATLAS_APPROVAL, note: decision.note }
+      : { kind: ConversationRouteKindEnum.BLOCKED, reply: NOT_AUTHORIZED_REPLY }
   if (decision.action === Action.PROJECT)
     return { kind: ConversationRouteKindEnum.ATLAS_PROJECT, projectIntent: decision.projectIntent ?? ProjectIntentEnum.PLAN, projectSlug: decision.projectSlug }
   if (context.isOwner && decision.action === Action.PROPOSE_PLAN && decision.development) return { kind: ConversationRouteKindEnum.ATLAS_PROPOSAL }

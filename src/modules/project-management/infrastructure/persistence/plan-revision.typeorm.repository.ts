@@ -3,7 +3,7 @@ import { Injectable } from '@nestjs/common'
 import { Repository } from 'typeorm'
 import { TransactionalManager } from '../../../../shared/infrastructure/database/transactions/transactional-manager.js'
 import { PlanRevisionRepositoryPort } from '../../domain/ports/plan-revision.repository.port.js'
-import type { CreatePlanRevisionType, PlanRevisionType } from '../../domain/types/plan-revision.type.js'
+import type { CreatePlanRevisionType, PlanApprovalType, PlanRevisionType } from '../../domain/types/plan-revision.type.js'
 import { PlanRevisionOrmEntity } from './plan-revision.orm-entity.js'
 
 @Injectable()
@@ -33,7 +33,7 @@ export class PlanRevisionTypeormRepository extends PlanRevisionRepositoryPort {
     return planRevisionOrmEntities.map((planRevisionOrmEntity) => planRevisionOrmEntity.toModel())
   }
 
-  async markApproved(planRevisionId: string, approvedAt: Date, approvalEventId?: string): Promise<void> {
-    await this.repository.update({ id: planRevisionId }, { approvedAt, approvalEventId: approvalEventId ?? null })
+  async markApproved(planRevisionId: string, { approvedAt, approvalEventId, approvalMethod }: PlanApprovalType): Promise<void> {
+    await this.repository.update({ id: planRevisionId }, { approvedAt, approvalEventId: approvalEventId ?? null, approvalMethod })
   }
 }

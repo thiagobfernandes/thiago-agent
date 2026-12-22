@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { PlanRevisionRepositoryPort } from '../../domain/ports/plan-revision.repository.port.js'
-import type { CreatePlanRevisionType, PlanRevisionType } from '../../domain/types/plan-revision.type.js'
+import type { CreatePlanRevisionType, PlanApprovalType, PlanRevisionType } from '../../domain/types/plan-revision.type.js'
 
 // Mesma semântica do adapter TypeORM, para testes sem banco.
 export class PlanRevisionInMemoryRepository extends PlanRevisionRepositoryPort {
@@ -26,8 +26,8 @@ export class PlanRevisionInMemoryRepository extends PlanRevisionRepositoryPort {
       .map((planRevision) => ({ ...planRevision }))
   }
 
-  async markApproved(planRevisionId: string, approvedAt: Date, approvalEventId?: string): Promise<void> {
+  async markApproved(planRevisionId: string, planApproval: PlanApprovalType): Promise<void> {
     const planRevision = this.revisions.find((candidate) => candidate.id === planRevisionId)
-    if (planRevision) Object.assign(planRevision, { approvedAt, approvalEventId })
+    if (planRevision) Object.assign(planRevision, planApproval)
   }
 }

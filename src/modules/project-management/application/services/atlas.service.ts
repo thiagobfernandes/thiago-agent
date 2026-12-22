@@ -54,6 +54,8 @@ export type AtlasTurn = {
   // Antes do James: só comandos objetivos (código, aprovação, cancelamento, "Atlas …"). Texto livre fica com ele.
   commandsOnly?: boolean
   previous?: string[]
+  // Informação dita junto do aceite ("sim, já temos o token"): vira nota da demanda se não tiver segredo.
+  approvalNote?: string
   // Quando a mensagem foi enviada no canal: aprovação anterior à revisão exibida não vale para ela (C22).
   sentAt?: Date
   change: (pending?: PendingPlan) => void
@@ -425,8 +427,10 @@ export class AtlasService implements OnModuleInit {
       }
       if (shortcut && (root.id !== pending.rootId || project.id !== pending.projectId)) return 'O plano em discussão mudou. Confira o código antes de aprovar.'
       const result = await this.executions.approve(root, requesterId, directCode, { eventId: ownerMessageId, sentAt: turn?.sentAt })
+      const approved = !(await this.isAwaitingApproval(root.id))
+      if (approved && turn?.approvalNote) await this.recordApprovalNote(root, turn.approvalNote)
       // Aprovação recusada (versão mudou, código exigido...) deixa o plano pendente como estava.
-      if (pending?.rootId === root.id && !(await this.isAwaitingApproval(root.id))) turn?.change()
+      if (pending?.rootId === root.id && approved) turn?.change()
       return result
     }
     const target = await this.findTargetDemand(project, all, ownerText, pending, requesterId)
@@ -438,6 +442,12 @@ export class AtlasService implements OnModuleInit {
     if (!plan && !resume && pending && !explicit) return
     return this.ask(project, request, ownerMessageId, requesterId, Boolean(plan || resume), undefined, undefined, turn, resume ? pending.rootId : undefined)
   }
+  // Nota informativa não muda o escopo aprovado; com credencial, não é guardada (o redator já tirou o valor do texto).
+  private async recordApprovalNote(root: ProjectTaskEntity, note: string): Promise<void> {
+    if (redactSecretText(note) !== note) return
+    await this.tracker.recordActivity(root, TaskActivityTypeEnum.NOTE_ADDED, 'owner', 'Nota da aprovação: ' + note)
+  }
+
   // Projeto profissional planeja só na conta de trabalho. Se ela não responder, não há plano: um plano local genérico seria
   // publicado como se estivesse pronto para aprovação (C19). O pedido fica guardado e a causa vai para o dono.
   private async planOnWorkAccount<Output>(project: ProjectEntity, runPlanner: () => Promise<Output>): Promise<PlanningResultType<Output>> {

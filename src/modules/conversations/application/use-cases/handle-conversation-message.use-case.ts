@@ -21,6 +21,7 @@ import { ConversationMessageRoleEnum } from '../../domain/enums/conversation-mes
 import { ConversationReplyDTO } from '../dtos/conversation-reply.dto.js'
 import { HandleConversationMessageDTO } from '../dtos/handle-conversation-message.dto.js'
 import { ConversationHistoryService } from '../services/conversation-history.service.js'
+import { isApprovalRequestOpen } from '../services/approval-request.policy.js'
 import {
   ConversationRouteKindEnum,
   NOT_AUTHORIZED_REPLY,
@@ -107,6 +108,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     const replyContext: ReplyContextType = { contextProject, inboundEventKey }
     if (!requestMessageId) await this.recordRequest(conversationEntity, text, replyContext)
     const pending = conversationEntity.pendingProject
+    const approvalRequestOpen = isApprovalRequestOpen(recentMessages, conversationEntity.pendingPlan)
     let change: AtlasTurn['pending'] | null | undefined
     const turn: AtlasTurn = {
       pending,
@@ -115,8 +117,8 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
         .slice(-4)
         .reverse()
         .map((message) => message.text),
-      immediate: isPlanStillInView(recentMessages, conversationEntity.pendingPlan),
-      approval: isExplicitApproval(text),
+      immediate: approvalRequestOpen,
+      approval: approvalRequestOpen && isExplicitApproval(text),
       sentAt: handleConversationMessageDTO.sentAt,
       change: (value) => {
         change = value ?? null
@@ -141,7 +143,9 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     const routeContext: ConversationRouteContextType = {
       isOwner: Boolean(ownerMessageId),
       pendingProjectCode: pending?.code,
+      hasPendingPlan: Boolean(conversationEntity.pendingPlan),
       hasPendingProjectPlan: Boolean(pending),
+      approvalRequestOpen,
       hasLegacyProjectPlan: Boolean(legacyPlan && isLegacyProjectPlan(legacyPlan)),
       explicitApproval: turn.approval,
     }
@@ -193,7 +197,10 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
       case ConversationRouteKindEnum.BLOCKED:
         return route.reply
       case ConversationRouteKindEnum.ATLAS_APPROVAL:
-        return (await this.atlas?.handle(text, ownerMessageId, requesterId, { ...turn, approval: true, commandsOnly: true })) ?? NOT_AUTHORIZED_REPLY
+        return (
+          (await this.atlas?.handle(text, ownerMessageId, requesterId, { ...turn, approval: true, commandsOnly: true, approvalNote: route.note })) ??
+          NOT_AUTHORIZED_REPLY
+        )
       case ConversationRouteKindEnum.ATLAS_LEGACY_PLAN:
         return this.atlas?.handle(route.approve ? legacyPlan! : legacyPlan + '\nDecisões do proprietário: ' + text, ownerMessageId, requesterId, {
           ...turn,
@@ -417,12 +424,6 @@ function mapConversationTurn(conversationMessageEntity: ConversationMessageEntit
 // A decisão do modelo sozinha não autoriza o efeito. Uma ressalva depois do aceite exige outra rodada.
 // Só a recuperação de planos legados (sem demanda no Atlas) exige o plano entre as últimas mensagens. No fluxo do Atlas, o "sim"
 // aprova a versão pendente a qualquer momento, e o Atlas recusa se ela tiver mudado.
-const PLAN_VIEW_WINDOW = 6
-
-function isPlanStillInView(recentMessages: ConversationMessageEntity[], pendingPlan?: string): boolean {
-  if (!pendingPlan) return false
-  return recentMessages.slice(-PLAN_VIEW_WINDOW).some((message) => !message.isFromRequester() && message.text === pendingPlan)
-}
 
 // O que conta aqui é o texto do plano salvo (domínio), não a mensagem do dono.
 function isLegacyProjectPlan(legacyPlan: string): boolean {

@@ -132,7 +132,7 @@ export class ProjectExecutionService {
         return 'O plano ' + root.code + ' mudou depois da sua mensagem de aprovação. Confira a versão atual e aprove de novo.'
       for (const task of demand) TaskManager.authorize(project, task, requesterId)
       await this.tracker.transition(demand, { actor: 'owner', targetStatus: Status.TODO, summary: 'Plano aprovado pelo proprietário no WhatsApp' })
-      if (planRevision) await this.tracker.approvePlanRevision(planRevision, approvalEvent?.eventId)
+      if (planRevision) await this.tracker.approvePlanRevision(planRevision, approvalEvent?.eventId, explicitCode === root.code ? 'code' : 'implicit')
       for (const task of demand) await this.tracker.recordActivity(task, TaskActivityTypeEnum.APPROVED, 'owner', 'Aprovação explícita de ' + root.code)
       await this.tracker.enqueueCardComment(root, root.code + ' · Pedido original do proprietário:\n\n' + root.description, 'owner-request')
       await this.scheduleReady(project, demand, requesterId)
