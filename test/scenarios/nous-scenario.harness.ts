@@ -7,9 +7,11 @@ import { AgentAccountEnum } from '../../src/shared/agent-kit/domain/agent-accoun
 import { AgentRoleEnum } from '../../src/shared/agent-kit/domain/agent-role.enum.js'
 import { CorrelationContext } from '../../src/shared/observability/context/correlation-context.js'
 import { ConversationSummaryService } from '../../src/modules/conversations/application/services/conversation-summary.service.js'
+import { MemoryControlService } from '../../src/modules/conversations/application/services/memory-control.service.js'
 import { ProjectMemoryService } from '../../src/modules/conversations/application/services/project-memory.service.js'
 import type { ConversationSummaryMarkerType } from '../../src/modules/conversations/domain/types/conversation-summary.type.js'
 import { ConversationSummaryInMemoryRepository } from '../../src/modules/conversations/infrastructure/persistence/conversation-summary.in-memory.repository.js'
+import { MemoryTombstoneInMemoryRepository } from '../../src/modules/conversations/infrastructure/persistence/memory-tombstone.in-memory.repository.js'
 import { MemoryFactInMemoryRepository } from '../../src/modules/conversations/infrastructure/persistence/memory-fact.in-memory.repository.js'
 import { UserDirectiveService } from '../../src/modules/conversations/application/services/user-directive.service.js'
 import { UserDirectiveInMemoryRepository } from '../../src/modules/conversations/infrastructure/persistence/user-directive.in-memory.repository.js'
@@ -321,9 +323,17 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
       return { output: summarizerScript(input) }
     },
   }
-  const projectMemory = new ProjectMemoryService(memoryFactRepository, conversationSummaryRepository, asPort(unit))
+  const memoryTombstoneRepository = new MemoryTombstoneInMemoryRepository()
+  const projectMemory = new ProjectMemoryService(memoryFactRepository, conversationSummaryRepository, asPort(unit), memoryTombstoneRepository)
   const buildSummaryService = () =>
-    new ConversationSummaryService(asPort(conversationHistory), asPort(conversationSummarizerAgent), conversationSummaryRepository, projectMemory, asPort(unit))
+    new ConversationSummaryService(
+      asPort(conversationHistory),
+      asPort(conversationSummarizerAgent),
+      conversationSummaryRepository,
+      projectMemory,
+      asPort(unit),
+      memoryTombstoneRepository,
+    )
   let conversationSummaryService = buildSummaryService()
   const jamesInputs: ConversationalInputType[] = []
   // Projeto em cujo contexto o James rodou (o runtime real escolhe a conta por ele). undefined = conta pessoal sem projeto.
@@ -353,6 +363,14 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
       new UserDirectiveService(userDirectiveRepository, asPort(unit)),
       projectMemory,
       conversationSummaryService,
+      new MemoryControlService(
+        userDirectiveRepository,
+        memoryFactRepository,
+        conversationSummaryRepository,
+        memoryTombstoneRepository,
+        asPort(conversationHistory),
+        asPort(unit),
+      ),
     )
   let useCase = buildUseCase()
   const sentReplies: string[] = []
@@ -432,6 +450,7 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
     restart,
     userDirectives: userDirectiveRepository,
     memoryFacts: memoryFactRepository,
+    tombstones: memoryTombstoneRepository,
     summaries: conversationSummaryRepository,
     summarizerInputs,
     summarizerContexts,

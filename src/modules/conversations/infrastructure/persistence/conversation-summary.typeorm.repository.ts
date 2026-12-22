@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common'
 import { Not, Repository } from 'typeorm'
 import { TransactionalManager } from '../../../../shared/infrastructure/database/transactions/transactional-manager.js'
 import type { MemoryAccountEnum } from '../../domain/enums/memory-account.enum.js'
-import { ConversationSummaryRepositoryPort } from '../../domain/ports/conversation-summary.repository.port.js'
+import { ConversationSummaryRepositoryPort, type SummaryClearTargetType } from '../../domain/ports/conversation-summary.repository.port.js'
 import type { ConversationSummaryMarkerType, ConversationSummaryType } from '../../domain/types/conversation-summary.type.js'
 import { ConversationSummaryOrmEntity } from './conversation-summary.orm-entity.js'
 
@@ -29,6 +29,22 @@ export class ConversationSummaryTypeormRepository extends ConversationSummaryRep
       order: { toMessageAt: 'DESC' },
     })
     return conversationSummaryOrmEntity?.toModel()
+  }
+
+  async clear(ownerId: string, account: MemoryAccountEnum, scope: string, { ids, moments }: SummaryClearTargetType): Promise<number> {
+    if (!ids.length && !moments.length) return 0
+    const queryBuilder = this.repository
+      .createQueryBuilder()
+      .update()
+      .set({ summary: '' })
+      .where('owner_id = :ownerId AND account = :account AND scope = :scope', { ownerId, account, scope })
+    const conditions = [
+      ...(ids.length ? ['id IN (:...ids)'] : []),
+      ...moments.map((_moment, index) => `(from_message_at <= :moment${index} AND to_message_at >= :moment${index})`),
+    ]
+    const momentParameters = Object.fromEntries(moments.map((moment, index) => ['moment' + index, moment]))
+    const updateResult = await queryBuilder.andWhere(`(${conditions.join(' OR ')})`, { ids, ...momentParameters }).execute()
+    return updateResult.affected ?? 0
   }
 
   // ON CONFLICT DO NOTHING: dois processos resumindo o mesmo intervalo gravam um só, e só quem gravou registra os fatos.

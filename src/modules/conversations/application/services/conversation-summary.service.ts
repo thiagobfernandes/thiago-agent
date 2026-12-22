@@ -7,6 +7,8 @@ import { LogEventEnum } from '../../../../shared/observability/logger/log-event.
 import { ConversationSummarizerAgent, type ConversationSummarizerOutputType } from '../../../agents/index.js'
 import type { ConversationMessageEntity } from '../../domain/entities/conversation-message.entity.js'
 import { MemoryFactKindEnum } from '../../domain/enums/memory-fact-kind.enum.js'
+import { MemoryTombstoneKindEnum } from '../../domain/enums/memory-tombstone-kind.enum.js'
+import { MemoryTombstoneRepositoryPort } from '../../domain/ports/memory-tombstone.repository.port.js'
 import { ConversationSummaryRepositoryPort } from '../../domain/ports/conversation-summary.repository.port.js'
 import type { ConversationSummaryType } from '../../domain/types/conversation-summary.type.js'
 import { ConversationHistoryService, MAX_HISTORY_MESSAGES } from './conversation-history.service.js'
@@ -36,6 +38,7 @@ export class ConversationSummaryService {
     private readonly conversationSummaryRepository: ConversationSummaryRepositoryPort,
     private readonly projectMemory: ProjectMemoryService,
     private readonly unitOfWork: UnitOfWorkPort,
+    private readonly memoryTombstoneRepository: MemoryTombstoneRepositoryPort,
   ) {}
 
   // Depois da resposta, fora do caminho dela. Um lote por vez no processo; entre processos, o índice único resolve.
@@ -63,8 +66,21 @@ export class ConversationSummaryService {
     const outOfWindowCount = pendingMessages.length - MAX_HISTORY_MESSAGES
     if (outOfWindowCount < SUMMARY_TRIGGER_MESSAGES) return 0
     const batch = pendingMessages.slice(0, Math.min(outOfWindowCount, SUMMARY_BATCH_MAX_MESSAGES))
-    const summaryDrafts = await this.buildDrafts(batch, summaryRequest.resolveScope)
+    const summarizableMessages = await this.excludeHiddenMessages(summaryRequest.ownerId, batch)
+    const summaryDrafts = await this.buildDrafts(summarizableMessages, summaryRequest.resolveScope)
     return this.saveDrafts(summaryRequest, batch, summaryDrafts)
+  }
+
+  // Mensagem esquecida e conversa sobre a memória não entram em resumo; o lote ainda avança a marca por inteiro.
+  private async excludeHiddenMessages(ownerId: string, batch: ConversationMessageEntity[]): Promise<ConversationMessageEntity[]> {
+    const hiddenIds = new Set(
+      await this.memoryTombstoneRepository.findFingerprints(
+        ownerId,
+        MemoryTombstoneKindEnum.MESSAGE,
+        batch.map((message) => message.id),
+      ),
+    )
+    return batch.filter((message) => !hiddenIds.has(message.id))
   }
 
   // Trecho de cada conta/projeto resumido separado, na conta dele: o pessoal nunca vê mensagem de trabalho e vice-versa.

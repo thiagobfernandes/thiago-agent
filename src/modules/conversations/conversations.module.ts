@@ -8,6 +8,7 @@ import { InboundEventService } from './application/services/inbound-event.servic
 import { UserDirectiveService } from './application/services/user-directive.service.js'
 import { ConversationSummaryService } from './application/services/conversation-summary.service.js'
 import { ProjectMemoryService } from './application/services/project-memory.service.js'
+import { MemoryControlService } from './application/services/memory-control.service.js'
 import { ConfirmReplySentUseCase } from './application/use-cases/confirm-reply-sent.use-case.js'
 import { HandleConversationMessageUseCase } from './application/use-cases/handle-conversation-message.use-case.js'
 import { RecordAssistantMessageUseCase } from './application/use-cases/record-assistant-message.use-case.js'
@@ -17,6 +18,7 @@ import { InboundEventRepositoryPort } from './domain/ports/inbound-event.reposit
 import { UserDirectiveRepositoryPort } from './domain/ports/user-directive.repository.port.js'
 import { ConversationSummaryRepositoryPort } from './domain/ports/conversation-summary.repository.port.js'
 import { MemoryFactRepositoryPort } from './domain/ports/memory-fact.repository.port.js'
+import { MemoryTombstoneRepositoryPort } from './domain/ports/memory-tombstone.repository.port.js'
 import { ConversationOrmEntity } from './infrastructure/persistence/conversation.orm-entity.js'
 import { ConversationTypeormRepository } from './infrastructure/persistence/conversation.typeorm.repository.js'
 import { ConversationMessageOrmEntity } from './infrastructure/persistence/conversation-message.orm-entity.js'
@@ -29,6 +31,8 @@ import { ConversationSummaryOrmEntity } from './infrastructure/persistence/conve
 import { ConversationSummaryTypeormRepository } from './infrastructure/persistence/conversation-summary.typeorm.repository.js'
 import { MemoryFactOrmEntity } from './infrastructure/persistence/memory-fact.orm-entity.js'
 import { MemoryFactTypeormRepository } from './infrastructure/persistence/memory-fact.typeorm.repository.js'
+import { MemoryTombstoneOrmEntity } from './infrastructure/persistence/memory-tombstone.orm-entity.js'
+import { MemoryTombstoneTypeormRepository } from './infrastructure/persistence/memory-tombstone.typeorm.repository.js'
 
 const useCases = [HandleConversationMessageUseCase, RecordAssistantMessageUseCase, ConfirmReplySentUseCase]
 
@@ -42,6 +46,7 @@ const useCases = [HandleConversationMessageUseCase, RecordAssistantMessageUseCas
       UserDirectiveOrmEntity,
       MemoryFactOrmEntity,
       ConversationSummaryOrmEntity,
+      MemoryTombstoneOrmEntity,
     ]),
     AgentsModule,
     TasksModule,
@@ -53,12 +58,14 @@ const useCases = [HandleConversationMessageUseCase, RecordAssistantMessageUseCas
     UserDirectiveService,
     ProjectMemoryService,
     ConversationSummaryService,
+    MemoryControlService,
     { provide: ConversationRepositoryPort, useClass: ConversationTypeormRepository },
     { provide: ConversationMessageRepositoryPort, useClass: ConversationMessageTypeormRepository },
     { provide: InboundEventRepositoryPort, useClass: InboundEventTypeormRepository },
     { provide: UserDirectiveRepositoryPort, useClass: UserDirectiveTypeormRepository },
     { provide: MemoryFactRepositoryPort, useClass: MemoryFactTypeormRepository },
     { provide: ConversationSummaryRepositoryPort, useClass: ConversationSummaryTypeormRepository },
+    { provide: MemoryTombstoneRepositoryPort, useClass: MemoryTombstoneTypeormRepository },
   ],
   exports: [...useCases],
 })

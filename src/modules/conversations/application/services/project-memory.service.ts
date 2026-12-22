@@ -8,6 +8,9 @@ import { MemoryFactRepositoryPort } from '../../domain/ports/memory-fact.reposit
 import type { ConversationSummaryType } from '../../domain/types/conversation-summary.type.js'
 import type { MemoryFactRecordResultEnum, MemoryFactType } from '../../domain/types/memory-fact.type.js'
 import { ConversationMemoryEnvironmentSchema } from '../../infrastructure/conversation-memory-environment.schema.js'
+import { MemoryTombstoneKindEnum } from '../../domain/enums/memory-tombstone-kind.enum.js'
+import { MemoryTombstoneRepositoryPort } from '../../domain/ports/memory-tombstone.repository.port.js'
+import { buildFactFingerprint } from './memory-fingerprint.js'
 import type { MemoryScopeType } from './memory-scope.builder.js'
 import { findUnsafeMemoryText } from './memory-text.policy.js'
 
@@ -22,12 +25,12 @@ export enum MemoryFactRejectionEnum {
 const MAX_SUBJECT_LENGTH = 80
 const MAX_STATEMENT_LENGTH = 300
 const MAX_CONTEXT_FACTS = 8
-const KIND_LABELS: Record<MemoryFactKindEnum, string> = {
+export const FACT_KIND_LABELS: Record<MemoryFactKindEnum, string> = {
   [MemoryFactKindEnum.DECISION]: 'Decisão',
   [MemoryFactKindEnum.FACT]: 'Fato',
   [MemoryFactKindEnum.HYPOTHESIS]: 'Hipótese',
 }
-const DAY_MONTH_FORMAT = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' })
+export const DAY_MONTH_FORMAT = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' })
 
 @Injectable()
 export class ProjectMemoryService {
@@ -38,6 +41,7 @@ export class ProjectMemoryService {
     private readonly memoryFactRepository: MemoryFactRepositoryPort,
     private readonly conversationSummaryRepository: ConversationSummaryRepositoryPort,
     private readonly unitOfWork: UnitOfWorkPort,
+    private readonly memoryTombstoneRepository: MemoryTombstoneRepositoryPort,
   ) {}
 
   get enabled(): boolean {
@@ -61,8 +65,17 @@ export class ProjectMemoryService {
   }
 
   // Dentro da transação do resumo: erro de banco sobe e desfaz o resumo junto, para o intervalo ser reprocessado.
+  // Fato esquecido pelo dono (lápide) não volta pelo resumo, mesmo que o resumidor o encontre de novo.
   async recordFactsFromSummary(memoryScope: MemoryScopeType, memoryFactCandidates: MemoryFactCandidateType[], source: string): Promise<void> {
-    for (const memoryFactCandidate of memoryFactCandidates.filter((candidate) => this.isAcceptable(candidate)))
+    const acceptableCandidates = memoryFactCandidates.filter((candidate) => this.isAcceptable(candidate))
+    const forgottenFingerprints = new Set(
+      await this.memoryTombstoneRepository.findFingerprints(
+        memoryScope.ownerId,
+        MemoryTombstoneKindEnum.FACT,
+        acceptableCandidates.map((candidate) => buildCandidateFingerprint(memoryScope, candidate)),
+      ),
+    )
+    for (const memoryFactCandidate of acceptableCandidates.filter((candidate) => !forgottenFingerprints.has(buildCandidateFingerprint(memoryScope, candidate))))
       await this.storeFact(memoryScope, memoryFactCandidate, source)
   }
 
@@ -120,12 +133,19 @@ export class ProjectMemoryService {
 function buildFactLines(memoryFacts: MemoryFactType[]): string[] {
   return memoryFacts
     .filter((memoryFact) => memoryFact.kind !== MemoryFactKindEnum.HYPOTHESIS)
-    .map((memoryFact) => `- ${KIND_LABELS[memoryFact.kind]} (${DAY_MONTH_FORMAT.format(memoryFact.recordedAt)}) ${memoryFact.subject}: ${memoryFact.statement}`)
+    .map(
+      (memoryFact) =>
+        `- ${FACT_KIND_LABELS[memoryFact.kind]} (${DAY_MONTH_FORMAT.format(memoryFact.recordedAt)}) ${memoryFact.subject}: ${memoryFact.statement}`,
+    )
 }
 
 function buildSummaryBlock(conversationSummary: ConversationSummaryType): string {
   const period = `${DAY_MONTH_FORMAT.format(conversationSummary.fromMessageAt)} a ${DAY_MONTH_FORMAT.format(conversationSummary.toMessageAt)}`
   return `Resumo da conversa de ${period} (não serve para status):\n${conversationSummary.summary}`
+}
+
+function buildCandidateFingerprint(memoryScope: MemoryScopeType, memoryFactCandidate: MemoryFactCandidateType): string {
+  return buildFactFingerprint(memoryScope.account, memoryScope.scope, normalizeSubject(memoryFactCandidate.subject), memoryFactCandidate.statement)
 }
 
 export function normalizeSubject(subject: string): string {

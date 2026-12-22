@@ -1,6 +1,7 @@
 import { MemoryFactKindEnum } from '../../domain/enums/memory-fact-kind.enum.js'
 import { MemoryFactRecordResultEnum } from '../../domain/types/memory-fact.type.js'
 import { ConversationSummaryInMemoryRepository } from '../../infrastructure/persistence/conversation-summary.in-memory.repository.js'
+import { MemoryTombstoneInMemoryRepository } from '../../infrastructure/persistence/memory-tombstone.in-memory.repository.js'
 import { MemoryFactInMemoryRepository } from '../../infrastructure/persistence/memory-fact.in-memory.repository.js'
 import { buildMemoryScope } from './memory-scope.builder.js'
 import { MemoryFactRejectionEnum, ProjectMemoryService } from './project-memory.service.js'
@@ -13,7 +14,12 @@ const decision = (subject: string, statement: string) => ({ subject, statement, 
 function setup() {
   const memoryFactRepository = new MemoryFactInMemoryRepository()
   const conversationSummaryRepository = new ConversationSummaryInMemoryRepository()
-  const projectMemory = new ProjectMemoryService(memoryFactRepository, conversationSummaryRepository, unitOfWork as never)
+  const projectMemory = new ProjectMemoryService(
+    memoryFactRepository,
+    conversationSummaryRepository,
+    unitOfWork as never,
+    new MemoryTombstoneInMemoryRepository(),
+  )
   return { memoryFactRepository, conversationSummaryRepository, projectMemory }
 }
 

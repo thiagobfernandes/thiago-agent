@@ -47,4 +47,14 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('UserDirectiveTypeormRepository 
     const duplicate = UserDirectiveOrmEntity.fromModel({ ...buildDirective(ownerId, 'médias'), id: crypto.randomUUID() })
     await expect(dataSource.getRepository(UserDirectiveOrmEntity).insert(duplicate)).rejects.toThrow(/idx_user_directives_owner_id_account_scope_key/)
   })
+
+  it('should delete every version of a preference key in the scope and leave the others', async () => {
+    const ownerId = crypto.randomUUID()
+    await userDirectiveRepository.replace(buildDirective(ownerId, 'longas'))
+    await userDirectiveRepository.replace(buildDirective(ownerId, 'curtas'))
+    await userDirectiveRepository.replace(buildDirective(ownerId, 'médias', 'project:orbita'))
+    const deleted = await userDirectiveRepository.deleteSlot(ownerId, MemoryAccountEnum.PERSONAL, 'global', 'response_length')
+    expect(deleted.map((userDirective) => userDirective.value).toSorted()).toEqual(['curtas', 'longas'])
+    expect(await userDirectiveRepository.findActive(ownerId, [MemoryAccountEnum.PERSONAL], ['global', 'project:orbita'])).toHaveLength(1)
+  })
 })

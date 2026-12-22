@@ -1,5 +1,5 @@
 import type { MemoryAccountEnum } from '../../domain/enums/memory-account.enum.js'
-import { ConversationSummaryRepositoryPort } from '../../domain/ports/conversation-summary.repository.port.js'
+import { ConversationSummaryRepositoryPort, type SummaryClearTargetType } from '../../domain/ports/conversation-summary.repository.port.js'
 import type { ConversationSummaryMarkerType, ConversationSummaryType } from '../../domain/types/conversation-summary.type.js'
 
 // Mesma semântica do adapter TypeORM, para testes sem banco.
@@ -25,6 +25,20 @@ export class ConversationSummaryInMemoryRepository extends ConversationSummaryRe
     const inserted = conversationSummaries.filter((conversationSummary) => !this.summaries.some((stored) => isSameInterval(stored, conversationSummary)))
     this.summaries.push(...inserted)
     return inserted
+  }
+
+  async clear(ownerId: string, account: MemoryAccountEnum, scope: string, { ids, moments }: SummaryClearTargetType): Promise<number> {
+    this.validateAvailable()
+    const cleared = this.summaries.filter(
+      (conversationSummary) =>
+        conversationSummary.ownerId === ownerId &&
+        conversationSummary.account === account &&
+        conversationSummary.scope === scope &&
+        (ids.includes(conversationSummary.id) ||
+          moments.some((moment) => conversationSummary.fromMessageAt <= moment && conversationSummary.toMessageAt >= moment)),
+    )
+    for (const conversationSummary of cleared) conversationSummary.summary = ''
+    return cleared.length
   }
 
   // Ordem de inserção desempata o mesmo horário (mensagens no mesmo milissegundo nos testes).

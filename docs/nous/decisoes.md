@@ -500,3 +500,15 @@ Isso resolve C29 mesmo quando o modelo erra a leitura. O cenário que prova isso
 - **Documentation:** registra decisão técnica só onde o repositório já tem registro de decisões. Sem esse lugar, devolve `decisionProposals`, que viram pergunta ao dono na mensagem final. Não cria pasta de ADR por conta própria.
 - **Tabelas novas `memory_facts` e `conversation_summaries`** (e os enums `memory_account_enum`, que agora também é o de `user_directives`, e `memory_fact_kind_enum`) seguem o `DB_SYNCHRONIZE` do módulo. Com synchronize desligado, criar antes de ativar.
 
+## RM-019
+
+- **Esquecer em dois passos, com código.** A política de confirmação existente é o comando exato (`aprovo CÓDIGO`); aqui é `esquece #código`, reconhecido antes do James e só do dono. O James nunca apaga nem diz que apagou. Corrigir não pede confirmação porque não destrói nada (a versão antiga fica como substituída). **Para revisão.**
+- **Esquecer apaga todas as versões do item** (a vigente e as substituídas da mesma chave ou assunto no escopo), porque "esquece isso" costuma valer para o assunto inteiro. **Para revisão.**
+- **O que é apagado e o que fica:** sai a memória (linhas de `user_directives` e `memory_facts`) e o texto dos resumos ligados (por origem `summary:` ou por cobrir o momento da mensagem de origem). A mensagem de origem sai do contexto dos agentes por lápide, mas continua em `conversation_messages`. Tarefas, planos, aprovações, atividades, cartões, arquivos e telemetria não mudam. **Para revisão.**
+- **Lápides guardam só impressão digital** (sha256 de conta, escopo, assunto e enunciado normalizados; ou o id da mensagem). Bloqueiam a reimportação pelo resumo do mesmo enunciado no mesmo escopo. Uma paráfrase diferente feita pelo resumidor ainda passaria. Por isso a mensagem de origem também sai dos resumos futuros. Declarar de novo explicitamente continua valendo (é uma declaração nova do dono).
+- **Origem `message:<id da mensagem gravada>`** em vez de `whatsapp:<id do WhatsApp>` (vale para RM-017 e RM-018, ainda não liberados). Permite mostrar a data, achar os resumos que cobrem a mensagem e tirá-la do contexto.
+- **Conversas sobre a memória ficam fora do contexto dos agentes** (pedido e resposta). Assim, uma listagem com algo depois esquecido não volta pelo histórico nem pelo resumo. As próximas referências usam o código ou o assunto.
+- **Memória desligada não impede consultar nem apagar** o que já está guardado: o dono sempre pode limpar. Corrigir (gravar valor novo) é recusado com aviso. **Para revisão.**
+- **"Outro canal autorizado":** hoje só o WhatsApp do dono tem memória. A API (`POST /tasks`) não lê nem grava. O caso fica registrado como não aplicável.
+- **Tabela nova `memory_tombstones`** (e o enum `memory_tombstone_kind_enum`) pelo `DB_SYNCHRONIZE`. Criar antes de ativar se o synchronize estiver desligado.
+

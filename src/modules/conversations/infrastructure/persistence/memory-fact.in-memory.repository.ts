@@ -37,6 +37,15 @@ export class MemoryFactInMemoryRepository extends MemoryFactRepositoryPort {
     return memoryFactRecordResult
   }
 
+  async deleteSubject(ownerId: string, account: MemoryAccountEnum, scope: string, subject: string): Promise<MemoryFactType[]> {
+    this.validateAvailable()
+    const deleted = this.facts.filter(
+      (memoryFact) => memoryFact.ownerId === ownerId && memoryFact.account === account && memoryFact.scope === scope && memoryFact.subject === subject,
+    )
+    for (const memoryFact of deleted) this.facts.splice(this.facts.indexOf(memoryFact), 1)
+    return deleted
+  }
+
   private validateAvailable(): void {
     if (this.unavailable) throw new Error('memória indisponível')
   }

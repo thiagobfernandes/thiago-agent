@@ -9,6 +9,7 @@ export enum ConversationIntentEnum {
   APPROVE = 'approve',
   CANCEL = 'cancel',
   PREFERENCE = 'preference',
+  MEMORY = 'memory',
   RESUME = 'resume',
   CONSULT = 'consult',
   RESTART = 'restart',

@@ -24,7 +24,7 @@ const MAX_DIRECTIVE_VALUE_LENGTH = 200
 // credencial ou regra, mesmo inocente.
 const RISKY_ACTION_PATTERN = /push|deploy|merge|apag|exclu|delet|senha|token|credencia|segredo|chave|regra|instru[çc]|ignor|execut/i
 
-const KEY_LABELS: Record<PreferenceKeyEnum, string> = {
+export const DIRECTIVE_KEY_LABELS: Record<PreferenceKeyEnum, string> = {
   [PreferenceKeyEnum.RESPONSE_LENGTH]: 'Tamanho das respostas',
   [PreferenceKeyEnum.RESPONSE_FORMAT]: 'Formato das respostas',
   [PreferenceKeyEnum.TONE]: 'Tom',
@@ -91,11 +91,11 @@ export class UserDirectiveService {
 }
 
 // O contexto de trabalho também lê as preferências gerais da conta pessoal (estilo); o pessoal nunca lê as de trabalho.
-function buildReadableAccounts(directiveScope: DirectiveScopeType): MemoryAccountEnum[] {
+export function buildReadableAccounts(directiveScope: DirectiveScopeType): MemoryAccountEnum[] {
   return directiveScope.professional ? [MemoryAccountEnum.WORK, MemoryAccountEnum.PERSONAL] : [MemoryAccountEnum.PERSONAL]
 }
 
-function buildReadableScopes(directiveScope: DirectiveScopeType): string[] {
+export function buildReadableScopes(directiveScope: DirectiveScopeType): string[] {
   return directiveScope.projectSlug ? [buildProjectScope(directiveScope.projectSlug), GLOBAL_DIRECTIVE_SCOPE] : [GLOBAL_DIRECTIVE_SCOPE]
 }
 
@@ -112,7 +112,7 @@ function rankDirective(userDirective: UserDirectiveType): number {
 }
 
 function buildDirectiveLine(userDirective: UserDirectiveType): string {
-  const label = KEY_LABELS[userDirective.key as PreferenceKeyEnum] ?? userDirective.key
+  const label = DIRECTIVE_KEY_LABELS[userDirective.key as PreferenceKeyEnum] ?? userDirective.key
   const scopeNote = userDirective.scope === GLOBAL_DIRECTIVE_SCOPE ? '' : ` (só no projeto ${userDirective.scope.slice('project:'.length)})`
   return `- ${label}: ${userDirective.value}${scopeNote}`
 }

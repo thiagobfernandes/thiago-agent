@@ -3,6 +3,7 @@ import { ConversationMessageEntity } from '../../domain/entities/conversation-me
 import { ConversationMessageRoleEnum } from '../../domain/enums/conversation-message-role.enum.js'
 import type { ConversationSummaryMarkerType } from '../../domain/types/conversation-summary.type.js'
 import { ConversationSummaryInMemoryRepository } from '../../infrastructure/persistence/conversation-summary.in-memory.repository.js'
+import { MemoryTombstoneInMemoryRepository } from '../../infrastructure/persistence/memory-tombstone.in-memory.repository.js'
 import { MemoryFactInMemoryRepository } from '../../infrastructure/persistence/memory-fact.in-memory.repository.js'
 import { ConversationSummaryService, type MemoryScopeResolverType } from './conversation-summary.service.js'
 import { buildMemoryScope } from './memory-scope.builder.js'
@@ -53,10 +54,18 @@ function setup(messages: ConversationMessageEntity[]) {
       output: { summary: 'Resumo.', facts: [{ subject: 'Orbita: banco', statement: 'Usar Postgres', kind: 'decision' as const, confirmedByOwner: true }] },
     }
   })
-  const projectMemory = new ProjectMemoryService(memoryFactRepository, conversationSummaryRepository, unitOfWork as never)
+  const memoryTombstoneRepository = new MemoryTombstoneInMemoryRepository()
+  const projectMemory = new ProjectMemoryService(memoryFactRepository, conversationSummaryRepository, unitOfWork as never, memoryTombstoneRepository)
   const buildService = () =>
-    new ConversationSummaryService(conversationHistory as never, summarizer as never, conversationSummaryRepository, projectMemory, unitOfWork as never)
-  return { conversationSummaryRepository, memoryFactRepository, summarizer, buildService }
+    new ConversationSummaryService(
+      conversationHistory as never,
+      summarizer as never,
+      conversationSummaryRepository,
+      projectMemory,
+      unitOfWork as never,
+      memoryTombstoneRepository,
+    )
+  return { conversationSummaryRepository, memoryFactRepository, memoryTombstoneRepository, summarizer, buildService }
 }
 
 const request = { conversationId: 'conversation-1', ownerId: 'owner', resolveScope }

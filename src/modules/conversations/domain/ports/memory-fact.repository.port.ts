@@ -6,4 +6,6 @@ export abstract class MemoryFactRepositoryPort {
   abstract findActive(ownerId: string, account: MemoryAccountEnum, scope: string, now: Date, limit: number): Promise<MemoryFactType[]>
   // Decisão e fato substituem o que houver do assunto; hipótese só substitui hipótese. Mesmo enunciado vigente = nada muda.
   abstract record(createMemoryFact: CreateMemoryFactType): Promise<MemoryFactRecordResultEnum>
+  // Esquecer apaga todas as versões do assunto no escopo e devolve o que apagou (para propagar aos resumos).
+  abstract deleteSubject(ownerId: string, account: MemoryAccountEnum, scope: string, subject: string): Promise<MemoryFactType[]>
 }

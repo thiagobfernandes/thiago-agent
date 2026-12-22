@@ -2,6 +2,7 @@ import { ConversationActionEnum as Action } from './conversation-action.enum.js'
 import { MISSING_TARGET_REPLY, NOTHING_TO_APPROVE_REPLY, UNKNOWN_PROJECT_REPLY, resolveConversationDecision } from './conversation-decision.resolver.js'
 import { ConversationIntentEnum as Intent } from './conversation-intent.enum.js'
 import type { ConversationalInputType, ConversationIntentOutputType } from './conversational.types.js'
+import { MemoryOperationEnum } from './memory-operation.enum.js'
 import { PreferenceKeyEnum } from './preference-key.enum.js'
 import { ProjectIntentEnum } from './project-intent.enum.js'
 import { SpecialistEnum } from './specialist.enum.js'
@@ -20,6 +21,12 @@ describe('resolveConversationDecision', () => {
     ['pergunta', Intent.QUESTION],
   ])('%s responde sem efeito', (_name, intent) => {
     expect(resolve({ intent, projectSlug: 'orbita' })).toMatchObject({ action: Action.REPLY, reply: 'resposta do modelo' })
+  })
+
+  it('pedido sobre a memória só segue com a intenção memory, sem efeito além da resposta', () => {
+    const memoryRequest = { operation: MemoryOperationEnum.FORGET, reference: 'banco' }
+    expect(resolve({ intent: Intent.MEMORY, memoryRequest })).toMatchObject({ action: Action.REPLY, memoryRequest })
+    expect(resolve({ intent: Intent.QUESTION, memoryRequest }).memoryRequest).toBeUndefined()
   })
 
   it('M01/M02 preferência duradoura segue para o registro; a pontual e a de outra intenção não', () => {

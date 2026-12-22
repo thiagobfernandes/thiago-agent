@@ -17,6 +17,13 @@ export class UserDirectiveInMemoryRepository extends UserDirectiveRepositoryPort
       .map((userDirective) => ({ ...userDirective }))
   }
 
+  async deleteSlot(ownerId: string, account: MemoryAccountEnum, scope: string, key: string): Promise<UserDirectiveType[]> {
+    if (this.unavailable) throw new Error('memória indisponível')
+    const deleted = this.directives.filter((userDirective) => isSameSlot(userDirective, { ownerId, account, scope, key } as CreateUserDirectiveType))
+    for (const userDirective of deleted) this.directives.splice(this.directives.indexOf(userDirective), 1)
+    return deleted
+  }
+
   async replace(createUserDirective: CreateUserDirectiveType): Promise<UserDirectiveType> {
     if (this.unavailable) throw new Error('memória indisponível')
     const userDirective: UserDirectiveType = { ...createUserDirective, id: randomUUID() }

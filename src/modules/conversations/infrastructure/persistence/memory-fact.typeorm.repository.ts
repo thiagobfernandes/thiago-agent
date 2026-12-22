@@ -30,6 +30,12 @@ export class MemoryFactTypeormRepository extends MemoryFactRepositoryPort {
     return memoryFactOrmEntities.map((memoryFactOrmEntity) => memoryFactOrmEntity.toModel())
   }
 
+  async deleteSubject(ownerId: string, account: MemoryAccountEnum, scope: string, subject: string): Promise<MemoryFactType[]> {
+    const memoryFactOrmEntities = await this.repository.find({ where: { ownerId, account, scope, subject } })
+    if (memoryFactOrmEntities.length) await this.repository.delete({ ownerId, account, scope, subject })
+    return memoryFactOrmEntities.map((memoryFactOrmEntity) => memoryFactOrmEntity.toModel())
+  }
+
   // Trava a linha vigente do assunto para duas gravações simultâneas não decidirem sobre o mesmo estado.
   async record(createMemoryFact: CreateMemoryFactType): Promise<MemoryFactRecordResultEnum> {
     const { ownerId, account, scope, subject } = createMemoryFact

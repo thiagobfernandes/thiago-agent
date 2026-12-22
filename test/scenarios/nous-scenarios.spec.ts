@@ -1,6 +1,7 @@
 import type { HookInput } from '@anthropic-ai/claude-agent-sdk'
 import { ExecutionRestrictionRegistry } from '../../src/shared/agent-kit/application/execution-restriction.registry.js'
-import { ConversationActionEnum, ConversationIntentEnum, PreferenceKeyEnum } from '../../src/modules/agents/index.js'
+import { ConversationActionEnum, ConversationIntentEnum, MemoryOperationEnum, PreferenceKeyEnum } from '../../src/modules/agents/index.js'
+import { MEMORY_NOT_FOUND_REPLY, MEMORY_UNAVAILABLE_REPLY } from '../../src/modules/conversations/application/services/memory-control.service.js'
 import { ExecutionCanceledError } from '../../src/modules/project-management/application/services/project-execution.service.js'
 import type { ProjectTaskEntity } from '../../src/modules/project-management/domain/entities/project-task.entity.js'
 import { AgentAccountEnum } from '../../src/shared/agent-kit/domain/agent-account.enum.js'
@@ -490,7 +491,7 @@ describe('resumos e decisões por projeto (RM-018)', () => {
     await scenario.send('Mudei de ideia: na Orbita vai ser Postgres', decide('Orbita:  banco de dados', 'Usar Postgres', 'orbita'))
     const active = scenario.memoryFacts.facts.filter((memoryFact) => !memoryFact.supersededAt)
     expect(active.map((memoryFact) => memoryFact.statement)).toEqual(['Usar Postgres'])
-    expect(active[0]).toMatchObject({ account: 'work', scope: 'project:orbita', source: expect.stringMatching(/^whatsapp:/) })
+    expect(active[0]).toMatchObject({ account: 'work', scope: 'project:orbita', source: expect.stringMatching(/^message:/) })
     await scenario.send('Planeja a migração da Orbita', james.reply('Ok.'))
     expect(scenario.jamesInputs.at(-1)!.projectMemory).toContain('Usar Postgres')
     expect(scenario.jamesInputs.at(-1)!.projectMemory).not.toContain('MySQL')
@@ -551,6 +552,155 @@ describe('resumos e decisões por projeto (RM-018)', () => {
   })
 })
 
+describe('consulta, correção e esquecimento (RM-019)', () => {
+  const memory = (operation: MemoryOperationEnum, reference?: string, newValue?: string) =>
+    james.intent({ intent: ConversationIntentEnum.MEMORY, reply: 'Vou ver.', memoryRequest: { operation, reference, newValue } })
+  const prefer = (key: PreferenceKeyEnum, value: string) =>
+    james.intent({ intent: ConversationIntentEnum.PREFERENCE, reply: 'Anotado.', preference: { key, value, durable: true, projectScoped: false } })
+  const decide = (subject: string, statement: string, projectSlug?: string) =>
+    james.intent({ intent: ConversationIntentEnum.CHAT, projectSlug, memoryFact: { subject, statement, kind: 'decision' } })
+  const codeOf = (id: string) => id.replace(/-/g, '').slice(0, 6)
+  const ORBITA_DECISION = 'Na Orbita vamos usar Postgres'
+
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('lista só a memória da rodada, com origem, escopo e data, explica de onde veio e tira a conversa sobre memória do contexto', async () => {
+    const scenario = createNousScenario()
+    await scenario.send('Prefiro respostas curtas', prefer(PreferenceKeyEnum.RESPONSE_LENGTH, 'curtas'))
+    await scenario.send(ORBITA_DECISION, decide('orbita: banco', 'Usar Postgres', 'orbita'))
+    // Citar o projeto pessoal tira a rodada do foco da Orbita herdado da mensagem anterior.
+    const personal = await scenario.send('Fora do trabalho, no Caderno: o que você lembra de mim?', memory(MemoryOperationEnum.LIST))
+    expect(personal.reply).toMatch(/#[0-9a-f]{6} Preferência · Tamanho das respostas: curtas — geral; você disse em \d{2}\/\d{2}/)
+    expect(personal.reply).not.toContain('Postgres')
+    const work = await scenario.send('E da Orbita, o que você guarda?', memory(MemoryOperationEnum.LIST))
+    expect(work.reply).toContain('Decisão · orbita: banco: Usar Postgres — só no projeto orbita')
+    const why = await scenario.send('Por que você acha que prefiro curtas?', memory(MemoryOperationEnum.EXPLAIN, 'curtas'))
+    expect(why.reply).toContain('Isso vem do que eu guardei')
+    expect(why.reply).toContain('Tamanho das respostas: curtas')
+    await scenario.send('Bom dia')
+    const history = scenario.jamesInputs
+      .at(-1)!
+      .history.map((turn) => turn.text)
+      .join('\n')
+    expect(history).not.toContain('O que eu guardo nesta conversa')
+    expect(history).not.toContain('o que você lembra de mim?')
+  })
+
+  it('M07 esquecer em dois passos: some da memória, dos resumos e do contexto, depois de reiniciar e de resumir de novo', async () => {
+    const scenario = createNousScenario()
+    scenario.summarizeNext(() => ({
+      summary: 'Na Orbita ficou Postgres.',
+      facts: [{ subject: 'orbita: banco', statement: 'Usar Postgres', kind: 'decision', confirmedByOwner: true }],
+    }))
+    await scenario.send(ORBITA_DECISION, decide('orbita: banco', 'Usar Postgres', 'orbita'))
+    for (let index = 0; index < 14; index++) await scenario.send('orbita detalhe ' + index, james.reply('ok'))
+    await scenario.memoryIdle()
+    expect(scenario.summaries.summaries[0]).toMatchObject({ scope: 'project:orbita', summary: 'Na Orbita ficou Postgres.' })
+    const [fact] = scenario.memoryFacts.facts
+    const code = codeOf(fact.id)
+
+    const proposal = await scenario.send('Esquece isso do banco da Orbita', memory(MemoryOperationEnum.FORGET, 'banco'))
+    expect(proposal.reply).toContain(`esquece #${code}`)
+    expect(proposal.reply).toContain('não mudam')
+    expect(scenario.memoryFacts.facts).toHaveLength(1)
+
+    const jamesCalls = scenario.jamesInputs.length
+    const confirmation = await scenario.send(`esquece #${code}`)
+    expect(confirmation.reply).toContain('Pronto, esqueci “orbita: banco”')
+    expect(scenario.jamesInputs).toHaveLength(jamesCalls)
+    expect(scenario.memoryFacts.facts).toHaveLength(0)
+    expect(scenario.summaries.summaries[0].summary).toBe('')
+    expect(JSON.stringify(scenario.tombstones.tombstones)).not.toContain('Postgres')
+
+    scenario.restart()
+    for (let index = 0; index < 12; index++) await scenario.send('orbita mais ' + index, james.reply('ok'))
+    await scenario.memoryIdle()
+    expect(scenario.summarizerInputs.at(-1)!.turns.map((turn) => turn.text)).not.toContain(ORBITA_DECISION)
+    expect(scenario.memoryFacts.facts).toHaveLength(0)
+    await scenario.send('E a Orbita?', james.intent({ intent: ConversationIntentEnum.STATUS, projectSlug: 'orbita' }))
+    expect(scenario.jamesInputs.at(-1)!.projectMemory ?? '').not.toContain('Usar Postgres')
+    expect(scenario.jamesInputs.at(-1)!.history.map((turn) => turn.text)).not.toContain(ORBITA_DECISION)
+    const listing = await scenario.send('O que você guarda da Orbita?', memory(MemoryOperationEnum.LIST))
+    expect(listing.reply).not.toContain('Postgres')
+  })
+
+  it('M08 código de item de outra conta responde igual a código inexistente e não apaga nada', async () => {
+    const scenario = createNousScenario()
+    await scenario.send(ORBITA_DECISION, decide('orbita: banco', 'Usar Postgres', 'orbita'))
+    const code = codeOf(scenario.memoryFacts.facts[0].id)
+    await scenario.send('Agora sobre o Caderno', james.reply('Ok.'))
+    const otherAccount = await scenario.send(`esquece #${code}`)
+    const missing = await scenario.send('esquece #000000')
+    expect(otherAccount.reply).toBe(MEMORY_NOT_FOUND_REPLY)
+    expect(missing.reply).toBe(otherAccount.reply)
+    expect(scenario.memoryFacts.facts).toHaveLength(1)
+    await scenario.sendAsGuest(`esquece #${code}`)
+    expect(scenario.memoryFacts.facts).toHaveLength(1)
+    const guest = await scenario.sendAsGuest('O que você lembra de mim?', memory(MemoryOperationEnum.LIST))
+    expect(guest.reply).toBe('Não guardo memória de conversa para este contato.')
+  })
+
+  it('corrigir guarda a versão nova e preserva o histórico; referência ambígua mostra opções mínimas', async () => {
+    const scenario = createNousScenario()
+    await scenario.send('Prefiro respostas curtas', prefer(PreferenceKeyEnum.RESPONSE_LENGTH, 'curtas'))
+    await scenario.send('Prefiro respostas em tópicos', prefer(PreferenceKeyEnum.RESPONSE_FORMAT, 'tópicos'))
+    const ambiguous = await scenario.send('Corrige minha preferência de respostas', memory(MemoryOperationEnum.CORRECT, 'respostas', 'médias'))
+    expect(ambiguous.reply).toContain('Achei mais de um item')
+    expect(ambiguous.reply.split('\n').filter((line) => line.startsWith('- #'))).toHaveLength(2)
+    const corrected = await scenario.send('Corrige: tamanho médio', memory(MemoryOperationEnum.CORRECT, 'tamanho', 'médias'))
+    expect(corrected.reply).toBe('Corrigi: “Tamanho das respostas” agora é “médias” (antes: “curtas”).')
+    const lengthDirectives = scenario.userDirectives.directives.filter((userDirective) => userDirective.key === PreferenceKeyEnum.RESPONSE_LENGTH)
+    expect(lengthDirectives.map((userDirective) => [userDirective.value, Boolean(userDirective.supersededAt)])).toEqual([
+      ['curtas', true],
+      ['médias', false],
+    ])
+    await scenario.send('Bom dia')
+    expect(scenario.jamesInputs.at(-1)!.directives).toContain('Tamanho das respostas: médias')
+    expect(scenario.jamesInputs.at(-1)!.history.map((turn) => turn.text)).not.toContain('Prefiro respostas curtas')
+  })
+
+  it('fato vencido não aparece; memória indisponível não altera nada', async () => {
+    const scenario = createNousScenario()
+    await scenario.memoryFacts.record({
+      ownerId: 'owner-chat',
+      account: 'personal' as never,
+      scope: 'global',
+      subject: 'viagem',
+      statement: 'Fora até sexta',
+      kind: 'fact' as never,
+      source: 'message:antiga',
+      recordedAt: new Date(Date.now() - 86_400_000),
+      validUntil: new Date(Date.now() - 1000),
+    })
+    expect((await scenario.send('O que você lembra?', memory(MemoryOperationEnum.LIST))).reply).not.toContain('viagem')
+    scenario.memoryFacts.unavailable = true
+    expect((await scenario.send('O que você lembra?', memory(MemoryOperationEnum.LIST))).reply).toBe(MEMORY_UNAVAILABLE_REPLY)
+  })
+
+  it('memória desligada: nada entra no prompt nem é gravado, mas consultar e apagar continuam; corrigir avisa', async () => {
+    vi.stubEnv('CONVERSATION_MEMORY_ENABLED', 'false')
+    const scenario = createNousScenario()
+    await scenario.userDirectives.replace({
+      ownerId: 'owner-chat',
+      account: 'personal' as never,
+      scope: 'global',
+      key: PreferenceKeyEnum.TONE,
+      value: 'informal',
+      source: 'message:antiga',
+      validFrom: new Date(),
+    })
+    await scenario.send('Bom dia')
+    expect(scenario.jamesInputs.at(-1)!.directives).toBeUndefined()
+    expect((await scenario.send('O que você lembra?', memory(MemoryOperationEnum.LIST))).reply).toContain('Tom: informal')
+    expect((await scenario.send('Corrige o tom', memory(MemoryOperationEnum.CORRECT, 'tom', 'formal'))).reply).toContain('memória está desligada')
+    const code = codeOf(scenario.userDirectives.directives[0].id)
+    expect((await scenario.send(`esquece #${code}`)).reply).toContain('Pronto, esqueci')
+    expect(scenario.userDirectives.directives).toHaveLength(0)
+    const stillAnswers = await scenario.send('Como está a Orbita?', james.reply('Sem demandas.'))
+    expect(stillAnswers.reply).toBe('Sem demandas.')
+  })
+})
+
 describe('preferências explícitas (RM-017)', () => {
   const preference = (value: string, overrides: { key?: PreferenceKeyEnum; durable?: boolean; projectScoped?: boolean } = {}) =>
     james.intent({
@@ -572,7 +722,7 @@ describe('preferências explícitas (RM-017)', () => {
     expect(active(scenario).map((userDirective) => userDirective.value)).toEqual(['curtas'])
     const [longer] = scenario.userDirectives.directives
     expect(longer).toMatchObject({ value: 'longas', supersededById: active(scenario)[0].id })
-    expect(active(scenario)[0].source).toMatch(/^whatsapp:/)
+    expect(active(scenario)[0].source).toMatch(/^message:/)
     scenario.restart()
     await scenario.send('Bom dia')
     expect(scenario.jamesInputs.at(-1)!.directives).toBe('- Tamanho das respostas: curtas')

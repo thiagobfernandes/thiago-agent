@@ -25,6 +25,12 @@ export class UserDirectiveTypeormRepository extends UserDirectiveRepositoryPort 
     return userDirectiveOrmEntities.map((userDirectiveOrmEntity) => userDirectiveOrmEntity.toModel())
   }
 
+  async deleteSlot(ownerId: string, account: MemoryAccountEnum, scope: string, key: string): Promise<UserDirectiveType[]> {
+    const userDirectiveOrmEntities = await this.repository.find({ where: { ownerId, account, scope, key } })
+    if (userDirectiveOrmEntities.length) await this.repository.delete({ ownerId, account, scope, key })
+    return userDirectiveOrmEntities.map((userDirectiveOrmEntity) => userDirectiveOrmEntity.toModel())
+  }
+
   async replace(createUserDirective: CreateUserDirectiveType): Promise<UserDirectiveType> {
     const userDirective: UserDirectiveType = { ...createUserDirective, id: randomUUID() }
     const { ownerId, account, scope, key } = createUserDirective

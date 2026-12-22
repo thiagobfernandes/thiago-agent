@@ -18,7 +18,7 @@ Suíte offline dos cenários do anexo A do roadmap. Roda no `npm test`, sem rede
 - `it.fails` → expectativa correta **ainda não atendida**. O teste descreve o certo; quando a tarefa indicada corrigir, ele passa a "falhar" e precisa virar `it`. Não conta como sucesso.
 - `it.todo` → fluxo que ainda não existe para testar.
 
-Resultado na branch `feat/roadmap-evolucao` depois de RM-018: **98 cenários passam · nenhuma falha conhecida · 2 pendentes (C08 e C09, fases 6 e 4)** (o contrato de intenção e o roteador também têm provas de unidade, listadas abaixo) (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
+Resultado na branch `feat/roadmap-evolucao` depois de RM-019: **104 cenários passam · nenhuma falha conhecida · 2 pendentes (C08 e C09, fases 6 e 4)** (o contrato de intenção e o roteador também têm provas de unidade, listadas abaixo) (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
 
 ## Cobertura por cenário
 
@@ -131,4 +131,17 @@ EVAL_REPEATS=3 EVAL_MAX_USD=2 npm run agents:eval:james
 | Estado das demandas ilegível: James avisado, memória fora | atendido | `handle-conversation-message.use-case.spec.ts` |
 | Proposta de decisão técnica do Documentation vira pergunta na mensagem final | atendido | `task-execution.workflow.spec.ts` |
 | Qualidade real dos resumos e da extração de decisões | não validado (eval pago) | — |
+
+## Consulta, correção e esquecimento (RM-019)
+
+| Cenário | Estado | Onde |
+|---|---|---|
+| Listar e explicar só a memória da rodada, com origem, escopo e data; conversa sobre memória fora do contexto depois | atendido | bloco "consulta, correção e esquecimento (RM-019)" |
+| M07 Item esquecido (em dois passos) não volta: some da memória, do resumo, do histórico do James, depois de reiniciar e de um resumo novo que o encontra de novo | atendido | idem; `memory-control.service.spec.ts`; Postgres em `project-memory.typeorm.repository.integration.spec.ts` |
+| M08 Código de outra conta responde igual a inexistente e não apaga nada; quem não é o dono não tem memória | atendido | idem |
+| Corrigir guarda a versão nova (histórico preservado); referência ambígua mostra até 3 opções | atendido | idem |
+| Fato vencido fora da lista; memória indisponível não altera nada | atendido | idem |
+| Memória desligada: nada no prompt nem gravado; consultar e apagar continuam; status responde | atendido | idem |
+| Consulta por outro canal autorizado | não se aplica hoje | só o WhatsApp do dono tem memória; `POST /tasks` não lê nem grava memória |
+| O modelo real reconhecer os pedidos de memória | não validado (eval pago) | — |
 

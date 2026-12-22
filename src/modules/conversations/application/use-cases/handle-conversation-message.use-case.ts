@@ -26,6 +26,7 @@ import { DirectiveRecordOutcomeEnum, UserDirectiveService, type DirectiveScopeTy
 import { ConversationSummaryService, type ResolvedMemoryScopeType } from '../services/conversation-summary.service.js'
 import { buildMemoryScope, type MemoryScopeType } from '../services/memory-scope.builder.js'
 import { ProjectMemoryService } from '../services/project-memory.service.js'
+import { extractForgetCode, MemoryControlService } from '../services/memory-control.service.js'
 import type { MemoryFactKindEnum } from '../../domain/enums/memory-fact-kind.enum.js'
 import {
   ConversationRouteKindEnum,
@@ -64,6 +65,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     private readonly userDirectives?: UserDirectiveService,
     private readonly projectMemory?: ProjectMemoryService,
     private readonly conversationSummaries?: ConversationSummaryService,
+    private readonly memoryControl?: MemoryControlService,
   ) {}
 
   // Entrega repetida do mesmo evento do canal (reconexão, reinício) não decide de novo nem duplica efeitos.
@@ -106,17 +108,22 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
   ): Promise<ConversationReplyDTO> {
     const { requesterId } = handleConversationMessageDTO
     const text = redactSecretText(handleConversationMessageDTO.text)
-    // Retomada: o pedido já está no histórico e não entra duas vezes nem como mensagem anterior.
-    const recentMessages = (await this.conversationHistory.findRecentMessages(conversationEntity.id)).filter(
-      (conversationMessageEntity) => conversationMessageEntity.id !== requestMessageId,
-    )
     const { ownerMessageId } = handleConversationMessageDTO
+    // Retomada: o pedido já está no histórico e não entra duas vezes nem como mensagem anterior. Mensagem esquecida ou de
+    // conversa sobre a memória também não volta ao contexto do James.
+    const recentMessages = await this.findContextMessages(conversationEntity.id, requestMessageId, ownerMessageId ? requesterId : undefined)
     // Escopo antes de qualquer prompt: decide a conta do James e o que do histórico ele pode ver nesta rodada.
     const focus = { pendingProjectId: conversationEntity.pendingProject?.projectId, previousContextProject: findLastReplyContextProject(recentMessages) }
     const scope = ownerMessageId ? await this.atlas?.conversationScope(text, focus) : undefined
     const contextProject = scope?.project?.slug
     const replyContext: ReplyContextType = { contextProject, inboundEventKey }
-    if (!requestMessageId) await this.recordRequest(conversationEntity, text, replyContext)
+    const currentRequestMessageId = requestMessageId ?? (await this.recordRequest(conversationEntity, text, replyContext))
+    // Memória só do dono e do escopo da rodada; a conta pessoal nunca recebe o que veio de contexto de trabalho.
+    const memoryScope = ownerMessageId ? buildMemoryScope(requesterId, scope?.project) : undefined
+    const directiveScope: DirectiveScopeType | undefined = ownerMessageId
+      ? { ownerId: requesterId, professional: Boolean(scope?.project?.professional), projectSlug: scope?.project?.slug }
+      : undefined
+    const memoryControlScope = memoryScope && directiveScope ? { memoryScope, directiveScope, requestMessageId: currentRequestMessageId } : undefined
     const pending = conversationEntity.pendingProject
     const approvalRequestOpen = isApprovalRequestOpen(recentMessages, conversationEntity.pendingPlan)
     let change: AtlasTurn['pending'] | null | undefined
@@ -148,6 +155,18 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
           managedReplyContext,
         )
       })
+    // Conversa sobre a memória fica fora do contexto dos agentes depois (histórico do James e resumos).
+    const replyMemoryTurn = async (reply: string) => {
+      const { conversationReplyDTO, replyMessageId } = await this.unitOfWork.run(async () => ({
+        replyMessageId: await this.appendAssistantMessage({ conversationId: conversationEntity.id, text: reply }, replyContext),
+        conversationReplyDTO: this.buildReply(conversationEntity, { action: ConversationActionEnum.REPLY, reply }, replyContext),
+      }))
+      await this.memoryControl?.hideMessages(requesterId, [currentRequestMessageId, replyMessageId])
+      return conversationReplyDTO
+    }
+    // Confirmação de exclusão, como “aprovo CÓDIGO”: comando exato do dono, antes de qualquer interpretação.
+    const forgetCode = memoryControlScope ? extractForgetCode(text) : undefined
+    if (forgetCode && memoryControlScope && this.memoryControl) return replyMemoryTurn(await this.memoryControl.forget(forgetCode, memoryControlScope))
     // Antes do James, só comandos completos e objetivos (código, aprovação, cancelamento, "Atlas …"); texto livre é com ele.
     const legacyPlan = !pending && ownerMessageId ? conversationEntity.pendingPlan : undefined
     const routeContext: ConversationRouteContextType = {
@@ -180,13 +199,8 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     // Só o dono: o estado vem do banco e da outbox, não do histórico, e respeita o escopo da rodada.
     const demandStatus = ownerMessageId ? await this.findDemandStatus(requesterId, text, scope) : undefined
     // Memória só depois do estado: sem estado confiável, o resumo antigo não entra (não vira base de ação nem de status).
-    const memoryScope = ownerMessageId ? buildMemoryScope(requesterId, scope?.project) : undefined
     const projectMemory =
       memoryScope && demandStatus !== DEMAND_STATUS_UNAVAILABLE ? await this.projectMemory?.buildContext(memoryScope, conversationEntity.id) : undefined
-    // Preferências só do dono e do escopo da rodada; a conta pessoal nunca recebe as ditas em contexto de trabalho.
-    const directiveScope: DirectiveScopeType | undefined = ownerMessageId
-      ? { ownerId: requesterId, professional: Boolean(scope?.project?.professional), projectSlug: scope?.project?.slug }
-      : undefined
     const directives = directiveScope ? await this.userDirectives?.buildContext(directiveScope) : undefined
     const interpretedDecision = await this.decideInScope(scope, () =>
       this.decideNextStep(conversationEntity, safeHistory, text, {
@@ -201,8 +215,12 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     )
     // Sem marca de projeto: a próxima rodada não herda o foco de uma conta que acabou de falhar.
     if (!interpretedDecision) return replyManaged(buildWorkAccountUnavailableReply(scope?.project?.name), { ...replyContext, contextProject: undefined })
-    const initialDecision = await this.recordPreferenceWhenDeclared(interpretedDecision, directiveScope, ownerMessageId)
-    await this.recordFactWhenDeclared(initialDecision, memoryScope, ownerMessageId)
+    if (interpretedDecision.memoryRequest)
+      return memoryControlScope && this.memoryControl
+        ? replyMemoryTurn(await this.memoryControl.handle(interpretedDecision.memoryRequest, memoryControlScope))
+        : replyManaged(NO_MEMORY_FOR_CONTACT_REPLY)
+    const initialDecision = await this.recordPreferenceWhenDeclared(interpretedDecision, directiveScope, currentRequestMessageId)
+    await this.recordFactWhenDeclared(initialDecision, memoryScope, currentRequestMessageId)
     const routedReply = await this.followRoute(routeConversation(initialDecision, routeContext), routeInput)
     if (routedReply) return replyManaged(routedReply)
 
@@ -215,10 +233,10 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
   private async recordPreferenceWhenDeclared(
     conversationDecision: ConversationDecisionType,
     directiveScope: DirectiveScopeType | undefined,
-    ownerMessageId: string | undefined,
+    requestMessageId: string,
   ): Promise<ConversationDecisionType> {
-    if (!conversationDecision.preference || !directiveScope || !ownerMessageId || !this.userDirectives) return conversationDecision
-    const directiveRecordOutcome = await this.userDirectives.record(directiveScope, conversationDecision.preference, 'whatsapp:' + ownerMessageId)
+    if (!conversationDecision.preference || !directiveScope || !this.userDirectives) return conversationDecision
+    const directiveRecordOutcome = await this.userDirectives.record(directiveScope, conversationDecision.preference, 'message:' + requestMessageId)
     const outcomeReply = DIRECTIVE_OUTCOME_REPLIES[directiveRecordOutcome]
     return outcomeReply ? { ...conversationDecision, reply: outcomeReply } : conversationDecision
   }
@@ -227,11 +245,11 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
   private async recordFactWhenDeclared(
     conversationDecision: ConversationDecisionType,
     memoryScope: MemoryScopeType | undefined,
-    ownerMessageId: string | undefined,
+    requestMessageId: string,
   ): Promise<void> {
     const memoryFact = conversationDecision.memoryFact
-    if (!memoryFact || !memoryScope || !ownerMessageId || !this.projectMemory) return
-    await this.projectMemory.recordFact(memoryScope, { ...memoryFact, kind: memoryFact.kind as MemoryFactKindEnum }, 'whatsapp:' + ownerMessageId)
+    if (!memoryFact || !memoryScope || !this.projectMemory) return
+    await this.projectMemory.recordFact(memoryScope, { ...memoryFact, kind: memoryFact.kind as MemoryFactKindEnum }, 'message:' + requestMessageId)
   }
 
   // Falha ao ler o estado não derruba a conversa: o James é avisado de que não pode afirmar andamento.
@@ -294,7 +312,23 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     }
   }
 
-  private async recordRequest(conversationEntity: ConversationEntity, text: string, { contextProject, inboundEventKey }: ReplyContextType): Promise<void> {
+  private async findContextMessages(
+    conversationId: string,
+    requestMessageId: string | undefined,
+    ownerId: string | undefined,
+  ): Promise<ConversationMessageEntity[]> {
+    const recentMessages = (await this.conversationHistory.findRecentMessages(conversationId)).filter(
+      (conversationMessageEntity) => conversationMessageEntity.id !== requestMessageId,
+    )
+    if (!ownerId || !this.memoryControl) return recentMessages
+    const hiddenIds = await this.memoryControl.findHiddenMessageIds(
+      ownerId,
+      recentMessages.map((conversationMessageEntity) => conversationMessageEntity.id),
+    )
+    return recentMessages.filter((conversationMessageEntity) => !hiddenIds.has(conversationMessageEntity.id))
+  }
+
+  private async recordRequest(conversationEntity: ConversationEntity, text: string, { contextProject, inboundEventKey }: ReplyContextType): Promise<string> {
     const requestMessageEntity = await this.conversationHistory.appendMessage({
       conversationId: conversationEntity.id,
       role: ConversationMessageRoleEnum.REQUESTER,
@@ -302,13 +336,14 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
       contextProject,
     })
     if (inboundEventKey) await this.inboundEvents.recordRequest(inboundEventKey, requestMessageEntity.id)
+    return requestMessageEntity.id
   }
 
   // Sempre dentro da transação da resposta: gravar a resposta e marcar o evento como respondido é um passo só.
   private async appendAssistantMessage(
     { conversationId, text, taskId }: { conversationId: string; text: string; taskId?: string },
     { contextProject, inboundEventKey }: ReplyContextType,
-  ): Promise<void> {
+  ): Promise<string> {
     const replyMessageEntity = await this.conversationHistory.appendMessage({
       conversationId,
       role: ConversationMessageRoleEnum.ASSISTANT,
@@ -317,6 +352,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
       contextProject,
     })
     if (inboundEventKey) await this.inboundEvents.recordReply(inboundEventKey, replyMessageEntity.id)
+    return replyMessageEntity.id
   }
 
   private buildReply(
@@ -469,6 +505,8 @@ type DecisionContextType = {
   projectMemory?: string
   trustApproval: boolean
 }
+
+const NO_MEMORY_FOR_CONTACT_REPLY = 'Não guardo memória de conversa para este contato.'
 
 const DEMAND_STATUS_UNAVAILABLE = 'Indisponível agora: não consegui ler o estado das demandas no banco. Não afirme andamento de nenhuma demanda.'
 
