@@ -612,3 +612,18 @@ O teto de cada agente fica em `agent-context.footprint.spec.ts` (medido + ~10%).
 - **Esclarecimento do Reviewer.** Vai junto com a reprovação e não abre rodada extra: o Developer já ia rodar para corrigir. Esclarecimento com aprovação é ignorado.
 - **O conteúdo da trilha é gravado com a mesma máscara de segredos do diário** (`redactStringValues`). A pergunta e a evidência são texto do modelo. A RM-024 não criou log novo, e nenhum log carrega esse texto.
 
+## RM-025
+
+- **"Etapa" = rodada do Developer** (`developer:<rodada de revisão>`). Cada rodada tem até 2 encaminhamentos (`MAX_HANDOFF_HOPS_PER_STAGE`), no lugar do antigo limite de 2 dúvidas por execução inteira (`MAX_TECHNICAL_QUESTION_ROUNDS`). O total por execução continua limitado: até 2 por rodada vezes `MAX_REVIEW_ROUNDS`, além do teto de custo do projeto. `questionRounds` continua no estado só porque faz parte da chave do diário, e trocá-la quebraria a retomada de tarefas em andamento. **Para revisão.**
+- **Pergunta repetida.** O id não inclui mais o número da dúvida, então a mesma pergunta normalizada na mesma etapa tem o mesmo id.
+  - Repetida depois de respondida ou recusada, não há segunda consulta: a execução para e o dono recebe a pergunta com a resposta já dada.
+  - O registro original continua sendo a única resposta efetiva (H01).
+  - Comportamento novo: antes, três perguntas iguais seguidas geravam duas consultas ao Supervisor. O teste C32 passou a usar perguntas diferentes, como o do caso de uso já fazia.
+- **Retomada (H03).** O diário guarda o resultado de cada nó com a trilha.
+  - Se o processo cai depois de gravar a resposta, o Supervisor não roda de novo, e o Developer recebe a resposta e o limite intacto.
+  - Se a queda é antes da resposta, a consulta roda uma vez na retomada. O Supervisor só lê, então repetir não tem efeito externo.
+  - Os testes usam o diário em memória da suíte do workflow. O SQL do diário não mudou.
+- **Escopo (H04).** O critério é objetivo: a resposta do Supervisor acrescenta a `affectedPaths` um caminho fora dos aprovados (mesmo caminho ou pasta). Nesse caso a resposta vira `needs_intervention`, e a execução para com o pedido de plano revisado e aprovação. Mudança de escopo sem caminho novo (por exemplo "rode uma migração" no mesmo arquivo) depende de o Supervisor marcar `needs_intervention`, como o prompt manda, e das políticas de operação, que continuam valendo. **Para revisão.**
+- **Orçamento compartilhado.** O tempo, os tokens e o `taskBudget` já eram conferidos pelo `ExecuteTaskUseCase` depois de cada etapa, antes da próxima começar. Isso também vale antes de cada salto. O teste prova que a falha nessa conferência impede a consulta. Fora de projeto (sem `trelloCardId`) não há orçamento de tarefa, só o teto por execução (`AGENT_MAX_BUDGET_USD`).
+- **Custo e impacto.** Cada resposta grava `costUsd` e `executionId`, e o efeito fica em `effect`. A agregação no relatório de custo fica para quando houver dados reais. Nenhuma fila nova foi criada, e o Slack segue só como canal de mensagens determinísticas.
+

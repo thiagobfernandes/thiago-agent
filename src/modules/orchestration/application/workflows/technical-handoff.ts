@@ -19,7 +19,10 @@ const HANDOFF_ROUTES: Readonly<Record<string, readonly string[]>> = {
   [HandoffAgentEnum.REVIEWER]: [HandoffAgentEnum.DEVELOPER],
 }
 
-export type HandoffAnswerRecordType = HandoffAnswerType & { executionId?: string; planVersion: number }
+// Encaminhamentos por etapa (RM-025, valor da auditoria). A resposta vinculada volta ao solicitante sem contar outro salto.
+export const MAX_HANDOFF_HOPS_PER_STAGE = 2
+
+export type HandoffAnswerRecordType = HandoffAnswerType & { executionId?: string; planVersion: number; costUsd?: number }
 
 export type TechnicalHandoffType = {
   id: string
@@ -90,7 +93,7 @@ export function findHandoffRejection(handoff: TechnicalHandoffType, state: TaskE
 export function answerHandoff(
   handoff: TechnicalHandoffType,
   handoffAnswer: HandoffAnswerType,
-  answerContext: { executionId?: string; planVersion: number },
+  answerContext: { executionId?: string; planVersion: number; costUsd?: number },
 ): TechnicalHandoffType {
   return {
     ...handoff,
@@ -127,8 +130,26 @@ export function findClarificationAnswer(state: TaskExecutionStateType): Technica
   )
 }
 
+// Etapa = rodada do Developer. Sem o número da dúvida: a mesma pergunta na mesma etapa tem o mesmo id (repetição ou ciclo).
 export function buildDeveloperStage(state: TaskExecutionStateType): string {
-  return `developer:${state.reviewRounds}:${state.questionRounds}`
+  return `developer:${state.reviewRounds}`
+}
+
+// Saltos já usados pelo remetente nesta etapa, contados na trilha gravada no diário: o limite sobrevive a reinício.
+export function countStageHops(state: TaskExecutionStateType, from: HandoffAgentEnum, stage: string): number {
+  return state.technicalHandoffs.filter((handoff) => handoff.from === from && handoff.stage === stage && handoff.status !== HandoffStatusEnum.REJECTED).length
+}
+
+export function findHandoffById(state: TaskExecutionStateType, handoffId: string): TechnicalHandoffType | undefined {
+  return state.technicalHandoffs.find((handoff) => handoff.id === handoffId)
+}
+
+// Caminho novo na resposta = escopo maior que o aprovado (migração, outro repositório, ação fora do plano).
+export function findScopeExpansion(previousPlan: { affectedPaths: string[] } | undefined, nextPlan: { affectedPaths: string[] }): string[] {
+  const approvedPaths = (previousPlan?.affectedPaths ?? []).map(normalizeRelativePath)
+  return nextPlan.affectedPaths
+    .map(normalizeRelativePath)
+    .filter((nextPath) => !approvedPaths.some((approvedPath) => nextPath === approvedPath || nextPath.startsWith(approvedPath.replace(/\/?$/, '/'))))
 }
 
 export function buildReviewerStage(reviewRound: number): string {

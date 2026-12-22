@@ -81,6 +81,10 @@ Resultado na branch `feat/roadmap-evolucao` depois da saída da fase 4: **112 ce
 | Cancelamento durante a execução: a etapa que acabou fica registrada, a próxima não começa, sem nova tentativa nem aviso de falha (`execute-task.use-case.spec.ts`) | atendido (RM-014) | — |
 | C32 duas dúvidas técnicas internas e um bloqueio: um único aviso de plano (o inicial) e uma única mensagem com a decisão necessária, sem falha (`execute-task.use-case.spec.ts` e `task-execution.workflow.spec.ts`, com o construtor real de avisos) | atendido (RM-015) | — |
 | Estado ao dono e ao James em português, sem valor de enum nem rótulos `medium`/`developer` (C03, `task-status-label.builder.spec.ts`) | atendido (RM-015) | — |
+| H01 mesma pergunta na mesma etapa: uma resposta efetiva, sem segunda consulta (`task-execution.workflow.spec.ts`) | atendido (RM-025) | — |
+| H02 terceiro encaminhamento na mesma etapa recusado com `hop_limit`, sem rodar outro nó (C32); nova rodada de revisão tem limite próprio | atendido (RM-025) | — |
+| H03 queda depois da resposta gravada: retomada sem nova consulta e com o limite mantido; queda antes da resposta: uma consulta na retomada | atendido (RM-025) | — |
+| H04 resposta que sai dos caminhos aprovados suspende antes do Developer, com pedido de plano revisado | atendido (RM-025) | — |
 | C08 | pendente | RM-027 |
 | C09 revisão correta; revisão que induz regressão, com evidência e alternativa do Developer e pergunta objetiva ao responsável se o Reviewer mantém o ponto; evidência aceita pelo Reviewer; teste indisponível; verificação ausente; rodadas e orçamento esgotados (6 testes, workflow real com agentes falsos) | atendido (RM-023) | — |
 | C17 auditoria pede ferramenta de escrita | atendido (RM-003): `policy-engine` não expõe a ferramenta e `operation-access.hook.spec.ts` prova a negação no executor | — |

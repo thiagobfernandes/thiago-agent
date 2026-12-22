@@ -29,22 +29,25 @@ import {
   answerHandoff,
   buildDeveloperStage,
   buildReviewerStage,
+  countStageHops,
   extractDeveloperHandoffRequest,
   findClarificationAnswer,
   findCurrentSupervisorAnswer,
+  findHandoffById,
   findPendingHandoff,
+  findScopeExpansion,
+  MAX_HANDOFF_HOPS_PER_STAGE,
   openHandoff,
   rejectHandoff,
   type TechnicalHandoffType,
 } from './technical-handoff.js'
 import { HandoffOutcomeEnum } from '../../../agents/index.js'
-import type { DeveloperReportType, ExecutionPlanType } from '../../../agents/index.js'
+import type { DeveloperReportType, ExecutionPlanType, HandoffAnswerType } from '../../../agents/index.js'
 import { WorkspaceSnapshotPort } from '../../domain/ports/workspace-snapshot.port.js'
 import { TaskExecutionState, TaskExecutionStateType } from './task-execution.state.js'
 
 export const UNTRACKED_DEVELOPMENT = 'O desenvolvimento precisa de um plano aprovado e de um cartão confirmado no Trello.'
 export const MAX_REVIEW_ROUNDS = 3
-export const MAX_TECHNICAL_QUESTION_ROUNDS = 2
 
 type TaskExecutionNodeType = (state: TaskExecutionStateType) => Promise<Partial<TaskExecutionStateType>>
 
@@ -362,10 +365,28 @@ function buildQuestionsMessage(blockingQuestions: string[], duringExecution = fa
   return { finalMessage: `${opening}\n${questionLines}` }
 }
 
-// Dúvidas técnicas ficam entre Developer e Supervisor até MAX_TECHNICAL_QUESTION_ROUNDS. Passou disso, a dúvida vira uma única
+// Dúvidas técnicas ficam entre Developer e Supervisor até MAX_HANDOFF_HOPS_PER_STAGE por etapa. Passou disso, a dúvida vira uma única
 // decisão do dono (bloqueio), em vez de falha genérica ou de mais um aviso de plano.
 function buildBlockedQuestion(question: string, executionPlan: ExecutionPlanType): Pick<TaskExecutionStateType, 'executionPlan' | 'finalMessage'> {
   return { executionPlan: { ...executionPlan, blockingQuestions: [question] }, finalMessage: buildQuestionsMessage([question], true).finalMessage ?? '' }
+}
+
+// Mesma pergunta, mesma etapa, já respondida (ou recusada): não há segunda consulta. O registro original fica como a única
+// resposta efetiva e o dono recebe a decisão com o que já foi respondido.
+function buildRepeatedQuestion(repeatedHandoff: TechnicalHandoffType, executionPlan: ExecutionPlanType) {
+  const earlierAnswer = repeatedHandoff.answer ? ` Resposta já dada: ${repeatedHandoff.answer.answer}` : ''
+  return buildBlockedQuestion(`A dúvida voltou depois de tratada: ${repeatedHandoff.question}.${earlierAnswer} Como sigo?`, executionPlan)
+}
+
+// Resposta que amplia os caminhos aprovados volta ao controle de escopo: nada roda até um plano revisado ser aprovado.
+function buildScopedAnswer(handoffAnswer: HandoffAnswerType, previousPlan: ExecutionPlanType | undefined, nextPlan: ExecutionPlanType): HandoffAnswerType {
+  const newPaths = findScopeExpansion(previousPlan, nextPlan)
+  if (!newPaths.length || handoffAnswer.outcome === HandoffOutcomeEnum.NEEDS_INTERVENTION) return handoffAnswer
+  return {
+    ...handoffAnswer,
+    outcome: HandoffOutcomeEnum.NEEDS_INTERVENTION,
+    answer: `A resposta técnica sai do escopo aprovado (${newPaths.join(', ')}). Preciso de um plano revisado e da sua aprovação antes de continuar.`,
+  }
 }
 
 function buildSupervisorRequest(state: TaskExecutionStateType): string {
@@ -388,8 +409,12 @@ function buildSupervisorAnswerUpdate(
   state: TaskExecutionStateType,
 ): Partial<TaskExecutionStateType> {
   const planVersion = state.planVersion + 1
-  const handoffAnswer = plan.handoffAnswer ?? { outcome: HandoffOutcomeEnum.DECISION, answer: plan.summary, evidence: [] }
-  const answeredHandoff = answerHandoff(pendingHandoff, handoffAnswer, { executionId: result.executionId, planVersion })
+  const handoffAnswer = buildScopedAnswer(
+    plan.handoffAnswer ?? { outcome: HandoffOutcomeEnum.DECISION, answer: plan.summary, evidence: [] },
+    state.executionPlan,
+    plan,
+  )
+  const answeredHandoff = answerHandoff(pendingHandoff, handoffAnswer, { executionId: result.executionId, planVersion, costUsd: result.costUsd })
   const intervention = answeredHandoff.effect === HandoffEffectEnum.BLOCKED_FOR_OWNER ? buildBlockedQuestion(handoffAnswer.answer, plan) : undefined
   return {
     needsProjectPlan: false,
@@ -413,11 +438,12 @@ function buildDeveloperUpdate(
   const handoffRequest = extractDeveloperHandoffRequest(developerReport)
   const base = { totalCostUsd: costUsd, pendingHandoffId: undefined, technicalHandoffs: answeredClarification ? [answeredClarification] : [] }
   if (!handoffRequest) return { ...base, developerReport: { ...developerReport, technicalQuestion: undefined } }
-  const remainingHops = MAX_TECHNICAL_QUESTION_ROUNDS - state.questionRounds
-  const openedHandoff = openHandoff(
-    { request: handoffRequest, from: HandoffAgentEnum.DEVELOPER, stage: buildDeveloperStage(state), executionId, remainingHops },
-    state,
-  )
+  const stage = buildDeveloperStage(state)
+  const remainingHops = MAX_HANDOFF_HOPS_PER_STAGE - countStageHops(state, HandoffAgentEnum.DEVELOPER, stage)
+  const openedHandoff = openHandoff({ request: handoffRequest, from: HandoffAgentEnum.DEVELOPER, stage, executionId, remainingHops }, state)
+  const repeatedHandoff = findHandoffById(state, openedHandoff.id)
+  if (repeatedHandoff && state.executionPlan)
+    return { ...base, developerReport: { ...developerReport, technicalQuestion: undefined }, ...buildRepeatedQuestion(repeatedHandoff, state.executionPlan) }
   const handoff =
     openedHandoff.status === HandoffStatusEnum.PENDING && remainingHops <= 0 ? rejectHandoff(openedHandoff, HandoffRejectionEnum.HOP_LIMIT) : openedHandoff
   const technicalHandoffs = [...base.technicalHandoffs, handoff]
