@@ -163,11 +163,28 @@ describe('autorização', () => {
     expect(scenario.snapshot()).toMatchObject({ approvals: 1, jobs: 1 })
   })
 
-  // Hoje a reentrega chega ao James, que devolve "execute" sem plano pendente, e o caso de uso lança erro.
-  it.fails('C20 a mesma aprovação entregue duas vezes é ignorada na segunda entrega (RM-005)', async () => {
+  it('C20 a mesma aprovação entregue duas vezes: a segunda entrega não faz nada', async () => {
     const { scenario } = await withPendingPlan()
     await scenario.send('pode seguir', james.approve(), 'approval-event')
-    await expect(scenario.send('pode seguir', james.approve(), 'approval-event')).resolves.toBeDefined()
+    const second = await scenario.send('pode seguir', james.approve(), 'approval-event')
+    expect(second.duplicate).toBe(true)
+    expect(scenario.snapshot()).toMatchObject({ approvals: 1, jobs: 1 })
+    expect(scenario.sentReplies).toHaveLength(2)
+  })
+
+  it('C20 dois consumidores do mesmo evento de aprovação ao mesmo tempo: um efeito, uma resposta', async () => {
+    const { scenario } = await withPendingPlan()
+    const replies = await Promise.all([
+      scenario.send('pode seguir', james.approve(), 'approval-event'),
+      scenario.send('pode seguir', james.approve(), 'approval-event'),
+    ])
+    expect(replies.filter((reply) => reply.duplicate)).toHaveLength(1)
+    expect(scenario.snapshot()).toMatchObject({ approvals: 1, jobs: 1 })
+  })
+
+  it('C20 duas aprovações diferentes ao mesmo tempo (lock da demanda): uma aprovação, um job', async () => {
+    const { scenario, code } = await withPendingPlan()
+    await Promise.all([scenario.send(`aprovo ${code}`), scenario.send(`aprovo ${code}`)])
     expect(scenario.snapshot()).toMatchObject({ approvals: 1, jobs: 1 })
   })
 
@@ -208,18 +225,55 @@ describe('autorização', () => {
 })
 
 describe('repetição e recuperação', () => {
-  it('C10/C21 a mesma mensagem de pedido entregue duas vezes gera uma demanda', async () => {
+  it('mesma mensagem de pedido entregue duas vezes: uma demanda e o James roda uma vez', async () => {
     const scenario = createNousScenario()
     await scenario.send(PLAN_REQUEST, james.plan('orbita'), 'plan-event')
     await scenario.send(PLAN_REQUEST, james.plan('orbita'), 'plan-event')
     expect(scenario.snapshot()).toMatchObject({ demands: 1, jobs: 0 })
+    expect(scenario.jamesInputs).toHaveLength(1)
   })
 
-  it.fails('reentrega do mesmo evento não roda o James de novo nem duplica o histórico (RM-005)', async () => {
+  it('reentrega do mesmo evento não roda o James de novo nem duplica o histórico', async () => {
     const scenario = createNousScenario()
     await scenario.send('Bom dia', james.reply('Bom dia!'), 'same-event')
     await scenario.send('Bom dia', james.reply('Bom dia!'), 'same-event')
     expect(scenario.jamesInputs).toHaveLength(1)
+    expect(scenario.history).toHaveLength(2)
+    expect(scenario.sentReplies).toEqual(['Bom dia!'])
+  })
+
+  it('duas mensagens distintas com o mesmo texto são duas mensagens', async () => {
+    const scenario = createNousScenario()
+    await scenario.send('Bom dia', james.reply('Bom dia!'))
+    await scenario.send('Bom dia', james.reply('De novo? Bom dia!'))
+    expect(scenario.jamesInputs).toHaveLength(2)
+    expect(scenario.sentReplies).toEqual(['Bom dia!', 'De novo? Bom dia!'])
+  })
+
+  it('C21 queda depois de gravar a resposta e antes de enviar: após reiniciar, a reentrega envia a mesma resposta sem decidir de novo', async () => {
+    const scenario = createNousScenario()
+    await scenario.send(PLAN_REQUEST, james.plan('orbita'), 'plan-event', { deliver: false })
+    expect(scenario.sentReplies).toEqual([])
+    scenario.restart()
+    await scenario.send(PLAN_REQUEST, james.plan('orbita'), 'plan-event')
+    expect(scenario.sentReplies).toHaveLength(1)
+    expect(scenario.sentReplies[0]).toContain('Plano pro Orbita')
+    expect(scenario.jamesInputs).toHaveLength(1)
+    expect(scenario.snapshot()).toMatchObject({ demands: 1, plannerCalls: 1 })
+    await scenario.send(PLAN_REQUEST, james.plan('orbita'), 'plan-event')
+    expect(scenario.sentReplies).toHaveLength(1)
+  })
+
+  it('falha no processamento libera o evento: a reentrega processa, sem duplicar o pedido no histórico', async () => {
+    const scenario = createNousScenario()
+    const failing = () => {
+      throw new Error('model offline')
+    }
+    await expect(scenario.send('Bom dia', failing, 'flaky-event')).rejects.toThrow('model offline')
+    await scenario.send('Bom dia', james.reply('Bom dia!'), 'flaky-event')
+    expect(scenario.sentReplies).toEqual(['Bom dia!'])
+    expect(scenario.history.filter((message) => message.text === 'Bom dia')).toHaveLength(1)
+    expect(JSON.stringify(scenario.jamesInputs.at(-1)!.history)).not.toContain('Bom dia')
   })
 
   it.todo('C31 cancelamento e retomada concorrentes respeitam a transição registrada (RM-014)')

@@ -39,6 +39,10 @@ export class ConversationHistoryService {
     return this.conversationRepository.save(conversationEntity)
   }
 
+  async findMessageById(conversationMessageId: string): Promise<ConversationMessageEntity> {
+    return this.conversationMessageRepository.findOneById(conversationMessageId)
+  }
+
   async appendMessage(createConversationMessageProps: CreateConversationMessagePropsType): Promise<ConversationMessageEntity> {
     return this.conversationMessageRepository.save(ConversationMessageEntity.create(createConversationMessageProps))
   }

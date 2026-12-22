@@ -9,6 +9,20 @@ export class ConversationReplyDTO {
   reply!: string
   conversationStatus!: ConversationStatusEnum
   taskId?: string
+  // Evento de entrada que gerou a resposta: confirmar o envio com ConfirmReplySentUseCase.
+  eventId?: string
+  // Entrega repetida de um evento já respondido: nada a enviar.
+  duplicate?: boolean
+
+  static duplicate(conversationEntity: ConversationEntity): ConversationReplyDTO {
+    const conversationReplyDTO = new ConversationReplyDTO()
+    conversationReplyDTO.conversationId = conversationEntity.id
+    conversationReplyDTO.action = ConversationActionEnum.REPLY
+    conversationReplyDTO.reply = ''
+    conversationReplyDTO.conversationStatus = conversationEntity.status
+    conversationReplyDTO.duplicate = true
+    return conversationReplyDTO
+  }
 
   static fromDecision(conversationEntity: ConversationEntity, conversationDecision: ConversationDecisionType, taskId?: string): ConversationReplyDTO {
     const conversationReplyDTO = new ConversationReplyDTO()

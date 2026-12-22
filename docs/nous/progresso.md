@@ -10,7 +10,7 @@ Para não confundir com os códigos de demanda do projeto NOUS no Trello, commit
 | [x] RM-002 Cenários reproduzíveis | concluída (21/12/2026) | [`cenarios.md`](cenarios.md): 22 atendidos, 8 falhas conhecidas, 11 pendentes. Suíte sem `.env`. Eval real preparado, não executado |
 | [x] RM-003 Fallback para desenvolvimento | concluída (21/12/2026) | `TaskManager.classify` sem fallback permissivo; pergunta quando não há operação; legado sem tipo bloqueia; hook nega escrita em leitura. C07, C14, C16 atendidos. Validado só com mocks |
 | [x] RM-004 Isolamento de contas | concluída (22/12/2026) | Escopo local antes do prompt; James na conta de trabalho em projeto profissional; histórico, plano e lista de projetos filtrados; sem fallback pessoal. Substitui "o dono vê o histórico inteiro" ([decisões](decisoes.md#rm-004)). C11, C19 (James), C30 atendidos. Validado só com mocks |
-| [ ] RM-005 Entrada e efeitos repetíveis | parcial | Plano e aprovação idempotentes; entrada sem dedupe por `messageId` |
+| [x] RM-005 Entrada e efeitos repetíveis | concluída (22/12/2026) | Dedupe por evento do canal (`inbound_events`, reserva atômica, retomada após queda, reenvio da resposta sem decidir de novo). C10, C20, C21 atendidos. SQL validado num Postgres descartável; o resto com mocks ([decisões](decisoes.md#rm-005)) |
 | [ ] RM-006 Vínculo conversa/demanda/revisão | pendente | |
 | [ ] RM-007 Referências e complementos | parcial (PR #7, mocks) | |
 | [ ] RM-008 Planejamento na conta de trabalho | parcial (PR #7, mocks) | Falta validação real e medição de turnos |

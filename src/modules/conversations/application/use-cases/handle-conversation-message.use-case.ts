@@ -5,6 +5,8 @@ import { Injectable, Logger } from '@nestjs/common'
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
 import { LogEventEnum } from '../../../../shared/observability/logger/log-event.enum.js'
 import { UnitOfWorkPort } from '../../../../shared/application/ports/unit-of-work.port.js'
+import type { InboundEventKeyType } from '../../domain/types/inbound-event.type.js'
+import { InboundEventService, type InboundEventDecisionType } from '../services/inbound-event.service.js'
 import { UseCasePort } from '../../../../shared/application/ports/use-case.port.js'
 import { ExceptionStatusEnum } from '../../../../shared/domain/enums/exception-status.enum.js'
 import { DomainException } from '../../../../shared/domain/exceptions/domain.exception.js'
@@ -41,20 +43,58 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     private readonly createTaskUseCase: CreateTaskUseCase,
     private readonly studyGuideAgent: StudyGuideAgent,
     private readonly mastersAdvisorAgent: MastersAdvisorAgent,
+    private readonly inboundEvents: InboundEventService,
     private readonly atlas?: AtlasService,
   ) {}
 
+  // Entrega repetida do mesmo evento do canal (reconexão, reinício) não decide de novo nem duplica efeitos.
   async execute(handleConversationMessageDTO: HandleConversationMessageDTO): Promise<ConversationReplyDTO> {
     this.validateRequest(handleConversationMessageDTO)
     const { channel, requesterId } = handleConversationMessageDTO
-    const text = redactSecretText(handleConversationMessageDTO.text)
     const conversationEntity = await this.conversationHistory.findOrCreateConversation(channel, requesterId)
-    const recentMessages = await this.conversationHistory.findRecentMessages(conversationEntity.id)
+    const inboundEventKey = buildInboundEventKey(handleConversationMessageDTO)
+    const inboundEventDecision: InboundEventDecisionType = inboundEventKey ? await this.inboundEvents.begin(inboundEventKey) : { kind: 'process' }
+    if (inboundEventDecision.kind === 'skip') return ConversationReplyDTO.duplicate(conversationEntity)
+    if (inboundEventDecision.kind === 'replay') return this.replayReply(conversationEntity, inboundEventDecision.replyMessageId, inboundEventKey)
+    try {
+      return await this.handleMessage(handleConversationMessageDTO, conversationEntity, {
+        inboundEventKey,
+        requestMessageId: inboundEventDecision.requestMessageId,
+      })
+    } catch (error) {
+      if (inboundEventKey) await this.inboundEvents.release(inboundEventKey)
+      throw error
+    }
+  }
+
+  private async replayReply(
+    conversationEntity: ConversationEntity,
+    replyMessageId: string,
+    inboundEventKey?: InboundEventKeyType,
+  ): Promise<ConversationReplyDTO> {
+    const replyMessageEntity = await this.conversationHistory.findMessageById(replyMessageId)
+    const conversationReplyDTO = ConversationReplyDTO.fromDecision(conversationEntity, { action: ConversationActionEnum.REPLY, reply: replyMessageEntity.text })
+    conversationReplyDTO.eventId = inboundEventKey?.eventId
+    return conversationReplyDTO
+  }
+
+  private async handleMessage(
+    handleConversationMessageDTO: HandleConversationMessageDTO,
+    conversationEntity: ConversationEntity,
+    { inboundEventKey, requestMessageId }: InboundTurnType,
+  ): Promise<ConversationReplyDTO> {
+    const { requesterId } = handleConversationMessageDTO
+    const text = redactSecretText(handleConversationMessageDTO.text)
+    // Retomada: o pedido já está no histórico e não entra duas vezes nem como mensagem anterior.
+    const recentMessages = (await this.conversationHistory.findRecentMessages(conversationEntity.id)).filter(
+      (conversationMessageEntity) => conversationMessageEntity.id !== requestMessageId,
+    )
     const { ownerMessageId } = handleConversationMessageDTO
     // Escopo antes de qualquer prompt: decide a conta do James e o que do histórico ele pode ver nesta rodada.
     const scope = ownerMessageId ? await this.atlas?.conversationScope(text, conversationEntity.pendingProject?.projectId) : undefined
     const contextProject = scope?.project?.slug
-    await this.conversationHistory.appendMessage({ conversationId: conversationEntity.id, role: ConversationMessageRoleEnum.REQUESTER, text, contextProject })
+    const replyContext: ReplyContextType = { contextProject, inboundEventKey }
+    if (!requestMessageId) await this.recordRequest(conversationEntity, text, replyContext)
     const pending = conversationEntity.pendingProject
     let change: AtlasTurn['pending'] | null | undefined
     const turn: AtlasTurn = {
@@ -77,16 +117,8 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
           else conversationEntity.closePlanning()
           await this.conversationHistory.saveConversation(conversationEntity)
         }
-        await this.conversationHistory.appendMessage({
-          conversationId: conversationEntity.id,
-          role: ConversationMessageRoleEnum.ASSISTANT,
-          text: reply,
-          contextProject,
-        })
-        return ConversationReplyDTO.fromDecision(conversationEntity, {
-          action: change ? ConversationActionEnum.PROPOSE_PLAN : ConversationActionEnum.REPLY,
-          reply,
-        })
+        await this.appendAssistantMessage({ conversationId: conversationEntity.id, text: reply }, replyContext)
+        return this.buildReply(conversationEntity, { action: change ? ConversationActionEnum.PROPOSE_PLAN : ConversationActionEnum.REPLY, reply }, replyContext)
       })
     const legacy = !pending && ownerMessageId && conversationEntity.pendingPlan
     const recover =
@@ -137,8 +169,44 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
       return replyManaged('Ainda não autorizei a execução. Confira o plano e o código da demanda.')
 
     const conversationDecision = await this.consultSpecialistWhenNeeded(initialDecision, text, scope)
-    const taskId = await this.unitOfWork.run(() => this.applyDecision(conversationEntity, conversationDecision, contextProject))
-    return ConversationReplyDTO.fromDecision(conversationEntity, conversationDecision, taskId)
+    const taskId = await this.unitOfWork.run(() => this.applyDecision(conversationEntity, conversationDecision, replyContext))
+    return this.buildReply(conversationEntity, conversationDecision, replyContext, taskId)
+  }
+
+  private async recordRequest(conversationEntity: ConversationEntity, text: string, { contextProject, inboundEventKey }: ReplyContextType): Promise<void> {
+    const requestMessageEntity = await this.conversationHistory.appendMessage({
+      conversationId: conversationEntity.id,
+      role: ConversationMessageRoleEnum.REQUESTER,
+      text,
+      contextProject,
+    })
+    if (inboundEventKey) await this.inboundEvents.recordRequest(inboundEventKey, requestMessageEntity.id)
+  }
+
+  // Sempre dentro da transação da resposta: gravar a resposta e marcar o evento como respondido é um passo só.
+  private async appendAssistantMessage(
+    { conversationId, text, taskId }: { conversationId: string; text: string; taskId?: string },
+    { contextProject, inboundEventKey }: ReplyContextType,
+  ): Promise<void> {
+    const replyMessageEntity = await this.conversationHistory.appendMessage({
+      conversationId,
+      role: ConversationMessageRoleEnum.ASSISTANT,
+      text,
+      taskId,
+      contextProject,
+    })
+    if (inboundEventKey) await this.inboundEvents.recordReply(inboundEventKey, replyMessageEntity.id)
+  }
+
+  private buildReply(
+    conversationEntity: ConversationEntity,
+    conversationDecision: ConversationDecisionType,
+    { inboundEventKey }: ReplyContextType,
+    taskId?: string,
+  ): ConversationReplyDTO {
+    const conversationReplyDTO = ConversationReplyDTO.fromDecision(conversationEntity, conversationDecision, taskId)
+    conversationReplyDTO.eventId = inboundEventKey?.eventId
+    return conversationReplyDTO
   }
 
   // Projeto profissional: o James roda na conta de trabalho (routeContextProjectAccount). Se ela falhar, a rodada para aqui,
@@ -221,17 +289,11 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
   private async applyDecision(
     conversationEntity: ConversationEntity,
     conversationDecision: ConversationDecisionType,
-    contextProject?: string,
+    replyContext: ReplyContextType,
   ): Promise<string | undefined> {
     const taskId = await this.applyAction(conversationEntity, conversationDecision)
     await this.conversationHistory.saveConversation(conversationEntity)
-    await this.conversationHistory.appendMessage({
-      conversationId: conversationEntity.id,
-      role: ConversationMessageRoleEnum.ASSISTANT,
-      text: conversationDecision.reply,
-      taskId,
-      contextProject,
-    })
+    await this.appendAssistantMessage({ conversationId: conversationEntity.id, text: conversationDecision.reply, taskId }, replyContext)
     return taskId
   }
 
@@ -258,6 +320,14 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     })
     return taskOutputDTO.id
   }
+}
+
+type ReplyContextType = { contextProject?: string; inboundEventKey?: InboundEventKeyType }
+
+type InboundTurnType = { inboundEventKey?: InboundEventKeyType; requestMessageId?: string }
+
+function buildInboundEventKey({ channel, requesterId, eventId }: HandleConversationMessageDTO): InboundEventKeyType | undefined {
+  return eventId ? { channel, requesterId, eventId } : undefined
 }
 
 function filterVisibleHistory(recentMessages: ConversationMessageEntity[], scope: ConversationScopeType): ConversationMessageEntity[] {

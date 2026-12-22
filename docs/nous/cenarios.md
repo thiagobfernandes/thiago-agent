@@ -7,7 +7,8 @@ Suíte offline dos cenários do anexo A do roadmap. Roda no `npm test`, sem rede
 | Harness | `test/scenarios/nous-scenario.harness.ts` | Monta `HandleConversationMessageUseCase` + `AtlasService` + `ProjectExecutionService` reais sobre repositórios em memória. Três projetos sintéticos: **Orbita** e **Nimbus** (profissionais, conta de trabalho) e **Caderno** (pessoal). O James é roteirizado (`james.reply/plan/query/approve`): o cenário diz o que o modelo decidiria e o harness mede o que o backend faz |
 | Contadores | `snapshot()` | demandas (raiz), demandas abertas, aprovações (atividade `APPROVED`), jobs (`CreateTaskUseCase`), chamadas ao planejador (com conta e escopo de planejamento), mensagens na outbox |
 | Captura | `jamesInputs`, `jamesContexts`, `plannerCalls` | Entrada do James e do Atlas, só com dados sintéticos, e o projeto em cujo contexto o James rodou (o runtime real escolhe a conta por ele). Usada para os marcadores de isolamento |
-| Falhas simuladas | `failPlanner`, `failJamesOnWorkAccount` | Conta de trabalho fora do ar para o Atlas e para o James |
+| Falhas simuladas | `failPlanner`, `failJamesOnWorkAccount`, `send(..., { deliver: false })`, `restart()` | Conta de trabalho fora do ar para o Atlas e para o James; queda depois de gravar a resposta e antes de enviar; novo processo sobre os mesmos dados |
+| Lock da demanda | `DemandRowLocks` | Imita o `SELECT … FOR UPDATE` do `lockDemand`, preso até o fim do `unit.run` |
 | Cenários | `test/scenarios/nous-scenarios.spec.ts` | C01–C32 por grupo: conversa, roteamento, autorização, repetição, isolamento, colaboração |
 | Eval no modelo real | `evals/james-intent.eval.ts` + `evals/datasets/james-intents.v1.json` | Opcional e pago. Ver abaixo |
 
@@ -17,7 +18,7 @@ Suíte offline dos cenários do anexo A do roadmap. Roda no `npm test`, sem rede
 - `it.fails` → expectativa correta **ainda não atendida**. O teste descreve o certo; quando a tarefa indicada corrigir, ele passa a "falhar" e precisa virar `it`. Não conta como sucesso.
 - `it.todo` → fluxo que ainda não existe para testar.
 
-Resultado na branch `feat/roadmap-evolucao` depois de RM-004: **32 cenários passam · 6 falhas conhecidas · 11 pendentes** (mais 4 testes do scorer do eval).
+Resultado na branch `feat/roadmap-evolucao` depois de RM-005: **35 cenários passam · 4 falhas conhecidas · 11 pendentes** (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
 
 ## Cobertura por cenário
 
@@ -32,10 +33,15 @@ Resultado na branch `feat/roadmap-evolucao` depois de RM-004: **32 cenários pas
 | C16 pedido de projeto sem dizer o que fazer: pergunta, zero demandas; a resposta completa o pedido | atendido (RM-003) | — |
 | C13/C14 complemento deixa uma única demanda aberta, nada executado | atendido | — |
 | **C13/C14 complemento cancela a demanda e abre outra com código novo** | **falha conhecida** | RM-007 |
-| C10/C21 mesma mensagem de pedido duas vezes → uma demanda | atendido | — |
-| **Reentrega do mesmo evento roda o James e grava o histórico de novo** | **falha conhecida** | RM-005 |
+| Mesma mensagem de pedido duas vezes → uma demanda, James uma vez; reentrega não duplica histórico nem resposta | atendido (RM-005) | — |
+| Duas mensagens distintas com o mesmo texto continuam sendo duas | atendido (RM-005) | — |
 | C20 "aprovo CÓDIGO" repetido → uma aprovação, um job | atendido | — |
-| **C20 reentrega de "pode seguir" lança erro (James devolve `execute` sem plano pendente)** | **falha conhecida** | RM-005 |
+| C20 mesmo evento de aprovação entregue duas vezes, em sequência ou ao mesmo tempo → um efeito, uma resposta | atendido (RM-005) | — |
+| C20 duas aprovações diferentes ao mesmo tempo → uma aprovação, um job (lock da demanda) | atendido (RM-005) | — |
+| C21 queda depois de gravar a resposta e antes de enviar → após reiniciar, a mesma resposta é enviada, sem decidir de novo | atendido (RM-005) | — |
+| C21 queda antes de publicar o job → a outbox publica depois do reinício; repetição com a tarefa já iniciada não enfileira de novo (`create-task.outbox-recovery.spec.ts`) | atendido (RM-005) | — |
+| C10 queda depois de uma etapa confirmada → retoma do diário sem repetir a etapa; escrita interrompida vira incerta (`task-execution.workflow.spec.ts`: "restarts after a lost progress acknowledgement…", "reruns a step that failed in process…") | atendido (PR #6, conferido em RM-005) | — |
+| Falha no processamento libera o evento; a reentrega processa sem duplicar o pedido | atendido (RM-005) | — |
 | C26 "pode seguir" não libera deploy | atendido | — |
 | C27 "aprovo CÓDIGO" citado não aprova | atendido | — |
 | C28 aprovação direta várias mensagens depois | atendido | — |

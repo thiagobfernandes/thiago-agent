@@ -3,6 +3,8 @@ import { ConversationEntity } from '../../../conversations/domain/entities/conve
 import { ConversationMessageRoleEnum } from '../../../conversations/domain/enums/conversation-message-role.enum.js'
 import { ConversationMessageEntity } from '../../../conversations/domain/entities/conversation-message.entity.js'
 import { ConversationOrmEntity } from '../../../conversations/infrastructure/persistence/conversation.orm-entity.js'
+import { InboundEventInMemoryRepository } from '../../../conversations/infrastructure/persistence/inbound-event.in-memory.repository.js'
+import { InboundEventService } from '../../../conversations/application/services/inbound-event.service.js'
 import { createHmac } from 'node:crypto'
 import { AgentAccountEnum } from '../../../../shared/agent-kit/domain/agent-account.enum.js'
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
@@ -653,6 +655,7 @@ function ownerChat(atlas: AtlasService, legacy?: string) {
     mock(legacyQueue),
     mock({}),
     mock({}),
+    new InboundEventService(new InboundEventInMemoryRepository()),
     atlas,
   )
   const send = (text: string, owner = true) =>

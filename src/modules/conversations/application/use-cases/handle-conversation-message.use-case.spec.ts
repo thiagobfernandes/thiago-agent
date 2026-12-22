@@ -12,6 +12,8 @@ import { ConversationChannelEnum } from '../../domain/enums/conversation-channel
 import { ConversationMessageRoleEnum } from '../../domain/enums/conversation-message-role.enum.js'
 import { ConversationStatusEnum } from '../../domain/enums/conversation-status.enum.js'
 import type { ConversationHistoryService } from '../services/conversation-history.service.js'
+import { InboundEventInMemoryRepository } from '../../infrastructure/persistence/inbound-event.in-memory.repository.js'
+import { InboundEventService } from '../services/inbound-event.service.js'
 import { HandleConversationMessageUseCase } from './handle-conversation-message.use-case.js'
 
 const REQUESTER_ID = '5511999999999@s.whatsapp.net'
@@ -45,6 +47,7 @@ function buildUseCase(conversationDecision: ConversationDecisionType, conversati
     createTaskUseCase as unknown as CreateTaskUseCase,
     studyGuideAgent as unknown as StudyGuideAgent,
     mastersAdvisorAgent as unknown as MastersAdvisorAgent,
+    new InboundEventService(new InboundEventInMemoryRepository()),
   )
   return { handleConversationMessageUseCase, conversationalAgent, createTaskUseCase, studyGuideAgent, mastersAdvisorAgent, savedMessages, conversationHistory }
 }
@@ -66,6 +69,7 @@ function buildUseCaseWithAtlas(
     built.createTaskUseCase as unknown as CreateTaskUseCase,
     built.studyGuideAgent as unknown as StudyGuideAgent,
     built.mastersAdvisorAgent as unknown as MastersAdvisorAgent,
+    new InboundEventService(new InboundEventInMemoryRepository()),
     atlas as unknown as AtlasService,
   )
   return { handleConversationMessageUseCase, conversationalAgent: built.conversationalAgent }

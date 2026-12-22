@@ -4,7 +4,7 @@ Plataforma de agentes de IA (Conversational, Supervisor, Developer, Reviewer, Do
 
 ## Fluxo planejado
 
-1. **WhatsApp** entrega a mensagem ao módulo **conversations**, que guarda o histórico (`conversations`, `conversation_messages`).
+1. **WhatsApp** entrega a mensagem ao módulo **conversations**, que guarda o histórico (`conversations`, `conversation_messages`). Cada entrega é reservada pelo id da mensagem (`inbound_events`): a reentrega não decide de novo; se a resposta já estava gravada mas o envio não foi confirmado, ela é reenviada igual.
 2. **Conversational Agent** (se apresenta ao solicitante como **James**, em tom informal) lê o histórico e decide: responde, propõe/refina um plano com perguntas, descarta o plano, reinicia o app (ação `restart`, quando pedido explicitamente) ou, quando o solicitante aprova, cria a task com o plano aprovado. A **API** (`POST /tasks`) cria a task direto.
 3. **Task Service** cria a task e coloca na fila.
 4. **Supervisor** analisa a solicitação e monta o plano de execução; se faltar algo que não dá para assumir, a execução para e as perguntas vão para o solicitante.

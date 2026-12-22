@@ -54,3 +54,41 @@ Demais etapas, sem mudança: Atlas planejando projeto profissional → trabalho,
 - Prefixo curto que coincide com palavra comum (ex.: "DIA" em "bom dia") faz a rodada cair no projeto. A falha é para o lado seguro (conta de trabalho / histórico restrito), mas pode confundir. Prefixos de 3 letras que sejam palavras do português devem ganhar um alias mais específico.
 - O schema de `conversation_messages` é mantido pelo `DB_SYNCHRONIZE` (não há migration desse módulo); a coluna nova é nullable e aditiva.
 - Validado só com mocks: o roteamento real para a conta de trabalho depende de `AGENT_WORK_CLAUDE_CONFIG_DIR` configurado e não foi exercitado.
+
+## RM-005
+
+### Identidades separadas
+
+| Identidade | Onde | Para quê |
+|---|---|---|
+| Evento de transporte | `inbound_events` (canal, chat, id da mensagem no WhatsApp), índice único | Uma entrega repetida não decide de novo nem repete efeito |
+| Demanda | `project_tasks` (código, `demand_id`) e o evento idempotente `plan:<hash(requesterId, messageId)>` do Atlas | O mesmo pedido não abre duas demandas |
+| Execução | `tasks` + `workflow_steps` (diário) e o `jobId = taskId` no BullMQ | A mesma execução retoma do diário sem repetir etapa confirmada |
+
+O hash do texto não entra na chave: duas mensagens iguais com ids diferentes são duas mensagens.
+
+### Ciclo do evento de entrada
+
+| Estado | Quando | Reentrega encontra… |
+|---|---|---|
+| `processing` | Reservado (`INSERT … ON CONFLICT DO NOTHING`) | Mesmo processo e dentro do prazo (15 min): descarta. Outro processo (reinício) ou prazo vencido: retoma com `UPDATE` condicional, sem regravar o pedido no histórico |
+| `failed` | Exceção antes de gravar a resposta | Retoma |
+| `replied` | Resposta gravada no histórico, **na mesma transação** | Reenvia a mesma resposta, sem chamar o James |
+| `sent` | O canal confirmou o envio (`ConfirmReplySentUseCase`) | Nada |
+
+### Escolhas
+
+| Decisão | Motivo | Revisão |
+|---|---|---|
+| Resposta da conversa não passa pela outbox; o estado `replied` + reenvio na reentrega fazem o papel | A resposta já sai logo depois do commit, e a confirmação fecha o ciclo. Mover para a outbox mudaria a ordem com o restart e os avisos de erro sem ganho de garantia | **para revisão** |
+| Reserva identificada por processo (id gerado no boot) | O app roda em instância única no pm2: reserva de outro id é de um processo que caiu. Com várias instâncias, trocar por lease curto com renovação | — |
+| Reenvio pode repetir uma resposta se a queda for entre o envio e a confirmação | Não há como saber se o WhatsApp entregou. Promessa: um efeito lógico por evento, resposta pelo menos uma vez | — |
+| Aprovação concorrente continua protegida pelo `lockDemand` (`FOR UPDATE`) + checagem de estado | Já existia e é a chave da demanda; o harness imita o lock para provar o fluxo | — |
+| Entregas pela outbox (job, Trello, tbfernandes) seguem como estavam | Já gravam a intenção na mesma transação, com `idempotencyKey`, reserva por prazo e handler que confere o estado remoto (`task-queue` só enfileira tarefa `QUEUED`) | — |
+| `inbound_events` e a coluna nova de `conversation_messages` são criadas pelo `DB_SYNCHRONIZE`, como o resto do módulo conversations | Não há migration desse módulo. Em produção com `DB_SYNCHRONIZE=false`, a tabela precisa existir antes de subir esta versão | **para revisão** antes do deploy |
+
+### Provas
+
+- Offline: `inbound-event.service.spec.ts` (reserva, retomada por outro processo, prazo, corrida na retomada, reenvio, confirmação), cenários de repetição em `test/scenarios`, `create-task.outbox-recovery.spec.ts` (queda antes e depois de publicar o job), `receive-whatsapp-message.use-case.spec.ts` (duplicata não envia nada; confirmação depois do envio).
+- SQL real: `inbound-event.typeorm.repository.integration.spec.ts` rodou contra um Postgres 16 descartável em contêiner local (8 reservas concorrentes → 1 vence; retomadas concorrentes → 1 vence; `release` não desfaz `replied`). Fica pulado no `npm test`; para repetir: `TEST_DATABASE_URL=postgres://... npx vitest run <arquivo>`.
+- Não validado: Baileys reentregando de verdade e o reinício real pelo pm2.

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { HandleConversationMessageUseCase, ConversationChannelEnum } from '../../src/modules/conversations/index.js'
 import { ConversationEntity } from '../../src/modules/conversations/domain/entities/conversation.entity.js'
 import { ConversationMessageEntity } from '../../src/modules/conversations/domain/entities/conversation-message.entity.js'
@@ -5,6 +6,10 @@ import { ConversationOrmEntity } from '../../src/modules/conversations/infrastru
 import { AgentAccountEnum } from '../../src/shared/agent-kit/domain/agent-account.enum.js'
 import { AgentRoleEnum } from '../../src/shared/agent-kit/domain/agent-role.enum.js'
 import { CorrelationContext } from '../../src/shared/observability/context/correlation-context.js'
+import { InboundEventService } from '../../src/modules/conversations/application/services/inbound-event.service.js'
+import { ConfirmReplySentUseCase } from '../../src/modules/conversations/application/use-cases/confirm-reply-sent.use-case.js'
+import type { HandleConversationMessageDTO } from '../../src/modules/conversations/application/dtos/handle-conversation-message.dto.js'
+import { InboundEventInMemoryRepository } from '../../src/modules/conversations/infrastructure/persistence/inbound-event.in-memory.repository.js'
 import type { ContextProjectType } from '../../src/shared/agent-kit/application/services/account-router.js'
 import { AgentMentionSubscriptionService } from '../../src/modules/agent-communication/index.js'
 import {
@@ -31,6 +36,35 @@ import { ProjectTaskTrackerService } from '../../src/modules/project-management/
 
 // Cenários sintéticos do roadmap (anexo A). Tudo em memória: sem rede, sem banco, sem modelo.
 // O James é roteirizado: cada cenário diz o que o modelo decidiria, e o harness mede o que o backend faz com isso.
+
+// Imita o SELECT ... FOR UPDATE do lockDemand: o lock da demanda fica preso até o fim da transação (unit.run) que o pegou.
+class DemandRowLocks {
+  private readonly heldBy = new Map<string, Promise<void>>()
+  private readonly transactionContext = new AsyncLocalStorage<{ held: Set<string>; releases: (() => void)[] }>()
+
+  async transaction<T>(work: () => Promise<T>): Promise<T> {
+    if (this.transactionContext.getStore()) return work()
+    const context = { held: new Set<string>(), releases: [] as (() => void)[] }
+    try {
+      return await this.transactionContext.run(context, work)
+    } finally {
+      context.releases.forEach((release) => release())
+    }
+  }
+
+  async acquire(demandId: string): Promise<void> {
+    const context = this.transactionContext.getStore()
+    if (!context || context.held.has(demandId)) return
+    while (this.heldBy.has(demandId)) await this.heldBy.get(demandId)
+    let release!: () => void
+    this.heldBy.set(demandId, new Promise<void>((resolve) => (release = resolve)))
+    context.held.add(demandId)
+    context.releases.push(() => {
+      this.heldBy.delete(demandId)
+      release()
+    })
+  }
+}
 
 export const ISOLATION_MARKERS = { orbita: 'MARCADOR-ORBITA-7781', nimbus: 'MARCADOR-NIMBUS-4410', caderno: 'MARCADOR-CADERNO-0093' } as const
 
@@ -122,6 +156,7 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
     },
   }
   const rows = new Map<string, ProjectTaskEntity>()
+  const rowLocks = new DemandRowLocks()
   const taskRepository = {
     findManyByProject: async (projectId: string) => [...rows.values()].filter((task) => task.projectId === projectId),
     findManyByDemand: async (demandId: string) => [...rows.values()].filter((task) => task.demandId === demandId),
@@ -130,7 +165,10 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
       return [found, found.length]
     },
     save: async (task: ProjectTaskEntity) => rows.set(task.id, task),
-    lockDemand: async (demandId: string) => [...rows.values()].filter((task) => task.demandId === demandId),
+    lockDemand: async (demandId: string) => {
+      await rowLocks.acquire(demandId)
+      return [...rows.values()].filter((task) => task.demandId === demandId)
+    },
     findOneById: async (id: string) => rows.get(id),
     findOneByExecutionTaskId: async (id: string) => [...rows.values()].find((task) => task.executionTaskIds.includes(id)),
     findOneByTrelloCardId: async (id: string) => [...rows.values()].find((task) => task.externalReferences.trello?.cardId === id),
@@ -152,7 +190,7 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
   const outboxMessages: unknown[] = []
   const outbox = { enqueue: async (message: unknown) => outboxMessages.push(message) }
   const agentMessages = { execute: async () => undefined, findMany: async () => [[], 0] }
-  const unit = { run: async <T>(work: () => Promise<T>) => work() }
+  const unit = { run: <T>(work: () => Promise<T>) => rowLocks.transaction(work) }
   const board = new InMemoryProjectBoardAdapter()
   const tracker = new ProjectTaskTrackerService(asPort(taskRepository), asPort(activityRepository), asPort(outbox), asPort(agentMessages))
   const jobs: { request: string }[] = []
@@ -201,11 +239,18 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
   const conversationHistory = {
     findOrCreateConversation: async () => ConversationOrmEntity.fromModel(conversation).toModel(),
     findRecentMessages: async () => history.slice(-20),
-    appendMessage: async (props: Parameters<typeof ConversationMessageEntity.create>[0]) => history.push(ConversationMessageEntity.create(props)),
+    appendMessage: async (props: Parameters<typeof ConversationMessageEntity.create>[0]) => {
+      const conversationMessageEntity = ConversationMessageEntity.create(props)
+      history.push(conversationMessageEntity)
+      return conversationMessageEntity
+    },
+    findMessageById: async (id: string) => history.find((conversationMessageEntity) => conversationMessageEntity.id === id)!,
     saveConversation: async (saved: ConversationEntity) => {
       conversation = saved
     },
   }
+  // Um repositório de eventos compartilhado entre "processos": `restart()` troca o serviço (novo id de processo), não os dados.
+  const inboundEventRepository = new InboundEventInMemoryRepository()
   const jamesInputs: ConversationalInputType[] = []
   // Projeto em cujo contexto o James rodou (o runtime real escolhe a conta por ele). undefined = conta pessoal sem projeto.
   const jamesContexts: (ContextProjectType | undefined)[] = []
@@ -221,20 +266,45 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
     },
   }
   const legacyTasks: unknown[] = []
-  const useCase = new HandleConversationMessageUseCase(
-    asPort(unit),
-    asPort(conversationHistory),
-    asPort(conversationalAgent),
-    asPort({ execute: async (input: unknown) => (legacyTasks.push(input), { id: crypto.randomUUID() }) }),
-    asPort({}),
-    asPort({}),
-    atlas,
-  )
+  const buildUseCase = () =>
+    new HandleConversationMessageUseCase(
+      asPort(unit),
+      asPort(conversationHistory),
+      asPort(conversationalAgent),
+      asPort({ execute: async (input: unknown) => (legacyTasks.push(input), { id: crypto.randomUUID() }) }),
+      asPort({}),
+      asPort({}),
+      new InboundEventService(inboundEventRepository),
+      atlas,
+    )
+  let useCase = buildUseCase()
+  const sentReplies: string[] = []
+  const confirmReplySent = new ConfirmReplySentUseCase(new InboundEventService(inboundEventRepository))
+
+  // Como o ReceiveWhatsAppMessageUseCase: decide, "envia" e confirma o envio. `deliver: false` simula queda antes do envio.
+  async function receive(dto: HandleConversationMessageDTO, deliver: boolean) {
+    const conversationReplyDTO = await useCase.execute(dto)
+    if (conversationReplyDTO.duplicate || !deliver) return conversationReplyDTO
+    sentReplies.push(conversationReplyDTO.reply)
+    if (conversationReplyDTO.eventId)
+      await confirmReplySent.execute({ channel: dto.channel, requesterId: dto.requesterId, eventId: conversationReplyDTO.eventId })
+    return conversationReplyDTO
+  }
+
+  // Novo processo (outro id de reserva) sobre os mesmos dados.
+  function restart() {
+    useCase = buildUseCase()
+  }
 
   // Uma mensagem do dono no chat individual. `messageId` fixo simula a reentrega do mesmo evento.
-  async function send(text: string, jamesScript: JamesScriptType = james.reply(), messageId: string = crypto.randomUUID()) {
+  async function send(
+    text: string,
+    jamesScript: JamesScriptType = james.reply(),
+    messageId: string = crypto.randomUUID(),
+    { deliver = true }: { deliver?: boolean } = {},
+  ) {
     script = jamesScript
-    return useCase.execute({ channel: ConversationChannelEnum.WHATSAPP, requesterId: 'owner-chat', text, ownerMessageId: messageId })
+    return receive({ channel: ConversationChannelEnum.WHATSAPP, requesterId: 'owner-chat', text, eventId: messageId, ownerMessageId: messageId }, deliver)
   }
 
   // A conta de trabalho do James fica indisponível (só afeta rodadas de projeto profissional).
@@ -244,7 +314,7 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
 
   async function sendAsGuest(text: string, jamesScript: JamesScriptType = james.reply()) {
     script = jamesScript
-    return useCase.execute({ channel: ConversationChannelEnum.WHATSAPP, requesterId: 'guest-chat', text })
+    return receive({ channel: ConversationChannelEnum.WHATSAPP, requesterId: 'guest-chat', text, eventId: crypto.randomUUID() }, true)
   }
 
   const demands = () => [...rows.values()].filter((task) => task.isDemandRoot)
@@ -271,6 +341,8 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
     history,
     jamesInputs,
     jamesContexts,
+    sentReplies,
+    restart,
     failJamesOnWorkAccount,
     plannerCalls,
     jobs,
