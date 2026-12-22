@@ -71,7 +71,7 @@ describe('ConversationSummaryService', () => {
   it('should record one summary and its facts once when two processes summarize the same interval (M05)', async () => {
     const { buildService, conversationSummaryRepository, memoryFactRepository, summarizer } = setup(buildMessages(30, 'orbita'))
     const results = await Promise.all([buildService().summarizeIfDue(request), buildService().summarizeIfDue(request)])
-    expect(results.toSorted()).toEqual([0, 1])
+    expect(results.toSorted((first, second) => first - second)).toEqual([0, 1])
     expect(summarizer.execute).toHaveBeenCalledTimes(2)
     expect(conversationSummaryRepository.summaries).toHaveLength(1)
     expect(memoryFactRepository.facts).toHaveLength(1)
