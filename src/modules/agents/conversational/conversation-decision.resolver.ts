@@ -1,3 +1,4 @@
+import { ConsultModeEnum } from './consult-mode.enum.js'
 import { ConversationActionEnum as Action } from './conversation-action.enum.js'
 import { ConversationIntentEnum as Intent } from './conversation-intent.enum.js'
 import type {
@@ -54,7 +55,7 @@ function routeIntent(context: ResolutionContextType): Partial<ConversationDecisi
     case Intent.RESUME:
       return routeTargeted(context, MISSING_TARGET_REPLY)
     case Intent.CONSULT:
-      return intentOutput.specialist ? { action: Action.CONSULT } : { action: Action.REPLY }
+      return intentOutput.specialist || intentOutput.consultMode === ConsultModeEnum.DEBATE ? { action: Action.CONSULT } : { action: Action.REPLY }
     case Intent.RESTART:
       return { action: Action.RESTART }
     default:
@@ -89,6 +90,8 @@ function baseDecision({ intentOutput, projectSlug, demandCode }: ResolutionConte
     // Só a preferência declarada como duradoura segue para o registro; o resto vale apenas para esta resposta.
     preference: intentOutput.intent === Intent.PREFERENCE && intentOutput.preference?.durable ? intentOutput.preference : undefined,
     memoryRequest: intentOutput.intent === Intent.MEMORY ? intentOutput.memoryRequest : undefined,
+    // Debate só a partir de uma consulta; em qualquer outra intenção o campo é ignorado.
+    consultMode: intentOutput.intent === Intent.CONSULT ? intentOutput.consultMode : undefined,
   }
 }
 

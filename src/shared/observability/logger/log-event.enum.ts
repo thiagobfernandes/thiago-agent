@@ -21,6 +21,8 @@ export enum LogEventEnum {
   MEMORY_SUMMARY_FAILED = 'memory.summary.failed',
   MEMORY_ITEM_FORGOTTEN = 'memory.item.forgotten',
   MEMORY_ITEM_CORRECTED = 'memory.item.corrected',
+  DEBATE_FINISHED = 'debate.finished',
+  DEBATE_PARTICIPANT_FAILED = 'debate.participant.failed',
   DEMAND_STATUS_UNAVAILABLE = 'demand.status.unavailable',
   TASK_USAGE_LIMIT_PAUSED = 'task.usage_limit.paused',
 

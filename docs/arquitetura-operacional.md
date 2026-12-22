@@ -137,6 +137,27 @@ A [migração 2026122100000](../src/modules/project-management/infrastructure/pe
   - Decisão do dono sai uma vez, pelo bloqueio: o problema e, quando houver, as alternativas com o efeito de cada uma (`alternatives` na resposta do Supervisor; a saída de escopo já traz as duas opções).
 - **Permissões.** Nada na transferência muda dono, conta, projeto ou permissões. Cada nó roda com a própria definição e o mesmo contexto, e o schema descarta campos extras (ferramentas, conta, modo de permissão).
 
+## Debate técnico a pedido
+
+[RM-027](nous/decisoes.md#rm-027). Desligado por padrão (`AGENT_DEBATE_ENABLED=false`) até a avaliação da RM-028.
+
+- **Entrada.** O James marca `consult` com `consultMode: debate`, e o backend só aceita se a mensagem pede discussão (`isExplicitDebateRequest`: debater, discutir, reunir, segunda opinião). "O que é Kafka?" não abre debate, mesmo com o campo.
+- **Escopo.** É a mesma regra dos especialistas: em rodada de projeto profissional, a pergunta não sai do escopo. O debate roda na conta pessoal.
+- **Participantes.** `DebateOpinionAgent` tem uma definição por perspectiva:
+  - arquitetura (Supervisor);
+  - implementação (Developer);
+  - riscos (Reviewer).
+
+  Nenhum deles tem ferramentas, MCP ou workspace. Todos recebem só o problema descrito, rodam em sequência e não veem a posição dos outros.
+- **Síntese.** O `DebateSynthesisAgent` (Supervisor) junta as posições e devolve:
+  - recomendação e se houve consenso;
+  - premissas;
+  - divergências;
+  - alternativas;
+  - próximo passo.
+- **Limites.** `AGENT_DEBATE_MAX_COST_USD` (padrão US$ 1) e `AGENT_DEBATE_TIMEOUT_MS` (padrão 240 s) valem para as quatro chamadas somadas. O participante que falha ou estoura o tempo fica de fora, e a resposta diz que a análise é parcial. Com menos de duas posições não há síntese, e o James avisa que não conseguiu.
+- **Saída.** A resposta vai só para o James e para o histórico. Não cria demanda nem job, não chama o planejador e não grava no outbox. "Concordo com a recomendação" não aprova nada, porque não existe plano. Implementar continua no fluxo normal de plano e aprovação.
+
 ## Custo e medição
 
 - **Relatório somente leitura** ([RM-020](nous/decisoes.md#rm-020), [como rodar e comparar janelas](nous/medicao-custo.md)): `npm run costs:report -- --from=AAAA-MM-DD --to=AAAA-MM-DD` agrega `agent_executions` por demanda, revisão aprovada, job, agente, modelo e rodada, numa transação `READ ONLY`. Mostra:

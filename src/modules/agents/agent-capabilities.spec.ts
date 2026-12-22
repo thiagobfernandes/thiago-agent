@@ -15,6 +15,9 @@ import { ReviewerDefinition } from './reviewer/reviewer.definition.js'
 import { StudyGuideDefinition } from './study-guide/study-guide.definition.js'
 import { SupervisorDefinition } from './supervisor/supervisor.definition.js'
 
+import { buildDebateOpinionDefinition } from './debate/debate-opinion.definition.js'
+import { DebatePerspectiveEnum } from './debate/debate-perspective.enum.js'
+import { DebateSynthesisDefinition } from './debate/debate-synthesis.definition.js'
 type CapabilitiesType = Pick<AgentDefinitionType, 'name' | 'skills' | 'mcpServers' | 'allowedTools'>
 
 const definitions: CapabilitiesType[] = [
@@ -30,6 +33,10 @@ const definitions: CapabilitiesType[] = [
   MastersAdvisorDefinition,
   ProjectManagerPlanningDefinition,
   ProjectManagerAnswerDefinition,
+  buildDebateOpinionDefinition(DebatePerspectiveEnum.ARCHITECTURE),
+  buildDebateOpinionDefinition(DebatePerspectiveEnum.IMPLEMENTATION),
+  buildDebateOpinionDefinition(DebatePerspectiveEnum.RISK),
+  DebateSynthesisDefinition,
 ]
 
 const READ_ONLY_TOOL_PATTERN = /^(?:get|list|search|query|resolve|explain|analyze|citation|execute_sql)/

@@ -637,3 +637,13 @@ O teto de cada agente fica em `agent-context.footprint.spec.ts` (medido + ~10%).
 - **Decisão do dono.** O Supervisor passa a poder mandar `alternatives` (até 4, opção e efeito) com `needs_intervention`. O bloqueio monta uma única mensagem com o problema e as opções. Sem alternativas, a mensagem é a pergunta, como antes. A saída de escopo (RM-025) traz duas opções fixas: revisar o plano ou manter o escopo. O prompt do Supervisor pede de 2 a 4 opções, mas o efeito no modelo real não foi medido.
 - **WhatsApp.** O aviso de andamento já não falava da dúvida interna (RM-015). O teste novo roda o workflow real com agentes falsos e confirma: a discussão resolvida não gera mensagem, e a decisão do dono sai uma vez só.
 
+## RM-027
+
+- **Duas travas para abrir o debate.** O campo `consultMode: debate` é a sugestão do James, e o texto da mensagem precisa pedir discussão (debater, discutir, reunir, segunda opinião). Uma pergunta comum com o campo errado recebe a resposta direta do próprio James, que o prompt pede junto. Pedido com outras palavras ("o que a equipe acha?") não abre debate. **Para revisão.**
+- **Sem grafo novo.** A sequência é fixa (três posições e uma síntese), sem decisão de rota, então um laço simples no `TechnicalDebateService` basta. O `TaskExecutionWorkflow` não foi tocado: debate não é tarefa e não deve passar pelo diário, pelo cartão ou pela aprovação. **Para revisão.**
+- **Sem ferramentas.** Os participantes não leem arquivos nem a web. O contexto é o problema que o dono descreveu (montado pelo James em `question`) e o nome do projeto pessoal. Assim não há alteração possível nem disputa de workspace. Dar leitura do workspace de um projeto pessoal fica para quando a RM-028 mostrar que falta evidência. **Para revisão.**
+- **Em sequência, não em paralelo.** É mais lento (quatro chamadas seguidas), mas não disputa cota nem workspace. O tempo total tem teto, e a chamada que passa do tempo deixa de ser esperada. Ela não é cancelada: termina presa ao teto por execução (`AGENT_MAX_BUDGET_USD`).
+- **Modelos.** Cada participante usa a regra do seu papel sem escopo de projeto: Supervisor no modelo de apoio, Developer e Reviewer no principal. O custo esperado é maior que o de uma consulta individual, e por isso o modo fica desligado até a RM-028 medir o ganho.
+- **Mínimo de duas posições para a síntese.** Com uma só não há o que comparar, e a resposta seria uma opinião individual apresentada como consenso.
+- **Telemetria.** Cada chamada já é uma `agent_execution`. O serviço só loga `debate.finished` (chamadas, custo, duração, perspectivas faltantes) e `debate.participant.failed`, sem o problema nem as posições.
+

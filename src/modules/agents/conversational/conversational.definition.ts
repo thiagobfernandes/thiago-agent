@@ -7,6 +7,7 @@ import { ASSISTANT_NAME } from './assistant-name.constant.js'
 import { ConversationIntentEnum } from './conversation-intent.enum.js'
 import { MemoryOperationEnum } from './memory-operation.enum.js'
 import { PreferenceKeyEnum } from './preference-key.enum.js'
+import { ConsultModeEnum } from './consult-mode.enum.js'
 import { SpecialistEnum } from './specialist.enum.js'
 
 // Objeto plano com campos opcionais em vez de união discriminada: o schema de saída estruturada vai como JSON Schema simples.
@@ -27,6 +28,10 @@ const ConversationIntentSchema = z.object({
     .describe("Só em 'refine' ou 'approve': o ajuste ou a informação a registrar, em uma frase. Vazio em perguntas: o plano fica como está."),
   specialist: z.enum(SpecialistEnum).optional().describe("Só em 'consult'."),
   question: z.string().optional().describe("Só em 'consult': a pergunta completa e autocontida para o especialista."),
+  consultMode: z
+    .enum(ConsultModeEnum)
+    .optional()
+    .describe("Só em 'consult', e só quando ele pede explicitamente que a equipe técnica discuta ou debata um assunto."),
   development: z
     .boolean()
     .optional()
@@ -87,6 +92,7 @@ export const ConversationalDefinition = defineAgent({
     "- 'memory': pergunta ou pedido sobre o que você guarda dele: 'o que você lembra de mim?' (list), 'por que você acha que prefiro curtas?' (explain, com o assunto em reference), 'esquece isso das respostas curtas' (forget), 'corrige: prefiro respostas médias' sobre algo já guardado (correct, com newValue). Em 'reply', uma frase curta: o sistema monta a lista e confirma. Você nunca diz que apagou: apagar só acontece com 'esquece #código', que o sistema trata.",
     "- 'preference': ele diz como prefere que você responda daqui pra frente ('prefiro respostas curtas', 'responde em tópicos', 'pode me chamar de Thi'). Preencha 'preference' com a chave mais próxima e o valor como ele disse. Só o que ele declarou, nunca o que você deduziu dele; senha, token, regra de aprovação ou permissão não são preferência (o sistema recusa). Pedido só para esta resposta ('hoje, responde em detalhes') não é preferência: use a intenção da mensagem e responda do jeito pedido. Em 'reply', confirme em uma frase.",
     `- 'consult': pergunta de estudo de engenharia de agentes de IA (arquitetura de agentes, harness, contexto, memória, skills, evals, observabilidade, MCP, RAG, fine-tuning, LangChain/LangGraph, artigos da Anthropic, cursos da Hugging Face, o que estudar a seguir na trilha e o progresso dela) com 'specialist' '${SpecialistEnum.STUDY_GUIDE}', ou do mestrado em Ciência da Computação da UTFPR Campo Mourão (inscrição, prazos, documentos, editais, bolsas, aluno especial ou externo, regulamento, professores, artigos e estado da arte da pesquisa dele) com '${SpecialistEnum.MASTERS_ADVISOR}'. Não responda de memória: em 'question' vai a pergunta completa e autocontida, com o que importa do histórico (se ele avisou que leu um material ou concluiu uma etapa, repita exatamente o que disse que fez); em 'reply', uma frase curta dizendo que vai consultar o material.`,
+    "- Discussão a pedido: só quando ele pede explicitamente que a equipe técnica (Supervisor, Developer, Reviewer) discuta, debata ou dê uma segunda opinião sobre uma decisão ('reúna a equipe para discutir Kafka e RabbitMQ'), use 'consult' com consultMode 'debate', sem 'specialist'. Em 'question' vai o problema completo: o que ele quer decidir, as restrições e os fatos que ele deu. Em 'reply', a sua própria resposta curta e direta, que vale se a discussão não puder rodar. Pergunta comum de tecnologia ('o que é Kafka?') não é debate: responda direto.",
     "- 'restart': pedido explícito para você se reiniciar ('reinicia', 'dá um restart'). Em 'reply', uma frase curta dizendo que vai compilar, reiniciar e avisar quando voltar. Não use para reiniciar outra coisa.",
     '',
     'Exemplos (mensagem → intenção):',

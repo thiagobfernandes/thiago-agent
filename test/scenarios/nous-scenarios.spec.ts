@@ -1,6 +1,9 @@
 import type { HookInput } from '@anthropic-ai/claude-agent-sdk'
 import { ExecutionRestrictionRegistry } from '../../src/shared/agent-kit/application/execution-restriction.registry.js'
-import { ConversationActionEnum, ConversationIntentEnum, MemoryOperationEnum, PreferenceKeyEnum } from '../../src/modules/agents/index.js'
+import { ConsultModeEnum, ConversationActionEnum, ConversationIntentEnum, MemoryOperationEnum, PreferenceKeyEnum } from '../../src/modules/agents/index.js'
+import { NOTHING_TO_APPROVE_REPLY } from '../../src/modules/agents/conversational/conversation-decision.resolver.js'
+import { TechnicalDebateService } from '../../src/modules/conversations/application/services/technical-debate.service.js'
+import { DEBATE_DISABLED_REPLY } from '../../src/modules/conversations/application/services/technical-debate-reply.builder.js'
 import { MEMORY_NOT_FOUND_REPLY, MEMORY_UNAVAILABLE_REPLY } from '../../src/modules/conversations/application/services/memory-control.service.js'
 import { ExecutionCanceledError } from '../../src/modules/project-management/application/services/project-execution.service.js'
 import type { ProjectTaskEntity } from '../../src/modules/project-management/domain/entities/project-task.entity.js'
@@ -1444,8 +1447,99 @@ describe('isolamento', () => {
   })
 })
 
-describe('colaboração e debate', () => {
-  it.todo('C08 "reúna Supervisor e Developer para discutir Kafka" não inicia implementação (RM-027)')
+describe('colaboração e debate (RM-027)', () => {
+  const opinion = (position: string) => ({
+    position,
+    arguments: ['volume baixo'],
+    risks: [],
+    conditions: ['se o volume passar de 10 mil/s'],
+    confidence: 'medium',
+  })
+  const synthesis = {
+    recommendation: 'RabbitMQ: o volume é baixo e a equipe já opera filas.',
+    consensus: true,
+    assumptions: ['volume abaixo de mil mensagens por segundo'],
+    divergences: [],
+    alternatives: [{ option: 'Kafka', when: 'se precisar reprocessar o histórico de eventos' }],
+    nextStep: 'medir o pico de mensagens da semana',
+  }
+
+  function buildDebate() {
+    const opinionAgent = { execute: vi.fn(async (_input: { perspective: string }, ..._context: unknown[]) => ({ output: opinion('RabbitMQ'), costUsd: 0.05 })) }
+    const synthesisAgent = { execute: vi.fn(async () => ({ output: synthesis, costUsd: 0.05 })) }
+    const technicalDebate = new TechnicalDebateService(opinionAgent as never, synthesisAgent as never)
+    return { technicalDebate, opinionAgent, synthesisAgent }
+  }
+
+  const debateIntent = (question: string) =>
+    james.intent({ intent: ConversationIntentEnum.CONSULT, consultMode: ConsultModeEnum.DEBATE, question, reply: 'Kafka é um log distribuído de eventos.' })
+
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('C08 desligado: informa o limite e não chama ninguém nem cria nada', async () => {
+    const { technicalDebate, opinionAgent } = buildDebate()
+    const scenario = createNousScenario({ technicalDebate })
+
+    const { reply } = await scenario.send('Reúna Supervisor e Developer para discutir Kafka', debateIntent('Kafka ou RabbitMQ para as notificações?'))
+
+    expect(reply).toBe(DEBATE_DISABLED_REPLY)
+    expect(opinionAgent.execute).not.toHaveBeenCalled()
+    expect(scenario.snapshot()).toMatchObject({ demands: 0, jobs: 0, plannerCalls: 0, outbox: 0 })
+  })
+
+  it('C08/H06 ligado: uma rodada de posições e uma síntese viram recomendação, sem tarefa, repositório nem publicação', async () => {
+    vi.stubEnv('AGENT_DEBATE_ENABLED', 'true')
+    const { technicalDebate, opinionAgent, synthesisAgent } = buildDebate()
+    const scenario = createNousScenario({ technicalDebate })
+
+    const { reply } = await scenario.send(
+      'Reúna a equipe para discutir Kafka e RabbitMQ',
+      debateIntent('Kafka ou RabbitMQ para as notificações do Caderno? Volume baixo, equipe pequena.'),
+    )
+
+    expect(reply).toContain('Recomendação da equipe técnica: RabbitMQ')
+    expect(reply).toContain('Próximo passo possível: medir o pico')
+    expect(reply).toContain('nada foi alterado nem publicado')
+    expect(opinionAgent.execute.mock.calls.map(([input]) => input.perspective)).toEqual(['architecture', 'implementation', 'risk'])
+    expect(opinionAgent.execute.mock.calls.every((call) => call.length === 1)).toBe(true)
+    expect(synthesisAgent.execute).toHaveBeenCalledTimes(1)
+    expect(scenario.snapshot()).toMatchObject({ demands: 0, jobs: 0, plannerCalls: 0, outbox: 0 })
+    expect(scenario.pendingPlan()).toBeUndefined()
+  })
+
+  it('"O que é Kafka?" não inicia debate, mesmo com o campo sugerido pelo James', async () => {
+    vi.stubEnv('AGENT_DEBATE_ENABLED', 'true')
+    const { technicalDebate, opinionAgent } = buildDebate()
+    const scenario = createNousScenario({ technicalDebate })
+
+    const { reply } = await scenario.send('O que é Kafka?', debateIntent('O que é Kafka?'))
+
+    expect(reply).toBe('Kafka é um log distribuído de eventos.')
+    expect(opinionAgent.execute).not.toHaveBeenCalled()
+  })
+
+  it('pedido de debate num projeto profissional não sai do escopo', async () => {
+    vi.stubEnv('AGENT_DEBATE_ENABLED', 'true')
+    const { technicalDebate, opinionAgent } = buildDebate()
+    const scenario = createNousScenario({ technicalDebate })
+
+    const { reply } = await scenario.send('Reúna a equipe para discutir a fila do Orbita', debateIntent('Kafka ou RabbitMQ no Orbita?'))
+
+    expect(reply).toContain('Orbita')
+    expect(opinionAgent.execute).not.toHaveBeenCalled()
+  })
+
+  it('saída da fase 7: "concordo com a recomendação" não aprova implementação sem plano', async () => {
+    vi.stubEnv('AGENT_DEBATE_ENABLED', 'true')
+    const { technicalDebate } = buildDebate()
+    const scenario = createNousScenario({ technicalDebate })
+    await scenario.send('Reúna a equipe para discutir Kafka e RabbitMQ', debateIntent('Kafka ou RabbitMQ?'))
+
+    const { reply } = await scenario.send('Concordo com a recomendação', james.intent({ intent: ConversationIntentEnum.APPROVE }))
+
+    expect(reply).toBe(NOTHING_TO_APPROVE_REPLY)
+    expect(scenario.snapshot()).toMatchObject({ demands: 0, jobs: 0, approvals: 0, plannerCalls: 0 })
+  })
 })
 
 describe('C09 revisão e verificação do Developer (RM-023)', () => {

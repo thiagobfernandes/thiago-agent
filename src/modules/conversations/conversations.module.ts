@@ -7,6 +7,7 @@ import { ConversationHistoryService } from './application/services/conversation-
 import { InboundEventService } from './application/services/inbound-event.service.js'
 import { UserDirectiveService } from './application/services/user-directive.service.js'
 import { ConversationSummaryService } from './application/services/conversation-summary.service.js'
+import { TechnicalDebateService } from './application/services/technical-debate.service.js'
 import { ProjectMemoryService } from './application/services/project-memory.service.js'
 import { MemoryControlService } from './application/services/memory-control.service.js'
 import { ConfirmReplySentUseCase } from './application/use-cases/confirm-reply-sent.use-case.js'
@@ -58,6 +59,7 @@ const useCases = [HandleConversationMessageUseCase, RecordAssistantMessageUseCas
     UserDirectiveService,
     ProjectMemoryService,
     ConversationSummaryService,
+    TechnicalDebateService,
     MemoryControlService,
     { provide: ConversationRepositoryPort, useClass: ConversationTypeormRepository },
     { provide: ConversationMessageRepositoryPort, useClass: ConversationMessageTypeormRepository },

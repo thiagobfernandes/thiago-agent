@@ -13,6 +13,9 @@ import { StudyGuideDefinition } from './study-guide/study-guide.definition.js'
 import { SupervisorDefinition } from './supervisor/supervisor.definition.js'
 import { measureAgentContext } from './agent-context.footprint.js'
 
+import { buildDebateOpinionDefinition } from './debate/debate-opinion.definition.js'
+import { DebatePerspectiveEnum } from './debate/debate-perspective.enum.js'
+import { DebateSynthesisDefinition } from './debate/debate-synthesis.definition.js'
 const definitions = {
   james: ConversationalDefinition,
   summarizer: ConversationSummarizerDefinition,
@@ -28,6 +31,8 @@ const definitions = {
   mastersAdvisor: MastersAdvisorDefinition,
   atlasPlanning: ProjectManagerPlanningDefinition,
   atlasConversation: ProjectManagerAnswerDefinition,
+  debateRisk: buildDebateOpinionDefinition(DebatePerspectiveEnum.RISK),
+  debateSynthesis: DebateSynthesisDefinition,
 }
 
 // Teto do contexto fixo (system prompt + conhecimento, em caracteres), medido em 22/12/2026 com folga de ~10%.
@@ -47,6 +52,8 @@ const CONTEXT_BUDGET_CHARS: Record<keyof typeof definitions, number> = {
   mastersAdvisor: 17_500,
   atlasPlanning: 34_000,
   atlasConversation: 18_000,
+  debateRisk: 9_000,
+  debateSynthesis: 9_000,
 }
 
 // Mesmo arranjo do módulo knowledge: `categoria/nome.md` ou, para skills, `skills/nome/SKILL.md`.

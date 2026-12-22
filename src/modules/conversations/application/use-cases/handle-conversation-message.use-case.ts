@@ -11,7 +11,15 @@ import { InboundEventService, type InboundEventDecisionType } from '../services/
 import { UseCasePort } from '../../../../shared/application/ports/use-case.port.js'
 import { ExceptionStatusEnum } from '../../../../shared/domain/enums/exception-status.enum.js'
 import { DomainException } from '../../../../shared/domain/exceptions/domain.exception.js'
-import { ConversationActionEnum, ConversationalAgent, MastersAdvisorAgent, ProjectIntentEnum, SpecialistEnum, StudyGuideAgent } from '../../../agents/index.js'
+import {
+  ConsultModeEnum,
+  ConversationActionEnum,
+  ConversationalAgent,
+  MastersAdvisorAgent,
+  ProjectIntentEnum,
+  SpecialistEnum,
+  StudyGuideAgent,
+} from '../../../agents/index.js'
 import type { ConversationalInputType, ConversationDecisionType, ConversationTurnType } from '../../../agents/index.js'
 import { CreateTaskUseCase, TaskOriginEnum } from '../../../tasks/index.js'
 import { ConversationEntity } from '../../domain/entities/conversation.entity.js'
@@ -26,6 +34,8 @@ import { DirectiveRecordOutcomeEnum, UserDirectiveService, type DirectiveScopeTy
 import { ConversationSummaryService, type ResolvedMemoryScopeType } from '../services/conversation-summary.service.js'
 import { buildMemoryScope, type MemoryScopeType } from '../services/memory-scope.builder.js'
 import { ProjectMemoryService } from '../services/project-memory.service.js'
+import { TechnicalDebateService } from '../services/technical-debate.service.js'
+import { buildDebateReply, DEBATE_DISABLED_REPLY, DEBATE_FAILED_REPLY, isExplicitDebateRequest } from '../services/technical-debate-reply.builder.js'
 import { extractForgetCode, MemoryControlService } from '../services/memory-control.service.js'
 import type { MemoryFactKindEnum } from '../../domain/enums/memory-fact-kind.enum.js'
 import {
@@ -66,6 +76,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     private readonly projectMemory?: ProjectMemoryService,
     private readonly conversationSummaries?: ConversationSummaryService,
     private readonly memoryControl?: MemoryControlService,
+    private readonly technicalDebate?: TechnicalDebateService,
   ) {}
 
   // Entrega repetida do mesmo evento do canal (reconexão, reinício) não decide de novo nem duplica efeitos.
@@ -447,11 +458,22 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     scope?: ConversationScopeType,
   ): Promise<ConversationDecisionType> {
     const { action, specialist, question } = conversationDecision
-    if (action !== ConversationActionEnum.CONSULT || !specialist) return conversationDecision
+    if (action !== ConversationActionEnum.CONSULT) return conversationDecision
     if (scope?.project?.professional)
       return { ...conversationDecision, action: ConversationActionEnum.REPLY, reply: buildConsultOutsideScopeReply(scope.project.name) }
+    if (conversationDecision.consultMode === ConsultModeEnum.DEBATE && isExplicitDebateRequest(text))
+      return { ...conversationDecision, action: ConversationActionEnum.REPLY, reply: await this.debateWhenEnabled(question?.trim() || text, scope) }
+    if (!specialist) return { ...conversationDecision, action: ConversationActionEnum.REPLY }
     const agentExecutionResult = await this.findSpecialistAgent(specialist).execute({ question: question?.trim() || text })
     return { ...conversationDecision, reply: agentExecutionResult.output }
+  }
+
+  // Debate a pedido (RM-027): só leitura do problema, sem tarefa, sem workspace e sem publicação. Desligado, informa o limite.
+  private async debateWhenEnabled(problem: string, scope?: ConversationScopeType): Promise<string> {
+    if (!this.technicalDebate?.isEnabled()) return DEBATE_DISABLED_REPLY
+    const technicalDebateResult = await this.technicalDebate.debate({ problem, projectName: scope?.project?.name })
+    if (!technicalDebateResult.synthesis) return DEBATE_FAILED_REPLY
+    return buildDebateReply(technicalDebateResult.synthesis, technicalDebateResult.missingPerspectives)
   }
 
   private findSpecialistAgent(specialist: SpecialistEnum): StudyGuideAgent | MastersAdvisorAgent {

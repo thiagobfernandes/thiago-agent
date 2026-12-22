@@ -18,7 +18,7 @@ Suíte offline dos cenários do anexo A do roadmap. Roda no `npm test`, sem rede
 - `it.fails` → expectativa correta **ainda não atendida**. O teste descreve o certo; quando a tarefa indicada corrigir, ele passa a "falhar" e precisa virar `it`. Não conta como sucesso.
 - `it.todo` → fluxo que ainda não existe para testar.
 
-Resultado na branch `feat/roadmap-evolucao` depois da saída da fase 4: **112 cenários passam · nenhuma falha conhecida · 1 pendente (C08, fase 7)** (C09 entrou na RM-023) (o contrato de intenção e o roteador também têm provas de unidade, listadas abaixo) (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
+Resultado na branch `feat/roadmap-evolucao` depois da saída da fase 4: **112 cenários passam · nenhuma falha conhecida · 1 pendente (C08, fase 7)** (na RM-027: 117 passam, nenhum pendente) (C09 entrou na RM-023) (o contrato de intenção e o roteador também têm provas de unidade, listadas abaixo) (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
 
 ## Cobertura por cenário
 
@@ -86,7 +86,8 @@ Resultado na branch `feat/roadmap-evolucao` depois da saída da fase 4: **112 ce
 | H03 queda depois da resposta gravada: retomada sem nova consulta e com o limite mantido; queda antes da resposta: uma consulta na retomada | atendido (RM-025) | — |
 | H04 resposta que sai dos caminhos aprovados suspende antes do Developer, com pedido de plano revisado | atendido (RM-025) | — |
 | H05 decisão técnica publicada uma vez com pergunta, decisão e trilha interna; pergunta e resposta sem decisão só no histórico interno; projeto confidencial sem canal nem cartão; duas dúvidas da mesma rodada como eventos distintos; replay sem nova publicação (`project-management.spec.ts`). Discussão resolvida internamente sem mensagem no WhatsApp e decisão do dono numa única mensagem com alternativas e efeitos (`execute-task.use-case.spec.ts`, workflow real com agentes falsos) | atendido (RM-026) | — |
-| C08 | pendente | RM-027 |
+| C08 debate desligado informa o limite sem chamar ninguém; ligado, uma rodada de posições (arquitetura, implementação, riscos) e uma síntese viram recomendação, sem demanda, job, planejador nem outbox (`nous-scenarios.spec.ts`, agentes falsos) | atendido (RM-027) | — |
+| H06 discussão sem permissão de escrita: participantes sem ferramentas e sem workspace; "O que é Kafka?" não abre debate; projeto profissional não sai do escopo; "concordo com a recomendação" não aprova nada sem plano | atendido (RM-027) | — |
 | C09 revisão correta; revisão que induz regressão, com evidência e alternativa do Developer e pergunta objetiva ao responsável se o Reviewer mantém o ponto; evidência aceita pelo Reviewer; teste indisponível; verificação ausente; rodadas e orçamento esgotados (6 testes, workflow real com agentes falsos) | atendido (RM-023) | — |
 | C17 auditoria pede ferramenta de escrita | atendido (RM-003): `policy-engine` não expõe a ferramenta e `operation-access.hook.spec.ts` prova a negação no executor | — |
 
