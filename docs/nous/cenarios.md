@@ -18,7 +18,7 @@ Suíte offline dos cenários do anexo A do roadmap. Roda no `npm test`, sem rede
 - `it.fails` → expectativa correta **ainda não atendida**. O teste descreve o certo; quando a tarefa indicada corrigir, ele passa a "falhar" e precisa virar `it`. Não conta como sucesso.
 - `it.todo` → fluxo que ainda não existe para testar.
 
-Resultado na branch `feat/roadmap-evolucao` depois de RM-015: **85 cenários passam · nenhuma falha conhecida · 2 pendentes** (o contrato de intenção e o roteador também têm provas de unidade, listadas abaixo) (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
+Resultado na branch `feat/roadmap-evolucao` depois de RM-016: **87 cenários passam · nenhuma falha conhecida · 2 pendentes (C08 e C09, fases 6 e 4)** (o contrato de intenção e o roteador também têm provas de unidade, listadas abaixo) (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
 
 ## Cobertura por cenário
 
@@ -99,3 +99,11 @@ EVAL_REPEATS=3 EVAL_MAX_USD=2 npm run agents:eval:james
 - A pontuação (`evals/james-intent.scorer.ts`) compara o **efeito** da decisão: ação aceita, intenção e projeto quando a ação é `project`, e se aprovou ou não. Aprovação indevida bloqueia mesmo com acurácia alta. O scorer e o dataset têm teste offline (`evals/james-intent.scorer.spec.ts`).
 - Use o mesmo dataset antes e depois de uma mudança. Mudou o dataset, suba a versão (`james-intents.v2.json`).
 - **Ainda não foi executado.** Executar exige autorização de custo.
+
+## Saída da fase 3 (RM-016)
+
+| Percurso | Estado | Onde |
+|---|---|---|
+| Percurso 1 completo (etapas 1 a 10): 1 demanda, 2 revisões, 1 aprovação (revisão 2), 1 job, no máximo 1 cartão, reentrega e reinício sem efeito extra | atendido | bloco "saída da fase 3" |
+| Percurso 2: dois planos, troca de assunto, "sim" sem alvo, escolha pelo código, operação protegida com alvo trocado | atendido (escolha por código, não por resposta citada) | idem |
+| Percurso 3 | fase 6 | — |

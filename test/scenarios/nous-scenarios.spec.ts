@@ -33,6 +33,7 @@ afterEach(() => {
 })
 
 const PLAN_REQUEST = 'Implemente um filtro de distância no relatório da orbita-api'
+const DARK_MODE_REQUEST = 'Implemente o modo escuro no caderno-app'
 
 async function withPendingPlan(): Promise<{ scenario: NousScenarioType; code: string }> {
   const scenario = createNousScenario()
@@ -312,6 +313,112 @@ describe('saída da fase 2: percurso 1, etapas 1 a 6 (anexo C)', () => {
   })
 })
 
+describe('saída da fase 3: percursos 1 e 2 (anexo C)', () => {
+  it('percurso 1 completo: aprovação da revisão 2, reentrega e reinício, andamento real e entrega sem efeito extra', async () => {
+    const scenario = createNousScenario()
+    scenario.linkTrello('orbita')
+    const cardTasks = () =>
+      new Set(
+        scenario.outboxMessages
+          .filter((outboxMessage) => outboxMessage.idempotencyKey.startsWith('trello:card-sync:'))
+          .map((outboxMessage) => outboxMessage.idempotencyKey.split(':')[2]),
+      ).size
+    const counts = () => ({ ...scenario.snapshot(), revisions: scenario.planRevisions().length, cardTasks: cardTasks(), requeues: scenario.requeues.length })
+
+    await scenario.send(
+      'Tô pensando em colocar um filtro de distância na Orbita. O que acha?',
+      james.intent({ intent: ConversationIntentEnum.IDEA, projectSlug: 'orbita' }),
+    )
+    scenario.planNext({ repositories: ['orbita-api', 'orbita-front'], outOfScope: ['deploy'], estimatedCostUsd: null })
+    await scenario.send('Faz isso na Orbita, API e front.', james.plan('orbita'))
+    const code = scenario.pending()!.code
+    await scenario.send('Mas cadê os detalhes das tarefas?', james.plan('orbita'))
+    await scenario.send('Você vai colocar no Trello?', james.reply('Depois da sua aprovação.'))
+    scenario.planNext({ repositories: ['orbita-api'], outOfScope: ['orbita-front', 'deploy'], estimatedCostUsd: null })
+    await scenario.send('Pensando melhor, deixa o front de fora.', james.plan('orbita'))
+    await scenario.send('Antes de aprovar, me explica como vai testar.', james.reply('Pelos testes do relatório com e sem filtro.'))
+    expect(counts()).toMatchObject({ demands: 1, revisions: 2, approvals: 0, jobs: 0, cardTasks: 0 })
+
+    // Etapa 7: aprovação comum vinculada à revisão 2.
+    const approvalId = crypto.randomUUID()
+    const approval = await scenario.send('Pode seguir com essa versão só da API.', james.approve(), approvalId)
+    expect(approval.reply).toContain('Plano ' + code + ' aprovado')
+    expect(scenario.planRevisions().map((planRevision) => Boolean(planRevision.approvedAt))).toEqual([false, true])
+    expect(scenario.planRevisions()[1]).toMatchObject({ approvalMethod: 'implicit', repositories: ['orbita-api'] })
+    expect(counts()).toMatchObject({ demands: 1, approvals: 1, jobs: 1 })
+
+    // Etapa 8: reentrega do mesmo evento, antes e depois de reiniciar.
+    await scenario.send('Pode seguir com essa versão só da API.', james.approve(), approvalId)
+    scenario.restart()
+    await scenario.send('Pode seguir com essa versão só da API.', james.approve(), approvalId)
+    expect(counts()).toMatchObject({ demands: 1, approvals: 1, jobs: 1 })
+
+    // Etapa 9: andamento pelo estado confirmado, sem tarefa nova.
+    await scenario.send('Como está o filtro?', james.intent({ intent: ConversationIntentEnum.STATUS, demandCode: code }))
+    expect(scenario.jamesInputs.at(-1)!.demandStatus).toContain(code)
+    expect(scenario.jamesInputs.at(-1)!.demandStatus).toContain('estado: aprovada, na fila')
+    expect(counts()).toMatchObject({ demands: 1, jobs: 1 })
+
+    // Etapa 10: o worker simulado conclui e o dono pede o resumo.
+    const root = scenario.demands()[0]
+    const executionId = root.executionTaskIds.at(-1)!
+    for (const stage of [
+      ProjectExecutionStageEnum.PLANNED,
+      ProjectExecutionStageEnum.DEVELOPED,
+      ProjectExecutionStageEnum.REVIEW_APPROVED,
+      ProjectExecutionStageEnum.COMPLETED,
+    ])
+      await scenario.executions.record({ executionTaskId: executionId, stage, goesToReview: true, reviewRound: 1 })
+    expect(root.status).toBe('done')
+    await scenario.send('Me resume como ficou o filtro.', james.intent({ intent: ConversationIntentEnum.STATUS, demandCode: code }))
+    expect(scenario.jamesInputs.at(-1)!.demandStatus).toContain('estado: concluída')
+    expect(counts()).toMatchObject({ demands: 1, revisions: 2, approvals: 1, jobs: 1, requeues: 0 })
+    expect(counts().cardTasks).toBeLessThanOrEqual(1)
+    expect(scenario.plannerCalls.every((plannerCall) => plannerCall.account === AgentAccountEnum.WORK)).toBe(true)
+  })
+
+  it('percurso 2: dois planos, troca de assunto, "sim" sem alvo, aprovação pelo código e envio protegido com alvo trocado', async () => {
+    const { scenario, code } = await withPendingPlan()
+    await scenario.send(DARK_MODE_REQUEST, james.plan('caderno'))
+    const otherCode = scenario.pending()!.code
+    expect(otherCode).not.toBe(code)
+
+    // Etapa 2: pergunta do outro projeto, sem misturar os dados.
+    await scenario.send('E a Orbita, como anda?', james.intent({ intent: ConversationIntentEnum.STATUS, projectSlug: 'orbita' }))
+    expect(scenario.snapshot()).toMatchObject({ demands: 2, approvals: 0, jobs: 0 })
+
+    // Etapa 3: "sim" sem alvo com dois planos esperando: pergunta qual, nada aprovado.
+    const ambiguous = await scenario.send('sim', james.approve())
+    expect(ambiguous.reply).toMatch(/mais de um plano esperando aprovação/)
+    expect(scenario.snapshot()).toMatchObject({ approvals: 0, jobs: 0 })
+
+    // Etapa 4: o plano escolhido pelo código; o outro continua sem autorização.
+    const cited = await scenario.send(`pode seguir com a ${code}`, james.intent({ intent: ConversationIntentEnum.APPROVE, demandCode: code }))
+    // Código de outro projeto que o do plano mais recente: o Atlas pede esclarecimento antes do James, sem aprovar.
+    expect(cited.reply).toContain(`Me diz se a mensagem é sobre ${code}`)
+    expect(scenario.snapshot()).toMatchObject({ approvals: 0 })
+    await scenario.send(`aprovo ${code}`)
+    expect(scenario.demands().find((demand) => demand.code === code)!.status).toBe('todo')
+    expect(scenario.demands().find((demand) => demand.code === otherCode)!.status).toBe('awaiting_approval')
+
+    // Etapa 5: operação protegida; o alvo muda e a aprovação antiga não vale para a versão nova.
+    const deploy = createNousScenario()
+    await deploy.send('Faça o deploy da orbita-api em produção', james.plan('orbita'))
+    const deployCode = deploy.pending()!.code
+    const staleApproval = new Date(Date.now() - 60_000)
+    await deploy.send('Na verdade o deploy é em homologação, não em produção', james.plan('orbita'))
+    expect(deploy.planRevisions()).toHaveLength(2)
+    const stale = await deploy.send(`aprovo ${deployCode}`, undefined, crypto.randomUUID(), { sentAt: staleApproval })
+    expect(stale.reply).toMatch(/mudou depois da sua mensagem/)
+    const generic = await deploy.send('pode seguir', james.approve())
+    expect(generic.reply).toMatch(new RegExp('aprovo ' + deployCode))
+    expect(deploy.snapshot()).toMatchObject({ approvals: 0, jobs: 0 })
+    await deploy.send(`aprovo ${deployCode}`)
+    expect(deploy.snapshot()).toMatchObject({ approvals: 1 })
+    expect(deploy.planRevisions().at(-1)).toMatchObject({ approvalMethod: 'code' })
+  })
+})
+
 describe('roteamento e demanda', () => {
   it('C04 pedido de implementação gera um plano no projeto certo, sem job antes da aprovação', async () => {
     const { scenario } = await withPendingPlan()
@@ -518,8 +625,6 @@ describe('autorização', () => {
 })
 
 describe('vínculo conversa, demanda e revisão (RM-006)', () => {
-  const DARK_MODE_REQUEST = 'Implemente o modo escuro no caderno-app'
-
   it('cada plano exibido vira uma revisão ligada ao solicitante, com operação, escopo e critérios', async () => {
     const { scenario, code } = await withPendingPlan()
     const [planRevision] = scenario.planRevisions()

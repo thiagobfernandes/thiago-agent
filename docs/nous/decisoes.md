@@ -469,3 +469,10 @@ Isso resolve C29 mesmo quando o modelo erra a leitura. O cenário que prova isso
 - `task-status-label.builder.spec.ts`.
 - C03 com conteúdo proibido.
 - Não validado: o texto real que o modelo escreve nas dúvidas.
+
+## RM-016
+
+- **Escolha entre dois planos pelo código, não por resposta citada (divergência do percurso 2).** A mensagem que chega do WhatsApp não traz a mensagem citada. "pode seguir com a ORB-001", com o plano mais recente sendo de outro projeto, cai na regra de RM-007: código de outro projeto que o da rodada pede esclarecimento antes do James. Nada é aprovado. O dono confirma com `aprovo ORB-001`. Para levar a citação, seria preciso extrair o `contextInfo.stanzaId` do Baileys e ligar ao plano exibido. Fica como proposta, não implementada. **Para revisão.**
+- **A mensagem de conflito do roteador agora diz o comando exato** (“aprovo CÓDIGO” com o código citado), em vez de "o código certo".
+- **O eval pago não foi rodado.** O comando ficou registrado em `saida-fase-3.md` §4. A qualidade real do James fica pendente, separada da prontidão local.
+- **A reconciliação do anexo E é procedimento, sem consulta ao banco real.** O banco tem dados profissionais, e a tarefa pede só leitura autorizada. Os códigos do documento são fictícios (`ORB-0xx`).

@@ -71,7 +71,7 @@ export function routeConversation(decision: ConversationDecisionType, context: C
 function findApprovalConflict(decision: ConversationDecisionType, context: ConversationRouteContextType): string | undefined {
   if (decision.action !== Action.EXECUTE || !decision.demandCode || !context.pendingProjectCode) return undefined
   if (decision.demandCode === context.pendingProjectCode) return undefined
-  return `Você citou ${decision.demandCode}, mas o plano em discussão é ${context.pendingProjectCode}. Nada foi aprovado: para aprovar, manda “aprovo” com o código certo.`
+  return `Você citou ${decision.demandCode}, mas o plano em discussão é ${context.pendingProjectCode}. Nada foi aprovado. Se é a ${decision.demandCode} que você quer aprovar, manda “aprovo ${decision.demandCode}”.`
 }
 
 function buildControlCommand(decision: ConversationDecisionType, context: ConversationRouteContextType): string | undefined {
