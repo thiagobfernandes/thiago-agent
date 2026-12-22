@@ -154,6 +154,11 @@ function setup() {
     write: async (_workspacePath: string, documentPath: string, content: string) => {
       roadmapStore.set(documentPath, content)
     },
+    create: async (_workspacePath: string, documentPath: string, content: string) => {
+      if (roadmapStore.has(documentPath)) return false
+      roadmapStore.set(documentPath, content)
+      return true
+    },
   }
   const executions = new ProjectExecutionService(
     mock(unit),
@@ -497,6 +502,38 @@ it('follows a roadmap document phase by phase: one approval per phase, tasks in 
   expect(outbox.enqueue).toHaveBeenCalledWith(
     expect.objectContaining({ idempotencyKey: 'roadmap-next:' + login.id, payload: { text: expect.stringContaining('Fase 1 — Base concluída') } }),
   )
+})
+
+it('generates a roadmap document without overwriting, starting nothing until the owner says to follow it', async () => {
+  const { atlas, rows, roadmapStore, agent } = setup()
+  const roadmap = {
+    title: 'Transcrição de áudio',
+    context: 'Ligar o áudio ao transcritor.',
+    phases: [
+      { title: 'Base', items: [{ text: 'Ligar o áudio ao transcritor', acceptanceCriteria: ['áudio vira texto no histórico'] }] },
+      { title: 'Limites', items: [{ text: 'Recusar áudio longo', acceptanceCriteria: ['aviso enviado'] }] },
+    ],
+  }
+  agent.execute.mockResolvedValueOnce({ output: { reply: 'ok', roadmap } } as never)
+
+  const reply = await atlas.handle('Atlas, monte um roadmap da transcrição de áudio no Contexty', 'gen-1', 'owner')
+  expect(agent.execute).toHaveBeenCalledWith(expect.objectContaining({ mode: 'roadmap' }), expect.anything())
+  const documentPath = [...roadmapStore.keys()].find((key) => key.startsWith('docs/roadmaps/'))
+  expect(documentPath).toMatch(/^docs\/roadmaps\/\d{4}-\d{2}-\d{2}-transcricao-de-audio\.md$/)
+  expect(reply).toContain('2 fases, 2 itens')
+  expect(reply).toContain('Atlas, siga ' + documentPath)
+  expect(rows.size).toBe(0)
+
+  expect(await atlas.handle('Atlas, siga ' + documentPath, 'gen-2', 'owner')).toContain('fase 1 de 2: Fase 1 — Base')
+  expect([...rows.values()].map((task) => task.title)).toEqual(['Ligar o áudio ao transcritor'])
+
+  roadmapStore.set('docs/meu.md', 'meu roadmap')
+  agent.execute.mockResolvedValueOnce({ output: { reply: 'ok', roadmap } } as never)
+  expect(await atlas.handle('Atlas, monte um roadmap da transcrição no Contexty em docs/meu.md', 'gen-3', 'owner')).toContain('não sobrescrevo')
+  expect(roadmapStore.get('docs/meu.md')).toBe('meu roadmap')
+
+  agent.execute.mockResolvedValueOnce({ output: { reply: 'ok', questions: ['Qual canal de áudio entra primeiro?'] } } as never)
+  expect(await atlas.handle('Atlas, monte um roadmap de algo no Contexty', 'gen-4', 'owner')).toContain('Qual canal de áudio entra primeiro?')
 })
 
 it('explains instead of planning when the roadmap is missing, empty or already done', async () => {

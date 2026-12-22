@@ -41,6 +41,19 @@ const ProjectManagerOutputSchema = z.object({
   tasks: z.array(PlannedTaskSchema).optional(),
   risks: z.array(z.string()).optional(),
   questions: z.array(z.string()).optional(),
+  roadmap: z
+    .object({
+      title: z.string(),
+      context: z.string().optional().describe('Um parágrafo: objetivo do roadmap e o que fica de fora'),
+      phases: z.array(
+        z.object({
+          title: z.string().describe('Ex: Fase 1 — Base'),
+          items: z.array(z.object({ text: z.string().describe('Uma entrega, numa linha'), acceptanceCriteria: z.array(z.string()) })),
+        }),
+      ),
+    })
+    .optional()
+    .describe('Só no modo roadmap'),
 })
 
 const environment = createEnvironment(ProjectManagerEnvironmentSchema)
@@ -112,6 +125,27 @@ export const ProjectManagerAnswerDefinition = defineAgent({
     '- Se pedirem para criar, aprovar ou mudar algo, explique que isso passa por um plano aprovado com o James e não altere nada.',
     '- Sugira prioridade ou próximo passo só quando perguntarem ou quando houver bloqueio evidente, dizendo que é sugestão.',
     '- reply: mensagem curta, em tom de conversa. Deixe os outros campos vazios.',
+    'Responda somente com o objeto estruturado.',
+  ].join('\n'),
+})
+
+export const MAX_ROADMAP_PHASES = 8
+export const MAX_ROADMAP_ITEMS_PER_PHASE = 12
+
+export const ProjectManagerRoadmapDefinition = defineAgent({
+  ...ProjectManagerPlanningDefinition,
+  systemPrompt: [
+    ...SHARED_RULES,
+    '',
+    'Modo roadmap: escreva um roadmap de implementação para o tema pedido. Ele vira um documento que o dono revisa e depois manda seguir; cada fase será aprovada e executada pela equipe, um item por vez, na ordem.',
+    `- roadmap.phases: de 1 a ${MAX_ROADMAP_PHASES} fases, na ordem em que precisam acontecer. Cada fase entrega algo que funciona sozinho e dá para testar antes da próxima.`,
+    `- items: até ${MAX_ROADMAP_ITEMS_PER_PHASE} por fase. Cada item é uma entrega que o Developer termina e o Reviewer revisa sozinha (não um passo interno, não "estudar", não "pensar"), escrita como ordem curta numa linha ("Ligar o áudio do WhatsApp ao transcritor").`,
+    '- acceptanceCriteria: de 1 a 3 por item, comportamento observável e verificável (teste, comando, resposta), nunca "funcionar bem".',
+    '- Use as tarefas e atividades recebidas para não repetir o que já está feito e para respeitar o que está em andamento. Se o tema já estiver coberto por tarefas abertas, diga isso em reply.',
+    '- Deploy, apagar dados, publicar ou mexer em produção ficam num item próprio, no fim da fase, para o dono aprovar em separado.',
+    '- roadmap.context: um parágrafo com o objetivo e o que fica de fora. roadmap.title: curto.',
+    '- questions: só se o tema for vago demais para montar qualquer fase; aí devolva roadmap vazio. Prefira assumir e registrar a hipótese no context.',
+    '- reply: uma frase curta. O sistema monta a mensagem com as fases.',
     'Responda somente com o objeto estruturado.',
   ].join('\n'),
 })

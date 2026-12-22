@@ -13,7 +13,13 @@ import { createEnvironment } from '../../../../shared/infrastructure/configurati
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
 import { LogEventEnum } from '../../../../shared/observability/logger/log-event.enum.js'
 import { AgentMentionSubscriptionService, AgentMessageRepositoryPort } from '../../../agent-communication/index.js'
-import { ProjectIntentEnum, ProjectManagerAgent, ProjectManagerModeEnum as Mode, type PlannedTaskType } from '../../../agents/index.js'
+import {
+  ProjectIntentEnum,
+  ProjectManagerAgent,
+  ProjectManagerModeEnum as Mode,
+  type PlannedTaskType,
+  type ProjectManagerOutputType,
+} from '../../../agents/index.js'
 import type { BoardCardType } from '../../domain/types/project-board.type.js'
 import type { ProjectEntity } from '../../domain/entities/project.entity.js'
 import type { OperationalRecord, ProjectTaskEntity } from '../../domain/entities/project-task.entity.js'
@@ -30,6 +36,7 @@ import { RoadmapDocumentPort } from '../../domain/ports/roadmap-document.port.js
 import { ProjectManagementEnvironmentSchema } from '../../infrastructure/project-management-environment.schema.js'
 import { buildQueueWaitText, ProjectExecutionService } from './project-execution.service.js'
 import { findNextRoadmapPhase, parseRoadmapDocument } from './roadmap-document.parser.js'
+import { buildRoadmapFileName, normalizeRoadmapPhases, renderRoadmapDocument, type RoadmapDraftType } from './roadmap-document.renderer.js'
 import { MAX_ROADMAP_PHASE_TASKS, buildRoadmapPhasePlan, buildRoadmapRequest, buildRoadmapTasks, type RoadmapPhasePlanType } from './roadmap-plan.builder.js'
 import { buildPlan, describeOperationForOwner, describeTask, describeTaskForOwner, validatePlan, MAX_PLAN_TASKS } from './project-plan.builder.js'
 import { buildConversationScope, type ConversationFocusType, type ConversationScopeType } from './conversation-scope.builder.js'
@@ -78,6 +85,10 @@ const DEMAND_CODE = /\b[A-Z][A-Z0-9]{1,5}-\d{3,}\b/g
 const historyQuery = /\b(?:hist[oó]rico|conversas?|mensagens?)\b.*\b([a-z][a-z0-9]{1,5}-\d{3,})\b/i
 const command = /^@?atlas(?:[,:\s]+|$)/i
 // "siga docs/roadmap.md": o caminho do .md vem depois do verbo; o resto da frase pode citar o projeto.
+// "monte um roadmap da X no NOUS [em docs/roadmaps/x.md]": o Atlas escreve o documento, não executa nada.
+const roadmapGeneration =
+  /^(?:monte|monta|montar|gere|gera|gerar|crie|cria|criar|escreva|escreve|escrever|fa[cç]a|faz|fazer|elabore|elabora|elaborar|prepare|prepara)\s+(?:um|o|uma)?\s*roadmap\b/i
+const roadmapPathMention = /(?:^|\s|["'`(])((?:[\w.-]+\/)*[\w.-]+\.md)\b/
 const roadmapCommand = /^(?:siga|seguir|segue|execute|executar|implemente|implementar|continue|continuar)\b[^\n]*?(?:^|\s|["'`(])((?:[\w.-]+\/)*[\w.-]+\.md)\b/i
 // Aspas e pontuação aparecem quando o dono copia o código da própria mensagem do Atlas.
 const approval = /^(?:aprovo|aprovar|aprovado)\s+["'“”‘’]?([A-Z][A-Z0-9]{1,5}-\d{3,})["'“”‘’]?[.!]?["'“”‘’]?$/i
@@ -334,6 +345,65 @@ export class AtlasService implements OnModuleInit {
     return 'De qual projeto é esse roadmap? Manda junto o nome, tipo "Atlas, siga docs/roadmap.md no ' + (all[0]?.name ?? 'projeto') + '".'
   }
 
+  // O modelo escreve as fases; o sistema grava o .md novo (nunca sobrescreve) e o dono revisa antes de mandar seguir.
+  private async generateRoadmap(request: string, turn?: AtlasTurn): Promise<string> {
+    const project = await this.findRoadmapProject(request, turn)
+    if (typeof project === 'string') return project
+    if (!project.workspacePath || !this.roadmapDocuments) return 'Configure o diretório do projeto ' + project.name + ' antes de gerar um roadmap.'
+    if (TaskManager.identify(project, request).sensitive && !isProfessional(project))
+      return 'Esse tema é sensível e não vai para o modelo. Escreve o roadmap em docs/roadmaps/ e me manda "Atlas, siga docs/roadmaps/<arquivo>.md".'
+    const drafting = await this.draftRoadmap(project, request)
+    if (!drafting.output) return 'Não consegui montar o roadmap do ' + project.name + ' agora (' + drafting.cause + '). Tenta de novo daqui a pouco.'
+    const roadmapDraft = drafting.output.roadmap
+    const phases = roadmapDraft ? normalizeRoadmapPhases(roadmapDraft) : []
+    if (!roadmapDraft || !phases.length) return buildRoadmapQuestionReply(project, drafting.output)
+    const generatedOn = formatSaoPauloDate(new Date())
+    const markdown = renderRoadmapDocument(roadmapDraft, project.name, generatedOn)
+    const requestedPath = roadmapPathMention.exec(request)?.[1]
+    const documentPath = await this.createRoadmapFile(
+      project.workspacePath,
+      requestedPath ?? buildRoadmapFileName(roadmapDraft.title, generatedOn),
+      markdown,
+      !requestedPath,
+    )
+    if (!documentPath) return 'Já existe ' + requestedPath + ' no ' + project.name + ' e eu não sobrescrevo roadmap. Me passa outro nome de arquivo.'
+    this.logger.log({ event: LogEventEnum.PROJECT_ROADMAP_GENERATED, projectSlug: project.slug, phases: phases.length })
+    return buildRoadmapCreatedReply(project, documentPath, roadmapDraft.title, phases)
+  }
+
+  private async draftRoadmap(project: ProjectEntity, request: string): Promise<PlanningResultType<ProjectManagerOutputType>> {
+    const tasks = await this.tasks.findManyByProject(project.id)
+    const runDrafter = async () =>
+      (
+        await this.agent.execute(
+          {
+            mode: Mode.ROADMAP,
+            request,
+            projects: [toProjectSnapshot(project)],
+            tasks: toTaskSnapshots(tasks.slice(-40)),
+            recentActivities: [],
+            tools: [...trelloTools(this.board, project), ...this.gateway.tools(project, AgentRoleEnum.PROJECT_MANAGER)],
+          },
+          { account: isProfessional(project) ? AgentAccountEnum.WORK : AgentAccountEnum.PERSONAL },
+        )
+      ).output
+    if (isProfessional(project)) return this.planOnWorkAccount(project, runDrafter)
+    try {
+      return { output: await runDrafter() }
+    } catch (error) {
+      const cause = describePlanningFailure(error)
+      this.logger.warn({ event: LogEventEnum.PROJECT_PLANNING_UNAVAILABLE, message: 'roadmap drafting unavailable', cause, error })
+      return { cause }
+    }
+  }
+
+  // Nome gerado ganha sufixo se já existir; caminho escolhido pelo dono nunca é trocado nem sobrescrito.
+  private async createRoadmapFile(workspacePath: string, documentPath: string, markdown: string, renameOnConflict: boolean): Promise<string | undefined> {
+    const candidates = renameOnConflict ? [documentPath, ...[2, 3, 4, 5].map((suffix) => documentPath.replace(/\.md$/, '-' + suffix + '.md'))] : [documentPath]
+    for (const candidate of candidates) if (await this.roadmapDocuments?.create(workspacePath, candidate, markdown)) return candidate
+    return undefined
+  }
+
   // Fase concluída: monta a próxima e manda ao dono para aprovar. Sem fase aberta, avisa que o roadmap acabou.
   private async continueRoadmap(demandRoot: ProjectTaskEntity, requesterId: string): Promise<void> {
     const roadmap = demandRoot.externalReferences.roadmap
@@ -395,6 +465,7 @@ export class AtlasService implements OnModuleInit {
         : undefined
     if (resumeCode && !directCode) return this.resume(resumeCode)
     if (cancelCodes.length) return this.cancelDemands(cancelCodes, requesterId)
+    if (roadmapGeneration.test(request) && (explicit || routed)) return this.generateRoadmap(request, turn)
     const roadmapPath = roadmapCommand.exec(request)?.[1]
     if (roadmapPath && (explicit || routed)) return this.followRoadmap({ documentPath: roadmapPath, request, ownerMessageId, requesterId, turn })
     if (shortcut && !pending.code) return 'Ainda falta definir o plano. Nenhuma execução foi liberada.'
@@ -982,6 +1053,24 @@ function selectRelevantDemands(roots: ProjectTaskEntity[], citedCodes: string[],
 }
 
 const MAX_PLAN_CORRECTIONS = 1
+
+function buildRoadmapCreatedReply(project: ProjectEntity, documentPath: string, title: string, phases: RoadmapDraftType['phases']): string {
+  return [
+    `Montei o roadmap *${title}* do ${project.name} em ${documentPath} (${phases.length} fases, ${phases.reduce((total, phase) => total + phase.items.length, 0)} itens):`,
+    phases.map((phase, index) => `${index + 1}. ${phase.title} (${phase.items.length} itens)`).join('\n'),
+    'Nada começou. Revisa e edita o arquivo se quiser (tirar, reordenar, mudar critério) e, quando quiser começar, manda: Atlas, siga ' + documentPath,
+  ].join('\n\n')
+}
+
+function buildRoadmapQuestionReply(project: ProjectEntity, output: ProjectManagerOutputType): string {
+  const questions = output.questions?.filter(Boolean) ?? []
+  if (!questions.length) return 'Não consegui montar fases para esse tema no ' + project.name + '. Me conta um pouco mais do que você quer entregar.'
+  return ['Antes de montar o roadmap do ' + project.name + ', preciso saber:', ...questions.map((question) => '• ' + question)].join('\n')
+}
+
+function formatSaoPauloDate(date: Date): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(date)
+}
 
 type FollowRoadmapType = { documentPath: string; request: string; ownerMessageId: string; requesterId: string; turn?: AtlasTurn; projectId?: string }
 

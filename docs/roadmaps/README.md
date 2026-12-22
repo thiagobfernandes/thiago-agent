@@ -1,5 +1,18 @@
 # Roadmaps para o Atlas seguir
 
+## Pedir para o Atlas gerar
+
+> Atlas, monte um roadmap da transcrição de áudio no NOUS
+
+O Atlas lê o projeto (tarefas, atividades, quadro e repositórios do projeto) e escreve o roadmap neste formato em `docs/roadmaps/<data>-<título>.md`. Para escolher o arquivo, acrescente `em docs/roadmaps/audio.md`.
+
+- Ele só cria arquivo novo e nunca sobrescreve um roadmap que já existe. Um nome escolhido por você que já exista é recusado, e um nome gerado ganha sufixo (`-2`).
+- Nada começa a rodar. Você recebe as fases no WhatsApp, revisa e edita o arquivo, e manda `Atlas, siga <arquivo>` quando quiser começar.
+- No projeto profissional, ele usa a conta de trabalho. Tema sensível de projeto pessoal não vai para o modelo: escreva você o roadmap.
+- O limite é de 8 fases, com até 12 itens cada e até 3 critérios por item.
+
+## Seguir um roadmap
+
 Você escreve o roadmap aqui (ou em qualquer `.md` do projeto) e manda no WhatsApp:
 
 > Atlas, siga docs/roadmaps/meu-roadmap.md

@@ -33,4 +33,15 @@ describe('RoadmapDocumentFsAdapter', () => {
     for (const documentPath of ['../' + path.basename(outside) + '/secreto.md', 'docs/link.md', '.env', 'docs/nada.md', path.join(outside, 'secreto.md')])
       await expect(adapter.read(workspace, documentPath)).rejects.toThrow()
   })
+
+  it('creates a new file with its folders but never overwrites or escapes the project', async () => {
+    expect(await adapter.create(workspace, 'docs/roadmaps/novo.md', '# Novo')).toBe(true)
+    expect(await readFile(path.join(workspace, 'docs/roadmaps/novo.md'), 'utf8')).toBe('# Novo')
+    expect(await adapter.create(workspace, 'docs/roadmap.md', 'x')).toBe(false)
+    expect(await readFile(path.join(workspace, 'docs/roadmap.md'), 'utf8')).toBe('## F\n- [ ] A')
+    await symlink(outside, path.join(workspace, 'fora'))
+    for (const documentPath of ['../escape.md', 'fora/novo.md', 'fora/sub/novo.md', 'docs/x.txt'])
+      await expect(adapter.create(workspace, documentPath, 'x')).rejects.toThrow()
+    await expect(readFile(path.join(outside, 'sub/novo.md'), 'utf8')).rejects.toThrow()
+  })
 })

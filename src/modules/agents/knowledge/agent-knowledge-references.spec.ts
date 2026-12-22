@@ -12,7 +12,11 @@ import { DocumentationDefinition } from '../documentation/documentation.definiti
 import { FinalizerDefinition } from '../finalizer/finalizer.definition.js'
 import { LearningPathArchitectDefinition } from '../learning-path-architect/learning-path-architect.definition.js'
 import { MastersAdvisorDefinition } from '../masters-advisor/masters-advisor.definition.js'
-import { ProjectManagerAnswerDefinition, ProjectManagerPlanningDefinition } from '../project-manager/project-manager.definition.js'
+import {
+  ProjectManagerAnswerDefinition,
+  ProjectManagerPlanningDefinition,
+  ProjectManagerRoadmapDefinition,
+} from '../project-manager/project-manager.definition.js'
 import { ReviewerDefinition } from '../reviewer/reviewer.definition.js'
 import { StudyGuideDefinition } from '../study-guide/study-guide.definition.js'
 import { SupervisorDefinition } from '../supervisor/supervisor.definition.js'
@@ -48,6 +52,7 @@ const definitions = [
   MastersAdvisorDefinition,
   ProjectManagerPlanningDefinition,
   ProjectManagerAnswerDefinition,
+  ProjectManagerRoadmapDefinition,
   buildDebateOpinionDefinition(DebatePerspectiveEnum.ARCHITECTURE),
   buildDebateOpinionDefinition(DebatePerspectiveEnum.IMPLEMENTATION),
   buildDebateOpinionDefinition(DebatePerspectiveEnum.RISK),

@@ -80,6 +80,7 @@ export enum LogEventEnum {
   PROJECT_DEMAND_APPROVED = 'project.demand.approved',
   PROJECT_BUDGET_EXCEEDED = 'project.budget.exceeded',
   PROJECT_REPORT_FAILED = 'project.report.failed',
+  PROJECT_ROADMAP_GENERATED = 'project.roadmap.generated',
   PROJECT_ROADMAP_ITEM_NOT_MARKED = 'project.roadmap.item_not_marked',
   PROJECT_ROADMAP_CONTINUE_FAILED = 'project.roadmap.continue_failed',
   TRELLO_REQUEST_RETRY = 'trello.request.retry',

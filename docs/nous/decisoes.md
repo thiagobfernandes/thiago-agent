@@ -701,3 +701,7 @@ Motivo: NOUS-022 terminou só com o levantamento ("quer que eu siga?"), mas cont
   - o item é marcado no documento quando a tarefa termina, e a próxima fase é proposta automaticamente ao fim da anterior;
   - ação sensível continua pedindo aprovação específica.
   - **Para revisão:** a operação da fase é sempre desenvolvimento ("Implemente a fase…"). Um item de validação dentro do roadmap roda com o Developer comum.
+- **Gerar roadmap** (pedido do dono, 22/12/2026): "Atlas, monte um roadmap de X" usa o modelo de planejamento do Atlas, na conta certa e com as mesmas ferramentas de leitura do planejamento, para escrever as fases.
+  - O sistema grava um `.md` **novo** em `docs/roadmaps/` (nunca sobrescreve) e não cria tarefa nem execução.
+  - O dono revisa e manda "siga". Gerar e executar ficam separados de propósito, para um roadmap gerado nunca rodar sem o dono ler.
+  - Teto de contexto novo: `atlasRoadmap` 34_000, igual ao do planejamento, porque o prompt tem o mesmo tamanho.
