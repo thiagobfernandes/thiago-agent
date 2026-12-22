@@ -1,7 +1,8 @@
 import type { HookInput } from '@anthropic-ai/claude-agent-sdk'
 import { CorrelationContext } from '../../observability/context/correlation-context.js'
 import { Operation, type ExecutionPolicy } from '../domain/operation-policy.js'
-import { buildOperationAccessHooks, findOperationDenial } from './operation-access.hook.js'
+import { ExecutionRestrictionRegistry } from '../application/execution-restriction.registry.js'
+import { buildOperationAccessHooks, findOperationDenial, findWithdrawnDenial } from './operation-access.hook.js'
 
 const policyFor = (operation: Operation): ExecutionPolicy => ({
   slug: 'orbita',
@@ -34,11 +35,47 @@ describe('findOperationDenial', () => {
   })
 })
 
+describe('findWithdrawnDenial', () => {
+  const withdrawn = ['orbita-front']
+
+  it('should deny writes inside a withdrawn repository and allow the others', () => {
+    expect(findWithdrawnDenial(withdrawn, 'Edit', { file_path: '/ws/orbita-front/src/app.tsx' })).toBeDefined()
+    expect(findWithdrawnDenial(withdrawn, 'Edit', { file_path: '/ws/orbita-api/src/app.ts' })).toBeUndefined()
+    expect(findWithdrawnDenial(withdrawn, 'Edit', { file_path: '/ws/orbita-front-legacy/a.ts' })).toBeUndefined()
+  })
+
+  it('should deny commands that name the repository or run inside it', () => {
+    expect(findWithdrawnDenial(withdrawn, 'Bash', { command: 'cd orbita-front && npm run lint -- --fix' })).toBeDefined()
+    expect(findWithdrawnDenial(withdrawn, 'Bash', { command: 'npm test' }, '/ws/orbita-front')).toBeDefined()
+    expect(findWithdrawnDenial(withdrawn, 'Bash', { command: 'npm test' }, '/ws/orbita-api')).toBeUndefined()
+  })
+
+  it('should not deny anything without withdrawn repositories', () => {
+    expect(findWithdrawnDenial([], 'Edit', { file_path: '/ws/orbita-front/a.ts' })).toBeUndefined()
+  })
+})
+
 describe('buildOperationAccessHooks', () => {
-  const callHook = (hook: ReturnType<typeof buildOperationAccessHooks>[0]['hooks'][0], toolName: string) => {
-    const hookInput = { hook_event_name: 'PreToolUse', tool_name: toolName, tool_input: { file_path: 'src/a.ts' } } as unknown as HookInput
+  const callHook = (hook: ReturnType<typeof buildOperationAccessHooks>[0]['hooks'][0], toolName: string, filePath = 'src/a.ts') => {
+    const hookInput = { hook_event_name: 'PreToolUse', tool_name: toolName, tool_input: { file_path: filePath } } as unknown as HookInput
     return hook(hookInput, undefined, { signal: new AbortController().signal })
   }
+
+  it('should deny a repository withdrawn while the execution is already running, on the next call', async () => {
+    const executionTaskId = crypto.randomUUID()
+    const [{ hooks }] = CorrelationContext.run({ taskId: executionTaskId, policy: policyFor(Operation.Development) }, () => buildOperationAccessHooks())
+    expect(await callHook(hooks[0], 'Write', '/ws/orbita-front/a.ts')).toEqual({})
+    ExecutionRestrictionRegistry.withdraw(executionTaskId, ['orbita-front'])
+    expect(await callHook(hooks[0], 'Write', '/ws/orbita-front/a.ts')).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } })
+    expect(await callHook(hooks[0], 'Write', '/ws/orbita-api/a.ts')).toEqual({})
+    ExecutionRestrictionRegistry.clear(executionTaskId)
+  })
+
+  it('should deny a repository withdrawn before a resume, from the policy saved in the demand', async () => {
+    const policy = { ...policyFor(Operation.Development), withdrawnRepositories: ['orbita-front'] }
+    const [{ hooks }] = CorrelationContext.run({ taskId: crypto.randomUUID(), policy }, () => buildOperationAccessHooks())
+    expect(await callHook(hooks[0], 'Edit', '/ws/orbita-front/a.ts')).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } })
+  })
 
   it('should keep denying a write after leaving the context the hook was built in', async () => {
     const [{ hooks }] = CorrelationContext.run({ policy: policyFor(Operation.Audit) }, () => buildOperationAccessHooks())

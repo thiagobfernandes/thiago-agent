@@ -172,6 +172,7 @@ export class TaskManager {
       slug: project.slug,
       repositories: project.repositories,
       auditRepositories: op.auditRepositories,
+      withdrawnRepositories: op.withdrawnRepositories,
       complexity: op.complexity ?? rules.complexity,
       fetch: op.fetch,
     }

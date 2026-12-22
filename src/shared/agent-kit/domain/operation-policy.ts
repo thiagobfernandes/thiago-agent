@@ -82,6 +82,7 @@ export type ExecutionPolicy = {
   fetch?: boolean
   auditRepositories?: string[]
   repositories: string[]
+  withdrawnRepositories?: string[]
 }
 export const technicalRoles = new Set([Role.SUPERVISOR, Role.DEVELOPER, Role.REVIEWER, Role.DOCUMENTATION])
 

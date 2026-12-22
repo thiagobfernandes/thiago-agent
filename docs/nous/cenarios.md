@@ -18,7 +18,7 @@ Suíte offline dos cenários do anexo A do roadmap. Roda no `npm test`, sem rede
 - `it.fails` → expectativa correta **ainda não atendida**. O teste descreve o certo; quando a tarefa indicada corrigir, ele passa a "falhar" e precisa virar `it`. Não conta como sucesso.
 - `it.todo` → fluxo que ainda não existe para testar.
 
-Resultado na branch `feat/roadmap-evolucao` depois de RM-006: **45 cenários passam · 4 falhas conhecidas · 8 pendentes** (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
+Resultado na branch `feat/roadmap-evolucao` depois de RM-007: **54 cenários passam · 2 falhas conhecidas · 7 pendentes** (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
 
 ## Cobertura por cenário
 
@@ -32,7 +32,10 @@ Resultado na branch `feat/roadmap-evolucao` depois de RM-006: **45 cenários pas
 | Código inexistente + "verifique" sem plano pendente vira auditoria, e o plano diz "Só leitura" (não é o C14 do anexo, que pressupõe a demanda existente) | atendido (RM-003) | — |
 | C16 pedido de projeto sem dizer o que fazer: pergunta, zero demandas; a resposta completa o pedido | atendido (RM-003) | — |
 | C13/C14 complemento deixa uma única demanda aberta, nada executado | atendido | — |
-| **C13/C14 complemento cancela a demanda e abre outra com código novo** | **falha conhecida** | RM-007 |
+| C13 "cadê os detalhes?" mostra a mesma demanda, sem replanejar; C14 "[código] verifique os próximos passos" consulta a demanda, sem revisão nova | atendido (RM-007) | — |
+| Sequência "cadê os detalhes?" → "só a API" → "me resume": mesmo código, uma demanda, uma mudança de escopo (revisão 2) | atendido (RM-007) | — |
+| Nota informativa anexada sem replanejar; pedido novo explícito no mesmo projeto abre outra demanda; código de outro projeto pede esclarecimento | atendido (RM-007) | — |
+| C23 "não altere o front" durante a execução: mesma demanda, escrita no repositório retirado negada já na próxima chamada; depois de reiniciar, a política recarrega a restrição; ajuste de escopo durante a execução fica anotado para depois | atendido (RM-007; o hook com entrada sintética, não o agente real) | — |
 | Mesma mensagem de pedido duas vezes → uma demanda, James uma vez; reentrega não duplica histórico nem resposta | atendido (RM-005) | — |
 | Duas mensagens distintas com o mesmo texto continuam sendo duas | atendido (RM-005) | — |
 | C20 "aprovo CÓDIGO" repetido → uma aprovação, um job | atendido | — |
@@ -59,7 +62,6 @@ Resultado na branch `feat/roadmap-evolucao` depois de RM-006: **45 cenários pas
 | C22 aprovação enviada antes de a revisão atual ser exibida (horário do WhatsApp): recusada, plano continua pendente; a nova aprovação libera | atendido (RM-006) | — |
 | Duas alterações simultâneas no mesmo projeto preservam as duas revisões; registro antigo sem revisão aprova como antes e não ganha resumo inventado; último plano profissional não chega a rodada pessoal | atendido (RM-006) | — |
 | C06, C25 | pendente | RM-010 |
-| C23 | pendente | RM-007 |
 | C24 | pendente | RM-009 |
 | C31 | pendente | RM-014 |
 | C32 | pendente | RM-015 |

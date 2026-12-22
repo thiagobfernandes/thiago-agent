@@ -1,4 +1,11 @@
+import type { HookInput } from '@anthropic-ai/claude-agent-sdk'
+import { ExecutionRestrictionRegistry } from '../../src/shared/agent-kit/application/execution-restriction.registry.js'
 import { AgentAccountEnum } from '../../src/shared/agent-kit/domain/agent-account.enum.js'
+import { Operation, type ExecutionPolicy } from '../../src/shared/agent-kit/domain/operation-policy.js'
+import { buildOperationAccessHooks } from '../../src/shared/agent-kit/infrastructure/operation-access.hook.js'
+import { CorrelationContext } from '../../src/shared/observability/context/correlation-context.js'
+import { TaskManager } from '../../src/modules/project-management/application/services/task-manager.service.js'
+import { ProjectExecutionStageEnum } from '../../src/modules/project-management/domain/enums/project-execution-stage.enum.js'
 import { ISOLATION_MARKERS, createNousScenario, james, type NousScenarioType } from './nous-scenario.harness.js'
 
 // Catálogo do anexo A do roadmap. Cada cenário mede efeitos (demandas, aprovações, jobs, chamadas ao planejador),
@@ -85,7 +92,7 @@ describe('roteamento e demanda', () => {
     expect(scenario.snapshot()).toMatchObject({ openDemands: 1, approvals: 0, jobs: 0 })
   })
 
-  it.fails('C13 pedir os detalhes mantém o mesmo código, sem replanejar (RM-007)', async () => {
+  it('C13 pedir os detalhes mantém o mesmo código, sem replanejar (RM-007)', async () => {
     const { scenario, code } = await withPendingPlan()
     await scenario.send(`Tá, mas cadê os detalhes das tarefas da ${code}?`, james.plan('orbita'))
     expect(scenario.pending()?.code).toBe(code)
@@ -98,7 +105,7 @@ describe('roteamento e demanda', () => {
     expect(scenario.snapshot()).toMatchObject({ openDemands: 1, approvals: 0, jobs: 0 })
   })
 
-  it.fails('C14 "[código] verifique os próximos passos" consulta a mesma demanda sem nova revisão (RM-007)', async () => {
+  it('C14 "[código] verifique os próximos passos" consulta a mesma demanda sem nova revisão (RM-007)', async () => {
     const { scenario, code } = await withPendingPlan()
     await scenario.send(`[${code}] verifique os próximos passos`, james.plan('orbita'))
     expect(scenario.pending()?.code).toBe(code)
@@ -142,7 +149,6 @@ describe('roteamento e demanda', () => {
     expect(reply.reply).toMatch(/indispon/i)
   })
 
-  it.todo('C23 "não altere o front" durante a execução bloqueia efeitos incompatíveis (RM-007)')
   it.todo('C24 plano com repositório estranho ou escrita em leitura é rejeitado (RM-009)')
 })
 
@@ -274,13 +280,14 @@ describe('vínculo conversa, demanda e revisão (RM-006)', () => {
     expect(scenario.snapshot()).toMatchObject({ approvals: 1, jobs: 1 })
   })
 
-  it('complemento abre revisão nova ligada à demanda anterior, e a anterior continua consultável', async () => {
+  it('complemento vira a revisão 2 da mesma demanda, e a revisão 1 continua consultável', async () => {
     const { scenario, code } = await withPendingPlan()
     await scenario.send('ajusta: inclua também a exportação em CSV', james.plan('orbita'))
     const planRevisions = scenario.planRevisions()
     expect(planRevisions).toHaveLength(2)
-    expect(planRevisions[1]).toMatchObject({ reason: 'owner_complement', supersedesDemandId: planRevisions[0].demandId })
+    expect(planRevisions[1]).toMatchObject({ reason: 'owner_complement', revision: 2, demandId: planRevisions[0].demandId })
     expect(planRevisions[0].planText).toContain(code)
+    expect(scenario.pending()?.code).toBe(code)
   })
 
   it('duas alterações simultâneas no mesmo projeto preservam as duas revisões', async () => {
@@ -315,6 +322,89 @@ describe('vínculo conversa, demanda e revisão (RM-006)', () => {
     await scenario.send('pode seguir', james.approve())
     await scenario.send('No Caderno, o que acha de tags?', james.reply('Gosto.'))
     expect(scenario.jamesInputs.at(-1)!.recentPlan).toBeUndefined()
+  })
+})
+
+describe('referências e complementos (RM-007)', () => {
+  async function withRunningDemand(): Promise<{ scenario: NousScenarioType; code: string }> {
+    const { scenario, code } = await withPendingPlan()
+    await scenario.send('pode seguir', james.approve())
+    const root = scenario.demands().find((demand) => demand.code === code)!
+    await scenario.executions.record({ executionTaskId: root.executionTaskIds.at(-1)!, stage: ProjectExecutionStageEnum.PLANNED })
+    return { scenario, code }
+  }
+
+  it('"cadê os detalhes?" → "só a API" → "me resume": mesmo código, uma demanda, uma única mudança de escopo', async () => {
+    const { scenario, code } = await withPendingPlan()
+    const details = await scenario.send('Tá, mas cadê os detalhes das tarefas?', james.plan('orbita'))
+    expect(details.reply).toContain(code)
+    await scenario.send('Faz só a API, sem mexer no resto', james.plan('orbita'))
+    const summary = await scenario.send('Me resume como ficou', james.plan('orbita'))
+    expect(summary.reply).toContain(code + ' · ')
+    expect(summary.reply).toContain('revisão 2')
+    expect(scenario.pending()?.code).toBe(code)
+    expect(scenario.planRevisions()).toHaveLength(2)
+    expect(scenario.snapshot()).toMatchObject({ demands: 1, plannerCalls: 2, approvals: 0, jobs: 0 })
+  })
+
+  it('nota informativa entra na demanda sem replanejar; credencial não é guardada', async () => {
+    const { scenario, code } = await withPendingPlan()
+    const note = await scenario.send('Pra constar: o cliente pediu o relatório até sexta', james.plan('orbita'))
+    expect(note.reply).toContain('Anotei na ' + code)
+    expect(scenario.activities().some((activity) => activity.toProps().type === 'note_added')).toBe(true)
+    expect(scenario.snapshot()).toMatchObject({ demands: 1, plannerCalls: 1 })
+  })
+
+  it('pedido novo explícito no mesmo projeto continua abrindo outra demanda', async () => {
+    const { scenario, code } = await withPendingPlan()
+    await scenario.send('Outra demanda: implemente a paginação na listagem da orbita-api', james.plan('orbita'))
+    expect(scenario.snapshot().demands).toBe(2)
+    expect(scenario.demands().find((demand) => demand.code === code)?.status).toBe('awaiting_approval')
+  })
+
+  it('código de outro projeto na rodada de um projeto pede esclarecimento, sem tocar em nenhum', async () => {
+    const { scenario } = await withPendingPlan()
+    const reply = await scenario.send('NIM-001 inclui também o logout', james.plan('orbita'))
+    expect(reply.reply).toMatch(/NIM-001 não é do Orbita/)
+    expect(scenario.snapshot()).toMatchObject({ demands: 1, plannerCalls: 1 })
+  })
+
+  it('C23 "não altere o front" durante a execução: mesma demanda, efeito no front negado já na próxima chamada', async () => {
+    const { scenario, code } = await withRunningDemand()
+    const reply = await scenario.send('Não altere o front', james.plan('orbita'))
+    expect(reply.reply).toContain(code + ' segue na revisão aprovada')
+    expect(reply.reply).toContain('orbita-front')
+    const root = scenario.demands().find((demand) => demand.code === code)!
+    expect(root.operation?.withdrawnRepositories).toEqual(['orbita-front'])
+    const executionTaskId = root.executionTaskIds.at(-1)!
+    const [{ hooks }] = CorrelationContext.run({ taskId: executionTaskId, policy: { operation: Operation.Development } as ExecutionPolicy }, () =>
+      buildOperationAccessHooks(),
+    )
+    const callWrite = (filePath: string) =>
+      hooks[0]({ hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: filePath } } as unknown as HookInput, undefined, {
+        signal: new AbortController().signal,
+      })
+    expect(await callWrite('/ws/orbita-front/src/app.tsx')).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } })
+    expect(await callWrite('/ws/orbita-api/src/report.ts')).toEqual({})
+    expect(scenario.snapshot()).toMatchObject({ demands: 1, jobs: 1 })
+    ExecutionRestrictionRegistry.clear(executionTaskId)
+  })
+
+  it('C23 depois de reiniciar, a política da execução recarrega o repositório retirado', async () => {
+    const { scenario, code } = await withRunningDemand()
+    await scenario.send('Não altere o front', james.plan('orbita'))
+    const root = scenario.demands().find((demand) => demand.code === code)!
+    ExecutionRestrictionRegistry.clear(root.executionTaskIds.at(-1)!)
+    const policy = TaskManager.policy(scenario.project('orbita'), root)
+    expect(policy.withdrawnRepositories).toEqual(['orbita-front'])
+  })
+
+  it('ajuste de escopo durante a execução é anotado para depois, sem mudar o que está rodando', async () => {
+    const { scenario, code } = await withRunningDemand()
+    const reply = await scenario.send('Inclua também a exportação em CSV', james.plan('orbita'))
+    expect(reply.reply).toContain(code + ' está em execução na revisão aprovada')
+    expect(scenario.activities().some((activity) => activity.toProps().type === 'change_requested')).toBe(true)
+    expect(scenario.snapshot()).toMatchObject({ demands: 1, plannerCalls: 1, jobs: 1 })
   })
 })
 

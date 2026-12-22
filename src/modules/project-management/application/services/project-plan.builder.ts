@@ -30,9 +30,10 @@ export function validatePlan(project: ProjectEntity, plans: PlannedTaskType[]): 
   return resolved.size === plans.length
 }
 
-export function buildPlan(project: ProjectEntity, plans: PlannedTaskType[], numbers: number[], createdBy: string): ProjectTaskEntity[] {
+// rootId: revisão de uma demanda existente, que mantém o id da tarefa principal (e com ele o código e o cartão).
+export function buildPlan(project: ProjectEntity, plans: PlannedTaskType[], numbers: number[], createdBy: string, rootId?: string): ProjectTaskEntity[] {
   if (!validatePlan(project, plans) || plans.length !== numbers.length) throw new Error('Plano inválido')
-  const ids = new Map(plans.map((t) => [t.ref, randomUUID()]))
+  const ids = new Map(plans.map((t, index) => [t.ref, index === 0 && rootId ? rootId : randomUUID()]))
   return plans.map((plan, i) => {
     const task = ProjectTaskEntity.create({
       id: ids.get(plan.ref),

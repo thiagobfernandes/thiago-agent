@@ -132,3 +132,45 @@ Estados da demanda (sem mudança, só o mapa): `draft` → (Atlas exibe) `awaiti
 - Offline: cenários "vínculo conversa, demanda e revisão (RM-006)" em `test/scenarios` (C15 com e sem reinício, C18, C22, complemento, concorrência, legado, isolamento), `conversation-scope.builder.spec.ts` (foco da rodada anterior).
 - SQL real: `plan-revision.typeorm.repository.integration.spec.ts` rodou contra um Postgres 16 descartável aplicando a migração (numeração por demanda, índice único recusa duplicata, ordem por solicitante, aprovação marcada). Pulado no `npm test` sem `TEST_DATABASE_URL`.
 - Não validado: `messageTimestamp` real do Baileys (o mapper converte number ou Long) e o James real lendo a seção do último plano (eval pago, não executado).
+
+## RM-007
+
+### Diagnóstico
+
+O complemento de um plano pendente cancelava a demanda e abria outra com código novo (`discardPending` + `buildPlan`); "cadê os detalhes?" e "[código] verifique os próximos passos" replanejavam; uma mensagem sobre demanda em execução só recebia "ainda está em andamento", sem registrar nada; não havia como retirar uma permissão durante a execução.
+
+### Alvo da mensagem
+
+1. Código citado do próprio projeto (tarefa principal). Código de outro projeto, sem código deste: pergunta qual dos dois, sem tocar em nenhum.
+2. Plano pendente da conversa.
+3. Sem plano: a última revisão exibida a este solicitante (RM-006), se a demanda continua aberta.
+
+### Intenção (`classifyDemandMessage`, texto sem acento, sem modelo, até RM-012)
+
+| Intenção | Sinal | Efeito |
+|---|---|---|
+| Pedido novo | "outra demanda", "nova tarefa", "pedido separado"… | Fluxo de demanda nova (o plano pendente não é retomado) |
+| Retirada | "não altere/mexa/toque…" | Antes da aprovação: revisão. Na execução: restrição imediata |
+| Pergunta | "cadê", "detalhes", "resume", "explica", "?"; com código citado, também verbo de análise | Estado, revisão e tarefas; nenhum modelo chamado |
+| Nota | "pra constar", "fyi", "obs"… | Atividade `note_added` na demanda; credencial é recusada |
+| Ajuste | "só", "inclua", "tire", "também", "mas"…; com código citado, também verbo de mudança | Antes da aprovação: revisão da mesma demanda. Na execução: atividade `change_requested`, nada muda no que roda |
+
+Só com o foco da conversa (sem código), verbo de mudança sem marca de ajuste é pedido novo: assim uma demanda nova no mesmo projeto continua possível.
+
+### Escolhas
+
+| Decisão | Motivo | Revisão |
+|---|---|---|
+| Revisão na mesma demanda: a tarefa principal mantém id, código e cartão e recebe o conteúdo novo; as tarefas secundárias da versão anterior saem da demanda como registros cancelados próprios e as novas ganham números novos | Quem lê a demanda (aprovação, execução, cartão, tbfernandes) vê só a versão atual sem mudar nenhum leitor; o cartão é atualizado pelo id persistido na próxima sincronização | **para revisão** (códigos secundários mudam a cada revisão) |
+| Restrição durante a execução = repositório retirado, gravado em `operation.withdrawnRepositories` (fora do digest da aprovação, porque só estreita) e no `ExecutionRestrictionRegistry` do processo | O hook consulta o registro a cada chamada, então vale no próximo efeito; ao retomar depois de reiniciar, a política relê da demanda | — |
+| Hook nega escrita com o repositório como pasta, comando que cita o repositório e comando rodando dentro dele | Mesma rede de segurança por texto dos outros hooks; não é sandbox | — |
+| "o front" casa com `orbita-front` pela parte do nome que não é o projeto; "frontend" não casa | Evita retirar repositório errado por substring; se nada casar, o Atlas pergunta qual | — |
+| Ajuste de escopo durante a execução não altera a revisão em curso, só fica anotado | O roadmap pede ponto seguro antes de mudar o escopo; a revisão futura nasce quando a execução parar | — |
+| Demanda concluída ou cancelada não recebe ajuste: o Atlas pede o pedido novo | "Crie nova tarefa apenas diante de um novo objetivo explícito" | — |
+| Novos tipos de atividade por migração (`2026122200001`, `ALTER TYPE … ADD VALUE IF NOT EXISTS`) | A coluna é enum do Postgres | — |
+
+### Provas
+
+- Offline: cenários "referências e complementos (RM-007)" e C13/C14 em `test/scenarios`, `demand-message.classifier.spec.ts`, `project-task.entity.spec.ts` (revise, supersede, withdraw), `operation-access.hook.spec.ts` (retirada durante a execução e depois de retomar), testes do Atlas reescritos para a regra nova.
+- SQL real: `demand-message-activities.migration.integration.spec.ts` contra Postgres 16 descartável (valores novos e migração repetível).
+- Não validado: agente real tentando escrever no repositório retirado; o worker gravando a tarefa ao mesmo tempo que a retirada (a gravação do worker passa pelo `lockDemand`, então deve serializar, mas não foi exercitado com banco); C06 (sincronização do Trello) fica com RM-010.

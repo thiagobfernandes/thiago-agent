@@ -8,6 +8,8 @@ export type OperationalRecord = {
   fetch: boolean
   auditRepositories?: string[]
   complexity?: 'low' | 'medium' | 'high'
+  // Repositórios retirados pelo dono depois da aprovação. Só estreita o escopo, por isso fica fora do digest da aprovação.
+  withdrawnRepositories?: string[]
   approval?: { digest: string; owner: string; at: string; boardId?: string; cardId?: string }
 }
 
@@ -294,6 +296,44 @@ export class ProjectTaskEntity extends BaseEntity<ProjectTaskPropsType> {
     if (resultSummary) this.props.resultSummary = resultSummary
     if (totalCostUsd) this.props.totalCostUsd += totalCostUsd
     this.bumpVersion()
+  }
+
+  // Complemento do dono antes da aprovação: mesma tarefa (id, código e cartão), conteúdo da nova revisão do plano.
+  revise(revision: ProjectTaskEntity): void {
+    if (this.props.status !== ProjectTaskStatusEnum.AWAITING_APPROVAL)
+      throw new DomainException('revise-project-task', 'invalid transition', 'only a plan awaiting approval can be revised', ExceptionStatusEnum.CONFLICT)
+    const revisionProps = revision.toProps()
+    this.props.title = revisionProps.title
+    this.props.dueAt = revisionProps.dueAt
+    this.props.objective = revisionProps.objective
+    this.props.description = revisionProps.description
+    this.props.type = revisionProps.type
+    this.props.priority = revisionProps.priority
+    this.props.assignedAgent = revisionProps.assignedAgent
+    this.props.functionalRequirements = revisionProps.functionalRequirements
+    this.props.technicalRequirements = revisionProps.technicalRequirements
+    this.props.acceptanceCriteria = revisionProps.acceptanceCriteria
+    this.props.checklist = revisionProps.checklist
+    this.props.dependsOnTaskIds = revisionProps.dependsOnTaskIds
+    this.bumpVersion()
+  }
+
+  // Tarefa de uma versão anterior do plano: sai da demanda como registro próprio, cancelado, para quem lê a demanda (aprovação,
+  // execução, cartão) só ver a versão atual. O histórico dela continua no próprio id.
+  supersede(): void {
+    if (this.isDemandRoot)
+      throw new DomainException('supersede-project-task', 'invalid transition', 'the demand root is revised, not superseded', ExceptionStatusEnum.CONFLICT)
+    this.moveTo(ProjectTaskStatusEnum.CANCELED)
+    this.props.demandId = this.props.id
+    this.props.parentTaskId = undefined
+    this.props.dependsOnTaskIds = []
+  }
+
+  withdrawRepositories(repositories: string[]): void {
+    if (!this.props.operation) return
+    const withdrawnRepositories = [...new Set([...(this.props.operation.withdrawnRepositories ?? []), ...repositories])]
+    this.props.operation = { ...this.props.operation, withdrawnRepositories }
+    this.props.updatedAt = new Date()
   }
 
   completeChecklist(): void {

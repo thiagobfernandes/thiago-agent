@@ -396,7 +396,7 @@ it('treats a message that cites an open demand as part of it instead of opening 
   await executions.record({ executionTaskId: first.executionTaskIds[0], stage: Stage.PLANNED })
   const before = rows.size
 
-  expect(await atlas.handle('[CTX-001] verifique os próximos passos', 'm1', 'owner', routedPlan)).toContain('CTX-001 ainda está em andamento')
+  expect(await atlas.handle('[CTX-001] verifique os próximos passos', 'm1', 'owner', routedPlan)).toContain('CTX-001 · ' + Status.IN_DEVELOPMENT)
 
   await executions.record({ executionTaskId: first.executionTaskIds[0], stage: Stage.FAILED, failureReason: 'Falha' }, 'owner')
   expect(await atlas.handle('tá mas cadê os detalhes da CTX-001?', 'm2', 'owner', routedPlan)).toContain('“retoma CTX-001”')
@@ -409,11 +409,14 @@ it('revises the plan still waiting for approval when a message cites it', async 
   await atlas.handle('Atlas planeje login Contexty', 'plan', 'owner')
   const [original] = [...rows.values()]
 
-  expect(await atlas.handle('CTX-001 inclui o logout também', 'm1', 'owner', routedPlan)).toContain('Plano pro Contexty')
+  const reply = await atlas.handle('CTX-001 inclui o logout também', 'm1', 'owner', routedPlan)
 
+  expect(reply).toContain('Plano pro Contexty')
+  expect(reply).toContain('CTX-001')
   expect(agent.execute).toHaveBeenCalledTimes(2)
   expect(JSON.stringify(agent.execute.mock.calls[1])).toContain('Complemento do proprietário: CTX-001 inclui o logout também')
-  expect(original.status).toBe(Status.CANCELED)
+  expect(rows.get(original.id)?.status).toBe(Status.AWAITING_APPROVAL)
+  expect(rows.get(original.id)?.version).toBeGreaterThan(original.version - 1)
 })
 
 it('refuses to resume a task that is not blocked or comes from someone other than the owner', async () => {
@@ -743,13 +746,15 @@ it('should approve the unchanged pending plan with a short yes even when it come
 
 it('should replace a proposal without approving its earlier version on a qualified yes', async () => {
   const { atlas, create, projects } = setup()
-  vi.spyOn(projects, 'reserveTaskNumbers').mockResolvedValueOnce([1, 2]).mockResolvedValueOnce([3, 4])
+  vi.spyOn(projects, 'reserveTaskNumbers').mockResolvedValueOnce([1, 2]).mockResolvedValueOnce([3])
   const { send } = ownerChat(atlas)
   await send('Implemente login no Contexty')
-  expect((await send('sim, mas muda a porta para 3001')).reply).toContain('CTX-003')
-  expect((await send('aprovo CTX-001')).reply).toContain('não está mais')
+  // O "sim, mas" revisa a mesma demanda (RM-007): mesmo código, tarefa secundária renumerada, nada aprovado.
+  const revised = (await send('sim, mas muda a porta para 3001')).reply
+  expect(revised).toContain('CTX-001')
+  expect(revised).toContain('CTX-003')
   expect(create.execute).not.toHaveBeenCalled()
-  expect((await send('aprovo CTX-003')).reply).toContain('aprovado')
+  expect((await send('aprovo CTX-001')).reply).toContain('aprovado')
   expect(create.execute).toHaveBeenCalledTimes(1)
 })
 
@@ -758,18 +763,17 @@ it('should check the pending project and preserve adjustments that mention statu
   const pending = ProjectEntity.create({ ...project.toProps(), name: 'NOUS', slug: 'nous', taskPrefix: 'NOUS' })
   await provision.execute(false)
   vi.spyOn(projects, 'findAllActive').mockResolvedValue([project, pending])
-  vi.spyOn(projects, 'reserveTaskNumbers').mockResolvedValueOnce([1, 2]).mockResolvedValueOnce([3, 4])
+  vi.spyOn(projects, 'reserveTaskNumbers').mockResolvedValueOnce([1, 2]).mockResolvedValueOnce([3])
   agent.execute.mockResolvedValue({ output: { projectSlug: 'nous', tasks: [plan, second] } })
   const { send } = ownerChat(atlas)
   expect((await send('Crie um endpoint de saúde no NOUS')).reply).toContain('NOUS-001')
   expect((await send('O Trello está configurado?')).reply).toContain('sem quadro vinculado para NOUS')
   expect((await send('E o Trello do Contexty está configurado?')).reply).toContain('vinculados a Contexty')
-  expect((await send('sim, mas inclua o status do Redis')).reply).toContain('NOUS-003')
+  expect((await send('sim, mas inclua o status do Redis')).reply).toMatch(/NOUS-001[\s\S]*NOUS-003/)
   expect(agent.execute).toHaveBeenLastCalledWith(
     expect.objectContaining({ request: expect.stringMatching(/endpoint de saúde[\s\S]*status do Redis/) }),
     expect.anything(),
   )
-  expect((await send('aprovo NOUS-001')).reply).toContain('não está mais')
   expect(create.execute).not.toHaveBeenCalled()
 })
 

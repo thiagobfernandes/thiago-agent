@@ -360,6 +360,8 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
     jobs,
     rows,
     outboxMessages,
+    executions,
+    activities: () => activityLog,
   }
 }
 
