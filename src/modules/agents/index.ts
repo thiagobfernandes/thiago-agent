@@ -1,6 +1,8 @@
 export { AgentsModule } from './agents.module.js'
 export { ConversationalAgent } from './conversational/conversational.agent.js'
 export { ConversationActionEnum } from './conversational/conversation-action.enum.js'
+export { ConversationIntentEnum } from './conversational/conversation-intent.enum.js'
+export { UNKNOWN_PROJECT_REPLY, MISSING_TARGET_REPLY, NOTHING_TO_APPROVE_REPLY } from './conversational/conversation-decision.resolver.js'
 export { ASSISTANT_NAME } from './conversational/assistant-name.constant.js'
 export { SupervisorAgent } from './supervisor/supervisor.agent.js'
 export { DeveloperAgent } from './developer/developer.agent.js'
@@ -29,7 +31,13 @@ export type {
 export { SpecialistEnum } from './conversational/specialist.enum.js'
 export { ProjectIntentEnum } from './conversational/project-intent.enum.js'
 export { ExecutionTrackEnum } from './supervisor/execution-track.enum.js'
-export type { ConversationalInputType, ConversationDecisionType, ConversationTurnType } from './conversational/conversational.types.js'
+export type {
+  ConversationalInputType,
+  ConversationDecisionType,
+  ConversationIntentOutputType,
+  ConversationTurnType,
+  ResolvedConversationDecisionType,
+} from './conversational/conversational.types.js'
 export type { SpecialistInputType } from './specialist-input.type.js'
 export type { ExecutionPlanType, SupervisorInputType } from './supervisor/supervisor.types.js'
 export type { DeveloperAttachmentType, DeveloperInputType, DeveloperMessageType, DeveloperReportType } from './developer/developer.types.js'

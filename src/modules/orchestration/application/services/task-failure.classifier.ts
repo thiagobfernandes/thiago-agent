@@ -1,5 +1,6 @@
 import { AgentUsageLimitError } from '../../../../shared/agent-kit/domain/agent-usage-limit.error.js'
 import { DomainException } from '../../../../shared/domain/exceptions/domain.exception.js'
+import { isInvalidStructuredOutput } from '../../../../shared/agent-kit/domain/agent-output.error.js'
 import { TaskFailureKindEnum } from '../../domain/enums/task-failure-kind.enum.js'
 import { TransientStepError, UncertainStepError } from '../workflows/workflow-journal.js'
 
@@ -18,16 +19,9 @@ export function classifyTaskFailure(error: unknown): TaskFailureKindEnum {
   if (error instanceof UncertainStepError) return TaskFailureKindEnum.INTERRUPTED
   if (error instanceof TransientStepError) return TaskFailureKindEnum.INTEGRATION
   if (error instanceof DomainException && error.description === 'error_max_budget_usd') return TaskFailureKindEnum.BUDGET_EXCEEDED
-  if (isInvalidOutput(error)) return TaskFailureKindEnum.INVALID_OUTPUT
+  if (isInvalidStructuredOutput(error)) return TaskFailureKindEnum.INVALID_OUTPUT
   if (error instanceof Error && CONFIGURATION_FAILURE.test(error.message)) return TaskFailureKindEnum.CONFIGURATION
   return TaskFailureKindEnum.AGENT_ERROR
-}
-
-// O Claude devolve DomainException; o Codex deixa escapar o erro do Zod, cuja mensagem é a lista de problemas em JSON.
-function isInvalidOutput(error: unknown): boolean {
-  if (error instanceof DomainException) return error.description === 'invalid structured output'
-  if (!(error instanceof Error)) return false
-  return error.name === 'ZodError' || /^\s*\[\s*\{\s*"code"/.test(error.message)
 }
 
 const FAILURE_DESCRIPTIONS: Record<TaskFailureKindEnum, string> = {

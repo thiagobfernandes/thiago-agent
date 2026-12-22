@@ -1,5 +1,8 @@
 import { AgentOutputType } from '../../../shared/agent-kit/domain/agent-definition.type.js'
+import { ConversationActionEnum } from './conversation-action.enum.js'
+import { ConversationIntentEnum } from './conversation-intent.enum.js'
 import { ConversationalDefinition } from './conversational.definition.js'
+import { ProjectIntentEnum } from './project-intent.enum.js'
 
 export type ConversationTurnType = {
   fromRequester: boolean
@@ -15,6 +18,20 @@ export type ConversationalInputType = {
   // Estado confirmado pelo backend (tarefas, revisão, último evento, cartão). Fonte da verdade para perguntas de andamento.
   demandStatus?: string
   projects?: string[]
+  // O plano em discussão é uma demanda do Atlas (e não um plano do próprio James): ajuste sem código vai para ele.
+  pendingProjectPlan?: boolean
 }
 
-export type ConversationDecisionType = AgentOutputType<typeof ConversationalDefinition>
+// O que o modelo devolve (anexo B). São sugestões: o resolvedor valida e decide a rota.
+export type ConversationIntentOutputType = AgentOutputType<typeof ConversationalDefinition>
+
+// Rota resolvida que os casos de uso consomem. `action` segue o contrato antigo até o roteamento central (RM-012).
+// Decisões montadas pelo próprio backend (resposta gerenciada, especialista fora do escopo) não têm intenção do modelo.
+export type ConversationDecisionType = Omit<ConversationIntentOutputType, 'intent'> & {
+  intent?: ConversationIntentEnum
+  action: ConversationActionEnum
+  projectIntent?: ProjectIntentEnum
+  approvesPlan?: boolean
+}
+
+export type ResolvedConversationDecisionType = ConversationDecisionType & { intent: ConversationIntentEnum }

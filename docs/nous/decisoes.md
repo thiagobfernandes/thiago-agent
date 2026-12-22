@@ -268,3 +268,47 @@ O James recebe isso como seção "Estado confirmado das demandas (fonte da verda
 - Offline: cenários "estado real para o James (RM-010)" e "saída da fase 2" em `test/scenarios`; `card-sync-status.builder.spec.ts`; teste do prompt em `conversational.agent.spec.ts`.
 - SQL real: `outbox.typeorm.repository.integration.spec.ts` (prefixo e escape de curingas) contra Postgres 16 descartável.
 - Só com mocks: `TaskActivityTypeormRepository.findLatestByTask`, uma consulta simples ordenada por `created_at`.
+
+## RM-011
+
+### Contrato
+
+O modelo devolve `intent`, `reply`, `projectSlug`, `demandCode`, `note` e, só em `consult`, `specialist` e `question`. Em `request` sem projeto vem também `development`. As intenções são as do anexo B, em `conversation-intent.enum.ts`.
+
+O `ConversationalAgent.execute` passa a saída por `resolveConversationDecision`, uma função pura. Todo consumidor recebe a mesma decisão já validada: o caso de uso, os evals e o harness. Ela traz a intenção e os campos novos, mais a rota no contrato antigo (`action`, `projectIntent`, `approvesPlan`).
+
+| Intenção | Rota |
+|---|---|
+| `chat`, `question`, `idea` | resposta, sem efeito (pergunta não aprova, não descarta e não guarda nota) |
+| `status` | Atlas `query` com projeto da lista; sem projeto, resposta pelo "Estado confirmado" (RM-010) |
+| `request` | Atlas `plan` com projeto da lista; fora dos projetos, plano do James |
+| `refine` | Atlas `plan` com projeto, código ou plano pendente do Atlas; plano revisado do James quando o plano em discussão é dele; senão, pergunta |
+| `approve` | aprovação do plano em discussão, com a nota; sem plano, pergunta (ou Atlas, se vier um alvo) |
+| `cancel` | descarta o plano em discussão; com código, Atlas; sem nada, pergunta |
+| `resume` | Atlas com alvo; sem alvo, pergunta |
+| `consult` | especialista; sem especialista, resposta |
+| `restart` | reinício (o caso de uso continua conferindo o dono) |
+
+### Escolhas
+
+| Decisão | Motivo | Revisão |
+|---|---|---|
+| A rota antiga (`ConversationActionEnum`) continua como tipo interno | O roadmap pede compatibilidade temporária. Nenhuma decisão do James é persistida (só o texto do plano pendente), então a compatibilidade é de código, não de dados. O roteamento central e a retirada das classificações concorrentes são RM-012 | — |
+| Projeto sugerido fora de `projects` vira pergunta; sem lista (quem não é o dono), o projeto é ignorado | "Valide códigos e projetos na fonte": a lista vem do backend | — |
+| `demandCode` só passa no formato `ABC-001`; a existência é conferida pelo Atlas | O resolvedor não tem acesso ao banco | — |
+| `pendingProjectPlan` no input diz se o plano em discussão é do Atlas | Ajuste sem código precisa ir para quem montou o plano | — |
+| Saída inválida (`isInvalidStructuredOutput`, agora em `agent-kit/domain`, compartilhado com o classificador de falhas) vira pergunta sem escrita | "A saída inválida é tratada sem escrita" | — |
+| Em dúvida entre intenções com efeitos diferentes, o prompt manda escolher `question` | Menor efeito | — |
+
+### Divergências com o roadmap
+
+- Itens 1 e 2: `knowledge/conversational/personality.md` já existia, e as regras globais não tinham mais as obrigações citadas (repetir o plano, confirmar pedido simples, mandar toda dúvida para projeto). Restavam no prompt antigo "responda pelo último aviso de andamento", que contradizia RM-010, e "status e andamento são `project`". Os dois saíram. A personalidade ganhou a regra de não presumir fatos da vida do dono. A comunicação passou a proibir nomes de arquivo do sistema, modelos e filas.
+- O carregador já removia ids repetidos (`FindKnowledgeByIdsUseCase`). O teste confere a lista do James.
+
+### Provas
+
+- Offline com o agente real e o runtime simulado:
+  - `conversation-decision.resolver.spec.ts`, com as intenções e as validações;
+  - `conversational.agent.spec.ts`, com o prompt, o conhecimento e a rota;
+  - três casos em `handle-conversation-message.use-case.spec.ts`: ajuste com código vai ao Atlas, projeto desconhecido vira pergunta, saída inválida não grava nada.
+- Não validado: a qualidade linguística e a escolha de intenção no modelo real. O `agents:eval:james` (pago) agora registra também `intent`; o dataset v1 continua pontuando pela rota.

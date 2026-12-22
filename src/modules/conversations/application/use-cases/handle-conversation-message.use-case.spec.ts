@@ -1,8 +1,17 @@
 import { UnitOfWorkPort } from '../../../../shared/application/ports/unit-of-work.port.js'
+import type { AgentRuntimePort } from '../../../../shared/agent-kit/application/ports/agent-runtime.port.js'
+import { INVALID_STRUCTURED_OUTPUT } from '../../../../shared/agent-kit/domain/agent-output.error.js'
 import { DomainException } from '../../../../shared/domain/exceptions/domain.exception.js'
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
-import { ConversationActionEnum, ProjectIntentEnum, SpecialistEnum } from '../../../agents/index.js'
-import type { ConversationalAgent, ConversationDecisionType, MastersAdvisorAgent, StudyGuideAgent } from '../../../agents/index.js'
+import {
+  ConversationActionEnum,
+  ConversationalAgent,
+  ConversationIntentEnum,
+  ProjectIntentEnum,
+  SpecialistEnum,
+  UNKNOWN_PROJECT_REPLY,
+} from '../../../agents/index.js'
+import type { ConversationDecisionType, MastersAdvisorAgent, StudyGuideAgent } from '../../../agents/index.js'
 import { TaskOriginEnum } from '../../../tasks/index.js'
 import type { CreateTaskUseCase } from '../../../tasks/index.js'
 import type { AtlasService, ConversationScopeType } from '../../../project-management/index.js'
@@ -99,6 +108,7 @@ describe('HandleConversationMessageUseCase', () => {
         { fromRequester: false, text: 'Posso seguir?' },
       ],
       pendingPlan: undefined,
+      pendingProjectPlan: false,
     })
     expect(createTaskUseCase.execute).not.toHaveBeenCalled()
     expect(conversationReplyDTO).toMatchObject({ reply: 'Opa, tudo certo por aqui!', taskId: undefined, conversationStatus: ConversationStatusEnum.IDLE })
@@ -417,5 +427,81 @@ describe('HandleConversationMessageUseCase', () => {
 
     await expect(handleConversationMessageUseCase.execute({ ...incomingMessage, text: '   ' })).rejects.toBeInstanceOf(DomainException)
     expect(conversationalAgent.execute).not.toHaveBeenCalled()
+  })
+
+  describe('contrato de intenção com o agente real e o runtime simulado (RM-011)', () => {
+    const buildWithRuntime = (run: () => Promise<unknown>, pendingPlan?: string) => {
+      const built = buildUseCase({ action: ConversationActionEnum.REPLY, reply: 'não usado' }, buildConversation(pendingPlan))
+      const atlas = {
+        handle: vi.fn(async (_text: string, _ownerMessageId: string | undefined, _requesterId: string, turn?: { routed?: ProjectIntentEnum }) =>
+          turn?.routed ? 'Plano pro Orbita · revisão 2' : undefined,
+        ),
+        privateContext: vi.fn(async () => () => false),
+        projectNames: vi.fn(async () => ['orbita: Orbita (ORB)']),
+        recentPlan: vi.fn(async () => undefined),
+        demandStatus: vi.fn(async () => undefined),
+        conversationScope: vi.fn(async () => buildPersonalScope()),
+      }
+      const conversationEntity = buildConversation(pendingPlan)
+      built.conversationHistory.findOrCreateConversation.mockResolvedValue(conversationEntity)
+      const useCase = new HandleConversationMessageUseCase(
+        { run: vi.fn(<Result>(work: () => Promise<Result>) => work()), afterCommit: vi.fn() } as unknown as UnitOfWorkPort,
+        built.conversationHistory as unknown as ConversationHistoryService,
+        new ConversationalAgent({ run } as unknown as AgentRuntimePort),
+        built.createTaskUseCase as unknown as CreateTaskUseCase,
+        built.studyGuideAgent as unknown as StudyGuideAgent,
+        built.mastersAdvisorAgent as unknown as MastersAdvisorAgent,
+        new InboundEventService(new InboundEventInMemoryRepository()),
+        atlas as unknown as AtlasService,
+      )
+      return { useCase, atlas, conversationEntity, createTaskUseCase: built.createTaskUseCase }
+    }
+
+    it('should send a refine with a demand code to the Atlas as a plan for the same demand', async () => {
+      const run = vi.fn(async () => ({
+        output: { intent: ConversationIntentEnum.REFINE, reply: 'Vou passar pro Atlas.', projectSlug: 'orbita', demandCode: 'ORB-008', note: 'Front fora' },
+      }))
+      const { useCase, atlas } = buildWithRuntime(run)
+
+      const conversationReplyDTO = await useCase.execute({ ...incomingMessage, text: 'na ORB-008 deixa o front de fora', ownerMessageId: 'owner-1' })
+
+      expect(atlas.handle).toHaveBeenLastCalledWith(
+        'na ORB-008 deixa o front de fora',
+        'owner-1',
+        REQUESTER_ID,
+        expect.objectContaining({ routed: ProjectIntentEnum.PLAN, projectSlug: 'orbita' }),
+      )
+      expect(conversationReplyDTO.reply).toBe('Plano pro Orbita · revisão 2')
+    })
+
+    it('should answer a project the backend does not know with a question and no effect', async () => {
+      const run = vi.fn(async () => ({ output: { intent: ConversationIntentEnum.REQUEST, reply: 'Vou passar pro Atlas.', projectSlug: 'inventado' } }))
+      const { useCase, atlas, createTaskUseCase, conversationEntity } = buildWithRuntime(run)
+
+      const conversationReplyDTO = await useCase.execute({ ...incomingMessage, text: 'faz isso no inventado', ownerMessageId: 'owner-2' })
+
+      expect(conversationReplyDTO.reply).toBe(UNKNOWN_PROJECT_REPLY)
+      expect(atlas.handle).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.anything(),
+        expect.objectContaining({ routed: expect.anything() }),
+      )
+      expect(createTaskUseCase.execute).not.toHaveBeenCalled()
+      expect(conversationEntity.pendingPlan).toBeUndefined()
+    })
+
+    it('should turn an output outside the contract into a question without writing a plan or a task', async () => {
+      const run = vi.fn(async () => {
+        throw new DomainException('run-agent-conversational', INVALID_STRUCTURED_OUTPUT, 'intent: invalid option')
+      })
+      const { useCase, createTaskUseCase, conversationEntity } = buildWithRuntime(run, '1. Mandar o resumo')
+
+      const conversationReplyDTO = await useCase.execute({ ...incomingMessage, text: 'manda ver', ownerMessageId: 'owner-3' })
+
+      expect(conversationReplyDTO.reply).toMatch(/Não consegui entender direito/)
+      expect(createTaskUseCase.execute).not.toHaveBeenCalled()
+      expect(conversationEntity.pendingPlan).toBe('1. Mandar o resumo')
+    })
   })
 })

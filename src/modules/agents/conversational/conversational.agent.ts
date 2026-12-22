@@ -1,19 +1,30 @@
 import { Injectable } from '@nestjs/common'
 import { BaseAgent } from '../../../shared/agent-kit/application/base.agent.js'
 import { AgentRuntimePort } from '../../../shared/agent-kit/application/ports/agent-runtime.port.js'
+import { AgentExecutionResultType, AgentRunContextType } from '../../../shared/agent-kit/domain/agent-execution.type.js'
 import { buildPrompt, buildPromptSection } from '../prompt-section.builder.js'
 import { ConversationalDefinition } from './conversational.definition.js'
-import { ConversationalInputType, ConversationDecisionType, ConversationTurnType } from './conversational.types.js'
+import { resolveConversationDecision } from './conversation-decision.resolver.js'
+import { ConversationalInputType, ConversationIntentOutputType, ConversationTurnType, ResolvedConversationDecisionType } from './conversational.types.js'
 
 const EMPTY_HISTORY_PLACEHOLDER = '(início da conversa)'
 const NO_PENDING_PLAN_PLACEHOLDER = '(nenhum)'
 
 @Injectable()
-export class ConversationalAgent extends BaseAgent<ConversationalInputType, ConversationDecisionType> {
+export class ConversationalAgent extends BaseAgent<ConversationalInputType, ConversationIntentOutputType> {
   protected readonly definition = ConversationalDefinition
 
   constructor(agentRuntime: AgentRuntimePort) {
     super(agentRuntime)
+  }
+
+  // A intenção do modelo vira rota aqui, para todo consumidor (casos de uso e evals) receber a mesma decisão validada.
+  async execute(
+    conversationalInput: ConversationalInputType,
+    context?: AgentRunContextType,
+  ): Promise<AgentExecutionResultType<ResolvedConversationDecisionType>> {
+    const agentExecutionResult = await super.execute(conversationalInput, context)
+    return { ...agentExecutionResult, output: resolveConversationDecision(agentExecutionResult.output, conversationalInput) }
   }
 
   protected buildPrompt(conversationalInput: ConversationalInputType): string {

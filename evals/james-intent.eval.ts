@@ -28,7 +28,14 @@ describe.skipIf(!ENABLED)('james intents on the real model', () => {
           scores.push(score)
           await appendFile(
             REPORT_PATH,
-            JSON.stringify({ datasetVersion: dataset.version, repeat, ...score, action: output.action, costUsd: metrics?.estimatedCostUsd }) + '\n',
+            JSON.stringify({
+              datasetVersion: dataset.version,
+              repeat,
+              ...score,
+              intent: output.intent,
+              action: output.action,
+              costUsd: metrics?.estimatedCostUsd,
+            }) + '\n',
           )
         }
       }

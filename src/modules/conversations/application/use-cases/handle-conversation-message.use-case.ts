@@ -1,5 +1,6 @@
 import { redactSecretText } from '../../../../shared/application/secret-text.redactor.js'
 import { classifyRequest, policies } from '../../../../shared/agent-kit/domain/operation-policy.js'
+import { isInvalidStructuredOutput } from '../../../../shared/agent-kit/domain/agent-output.error.js'
 import { AtlasService, type AtlasTurn, type ConversationScopeType } from '../../../project-management/index.js'
 import { Injectable, Logger } from '@nestjs/common'
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
@@ -11,7 +12,7 @@ import { UseCasePort } from '../../../../shared/application/ports/use-case.port.
 import { ExceptionStatusEnum } from '../../../../shared/domain/enums/exception-status.enum.js'
 import { DomainException } from '../../../../shared/domain/exceptions/domain.exception.js'
 import { ConversationActionEnum, ConversationalAgent, MastersAdvisorAgent, ProjectIntentEnum, SpecialistEnum, StudyGuideAgent } from '../../../agents/index.js'
-import type { ConversationDecisionType, ConversationTurnType } from '../../../agents/index.js'
+import type { ConversationalInputType, ConversationDecisionType, ConversationTurnType } from '../../../agents/index.js'
 import { CreateTaskUseCase, TaskOriginEnum } from '../../../tasks/index.js'
 import { ConversationEntity } from '../../domain/entities/conversation.entity.js'
 import { ConversationMessageEntity } from '../../domain/entities/conversation-message.entity.js'
@@ -21,6 +22,7 @@ import { ConversationReplyDTO } from '../dtos/conversation-reply.dto.js'
 import { HandleConversationMessageDTO } from '../dtos/handle-conversation-message.dto.js'
 import { ConversationHistoryService } from '../services/conversation-history.service.js'
 
+const INVALID_DECISION_REPLY = 'Não consegui entender direito o que você quer agora. Me fala de outro jeito?'
 const PROJECT_MANAGER_UNAVAILABLE_REPLY = 'A gestão de projetos está desligada agora, então não consegui passar isso pro Atlas.'
 
 const RESTRICTED_CONTEXT_REPLY =
@@ -265,15 +267,15 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     text: string,
     { projects, pendingPlan, recentPlan, demandStatus, trustApproval }: DecisionContextType,
   ): Promise<ConversationDecisionType> {
-    const agentExecutionResult = await this.conversationalAgent.execute({
+    const decision = await this.findConversationalDecision({
       message: text,
       history: recentMessages.map((conversationMessageEntity) => mapConversationTurn(conversationMessageEntity)),
       pendingPlan,
       recentPlan,
       demandStatus,
       projects,
+      pendingProjectPlan: Boolean(conversationEntity.pendingProject),
     })
-    const decision = agentExecutionResult.output
     // Para o dono, a aprovação é o James quem entende ("pode seguir, e aprovo"); para os demais, só as frases fixas.
     if (decision.action === ConversationActionEnum.EXECUTE && conversationEntity.pendingPlan && !trustApproval && !isExplicitApproval(text)) {
       return {
@@ -284,6 +286,17 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     if (decision.action === ConversationActionEnum.EXECUTE)
       return { ...decision, reply: 'Recebi a aprovação e registrei a solicitação. Te aviso quando houver progresso.' }
     return decision
+  }
+
+  // Saída fora do contrato não vira efeito: o solicitante recebe uma pergunta e nada é gravado além da conversa.
+  private async findConversationalDecision(conversationalInput: ConversationalInputType): Promise<ConversationDecisionType> {
+    try {
+      return (await this.conversationalAgent.execute(conversationalInput)).output
+    } catch (error) {
+      if (!isInvalidStructuredOutput(error)) throw error
+      this.logger.warn({ event: LogEventEnum.CONVERSATION_DECISION_INVALID, message: 'conversational output outside the contract' })
+      return { action: ConversationActionEnum.REPLY, reply: INVALID_DECISION_REPLY }
+    }
   }
 
   // Fora da transação: o especialista pode levar um minuto pesquisando. A resposta dele é a que o solicitante recebe.

@@ -62,6 +62,7 @@ export enum LogEventEnum {
   PROJECT_DEMAND_PLANNED = 'project.demand.planned',
   PROJECT_PLANNING_UNAVAILABLE = 'project.planning.unavailable',
   PROJECT_PLAN_REJECTED = 'project.plan.rejected',
+  CONVERSATION_DECISION_INVALID = 'conversation.decision.invalid',
   PROJECT_DEMAND_APPROVED = 'project.demand.approved',
   PROJECT_BUDGET_EXCEEDED = 'project.budget.exceeded',
   PROJECT_REPORT_FAILED = 'project.report.failed',

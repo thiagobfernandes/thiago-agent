@@ -1,6 +1,7 @@
 import { redactSecretText } from '../../application/secret-text.redactor.js'
 import { repositoryAudit } from './repository-audit.tool.js'
 import { Operation } from '../domain/operation-policy.js'
+import { INVALID_STRUCTURED_OUTPUT } from '../domain/agent-output.error.js'
 import { applyPolicy } from '../application/services/policy-engine.js'
 import { routeAccount, routeContextProjectAccount } from '../application/services/account-router.js'
 import path from 'node:path'
@@ -253,7 +254,7 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
     }
     const parsedOutput = definition.outputSchema.safeParse(resultMessage.structured_output)
     if (!parsedOutput.success) {
-      throw new DomainException(`run-agent-${definition.name}`, 'invalid structured output', z.prettifyError(parsedOutput.error), ExceptionStatusEnum.INTERNAL)
+      throw new DomainException(`run-agent-${definition.name}`, INVALID_STRUCTURED_OUTPUT, z.prettifyError(parsedOutput.error), ExceptionStatusEnum.INTERNAL)
     }
     return parsedOutput.data
   }

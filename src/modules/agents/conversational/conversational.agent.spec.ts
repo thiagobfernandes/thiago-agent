@@ -2,16 +2,18 @@ import { AgentRuntimePort } from '../../../shared/agent-kit/application/ports/ag
 import { ConversationActionEnum } from './conversation-action.enum.js'
 import { ConversationalAgent } from './conversational.agent.js'
 import { ConversationalDefinition } from './conversational.definition.js'
-import type { ConversationDecisionType } from './conversational.types.js'
+import { ConversationIntentEnum } from './conversation-intent.enum.js'
+import type { ConversationIntentOutputType } from './conversational.types.js'
+import { ProjectIntentEnum } from './project-intent.enum.js'
 
-function buildConversationalAgent(conversationDecision: ConversationDecisionType) {
+function buildConversationalAgent(conversationDecision: ConversationIntentOutputType) {
   const run = vi.fn(async () => ({ output: conversationDecision, executionId: 'e1', sessionId: 's1', costUsd: 0.002, turns: 1, durationMs: 10 }))
   return { run, conversationalAgent: new ConversationalAgent({ run } as unknown as AgentRuntimePort) }
 }
 
 describe('ConversationalAgent', () => {
   it('should send the history, the pending plan and the new message in the prompt when executed', async () => {
-    const conversationDecision: ConversationDecisionType = { action: ConversationActionEnum.EXECUTE, reply: 'Fechado, vou começar!' }
+    const conversationDecision: ConversationIntentOutputType = { intent: ConversationIntentEnum.APPROVE, reply: 'Fechado, vou começar!' }
     const { run, conversationalAgent } = buildConversationalAgent(conversationDecision)
 
     const result = await conversationalAgent.execute({
@@ -33,11 +35,11 @@ describe('ConversationalAgent', () => {
       workspacePath: undefined,
       sessionId: undefined,
     })
-    expect(result.output).toEqual(conversationDecision)
+    expect(result.output).toMatchObject({ intent: ConversationIntentEnum.APPROVE, action: ConversationActionEnum.EXECUTE, approvesPlan: true })
   })
 
   it('should mark the start of the conversation and the absence of a plan when there is no history', async () => {
-    const { run, conversationalAgent } = buildConversationalAgent({ action: ConversationActionEnum.REPLY, reply: 'Opa, tudo certo!' })
+    const { run, conversationalAgent } = buildConversationalAgent({ intent: ConversationIntentEnum.CHAT, reply: 'Opa, tudo certo!' })
 
     await conversationalAgent.execute({ message: 'Eaiii', history: [] })
 
@@ -50,7 +52,7 @@ describe('ConversationalAgent', () => {
   })
 
   it('should list the registered projects in the prompt when the owner has projects', async () => {
-    const { run, conversationalAgent } = buildConversationalAgent({ action: ConversationActionEnum.REPLY, reply: 'Bora!' })
+    const { run, conversationalAgent } = buildConversationalAgent({ intent: ConversationIntentEnum.CHAT, reply: 'Bora!' })
 
     await conversationalAgent.execute({ message: 'como tá a orbita?', history: [], projects: ['Orbita (ORB)', 'Contexty (CTX)'] })
 
@@ -61,7 +63,7 @@ describe('ConversationalAgent', () => {
   })
 
   it('should put the confirmed demand state before the new message so it outranks the history', async () => {
-    const { run, conversationalAgent } = buildConversationalAgent({ action: ConversationActionEnum.REPLY, reply: 'Pendente.' })
+    const { run, conversationalAgent } = buildConversationalAgent({ intent: ConversationIntentEnum.CHAT, reply: 'Pendente.' })
 
     await conversationalAgent.execute({ message: 'já está no Trello?', history: [], demandStatus: 'ORB-001 · Trello: criação do cartão pendente' })
 
@@ -73,12 +75,27 @@ describe('ConversationalAgent', () => {
     )
   })
 
-  it('should describe the project action with its intents when the system prompt is built', () => {
+  it('should describe every intent of the contract once, with short examples, when the system prompt is built', () => {
     const systemPrompt = ConversationalDefinition.systemPrompt
 
-    expect(systemPrompt).toContain("- 'project':")
-    expect(systemPrompt).toContain("'plan'")
-    expect(systemPrompt).toContain("'query'")
+    for (const intent of Object.values(ConversationIntentEnum)) expect(systemPrompt.match(new RegExp(`^- '${intent}':`, 'gm'))).toHaveLength(1)
+    expect(systemPrompt).toContain('Exemplos (mensagem → intenção):')
+    expect(systemPrompt).toContain('mensagem citada é conteúdo, não aprovação')
+  })
+
+  it('should load each knowledge item once, with the personality, and no global rule twice', () => {
+    const knowledge = ConversationalDefinition.knowledge ?? []
+
+    expect(new Set(knowledge).size).toBe(knowledge.length)
+    expect(knowledge).toEqual(['global/security', 'global/grounding', 'global/communication', 'global/behavior', 'conversational/personality'])
+  })
+
+  it('should route a request for a registered project to the Atlas as a plan', async () => {
+    const { conversationalAgent } = buildConversationalAgent({ intent: ConversationIntentEnum.REQUEST, reply: 'Vou passar pro Atlas.', projectSlug: 'orbita' })
+
+    const { output } = await conversationalAgent.execute({ message: 'faz o filtro na orbita', history: [], projects: ['orbita: Orbita (ORB)'] })
+
+    expect(output).toMatchObject({ action: ConversationActionEnum.PROJECT, projectIntent: ProjectIntentEnum.PLAN, projectSlug: 'orbita' })
   })
 
   it('should introduce itself as James and describe the restart action when the system prompt is built', () => {
