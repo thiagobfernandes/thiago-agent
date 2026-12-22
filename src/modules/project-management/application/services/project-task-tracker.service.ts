@@ -10,6 +10,8 @@ import { ProjectTaskStatusEnum } from '../../domain/enums/project-task-status.en
 import { TaskActivityTypeEnum } from '../../domain/enums/task-activity-type.enum.js'
 import { ProjectTaskRepositoryPort } from '../../domain/ports/project-task.repository.port.js'
 import { TaskActivityRepositoryPort } from '../../domain/ports/task-activity.repository.port.js'
+import { PlanRevisionRepositoryPort } from '../../domain/ports/plan-revision.repository.port.js'
+import type { CreatePlanRevisionType, PlanRevisionType } from '../../domain/types/plan-revision.type.js'
 import { StageMessageType } from './project-execution-message.builder.js'
 
 export const TRELLO_CARD_SYNC_OPERATION = 'card.sync'
@@ -32,6 +34,8 @@ export type ProjectMessageContextType = {
 }
 
 // Tudo aqui é determinístico: status, histórico, cartão e mensagens andam sem chamar modelo.
+const RECENT_PLAN_REVISIONS_LIMIT = 20
+
 @Injectable()
 export class ProjectTaskTrackerService {
   private readonly logger = new Logger(ProjectTaskTrackerService.name)
@@ -41,7 +45,25 @@ export class ProjectTaskTrackerService {
     private readonly taskActivityRepository: TaskActivityRepositoryPort,
     private readonly outboxService: OutboxService,
     private readonly sendAgentMessageUseCase: SendAgentMessageUseCase,
+    private readonly planRevisionRepository: PlanRevisionRepositoryPort,
   ) {}
+
+  // Histórico das revisões de plano exibidas: liga solicitante, demanda e revisão e sobrevive ao fim do planejamento.
+  async recordPlanRevision(createPlanRevision: CreatePlanRevisionType): Promise<PlanRevisionType> {
+    return this.planRevisionRepository.append(createPlanRevision)
+  }
+
+  async findLatestPlanRevision(demandId: string): Promise<PlanRevisionType | undefined> {
+    return this.planRevisionRepository.findLatestByDemand(demandId)
+  }
+
+  async findRecentPlanRevisions(requesterId: string): Promise<PlanRevisionType[]> {
+    return this.planRevisionRepository.findRecentByRequester(requesterId, RECENT_PLAN_REVISIONS_LIMIT)
+  }
+
+  async approvePlanRevision(planRevision: PlanRevisionType, approvalEventId?: string): Promise<void> {
+    await this.planRevisionRepository.markApproved(planRevision.id, new Date(), approvalEventId)
+  }
 
   async legacyApproval(task: ProjectTaskEntity) {
     const [history] = await this.taskActivityRepository.findMany({ filter: { projectTaskId: task.id, projectId: task.projectId }, unPaginated: true })

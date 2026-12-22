@@ -22,6 +22,9 @@ import { TypeOrmModule } from '@nestjs/typeorm'
 import { OutboxModule } from '../../shared/outbox/index.js'
 import { ProjectRepositoryPort } from './domain/ports/project.repository.port.js'
 import { ProjectTaskRepositoryPort } from './domain/ports/project-task.repository.port.js'
+import { PlanRevisionRepositoryPort } from './domain/ports/plan-revision.repository.port.js'
+import { PlanRevisionOrmEntity } from './infrastructure/persistence/plan-revision.orm-entity.js'
+import { PlanRevisionTypeormRepository } from './infrastructure/persistence/plan-revision.typeorm.repository.js'
 import { TaskActivityRepositoryPort } from './domain/ports/task-activity.repository.port.js'
 import { TrelloCardOutboxHandler } from './application/services/trello-card.outbox-handler.js'
 import { ProjectCounterOrmEntity, ProjectOrmEntity } from './infrastructure/persistence/project.orm-entity.js'
@@ -39,7 +42,14 @@ import { TrelloBoardAdapter } from './infrastructure/trello/trello-board.adapter
     AgentsModule,
     TasksModule,
     AgentCommunicationModule,
-    TypeOrmModule.forFeature([IntegrationEventOrmEntity, ProjectCounterOrmEntity, ProjectOrmEntity, ProjectTaskOrmEntity, TaskActivityOrmEntity]),
+    TypeOrmModule.forFeature([
+      IntegrationEventOrmEntity,
+      ProjectCounterOrmEntity,
+      ProjectOrmEntity,
+      ProjectTaskOrmEntity,
+      TaskActivityOrmEntity,
+      PlanRevisionOrmEntity,
+    ]),
     OutboxModule,
   ],
   providers: [
@@ -62,6 +72,7 @@ import { TrelloBoardAdapter } from './infrastructure/trello/trello-board.adapter
     { provide: ProjectBoardPort, useExisting: TrelloBoardAdapter },
     { provide: ProjectRepositoryPort, useExisting: ProjectTypeormRepository },
     { provide: ProjectTaskRepositoryPort, useExisting: ProjectTaskTypeormRepository },
+    { provide: PlanRevisionRepositoryPort, useClass: PlanRevisionTypeormRepository },
     { provide: TaskActivityRepositoryPort, useExisting: TaskActivityTypeormRepository },
   ],
   exports: [AtlasService, ProjectExecutionService, ProjectBoardPort, ProjectRepositoryPort, ProjectTaskRepositoryPort, TaskActivityRepositoryPort],

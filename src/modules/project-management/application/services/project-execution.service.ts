@@ -18,6 +18,7 @@ import { TaskActivityTypeEnum } from '../../domain/enums/task-activity-type.enum
 import { ProjectBoardPort } from '../../domain/ports/project-board.port.js'
 import { ProjectRepositoryPort } from '../../domain/ports/project.repository.port.js'
 import { ProjectTaskRepositoryPort } from '../../domain/ports/project-task.repository.port.js'
+import type { PlanRevisionType } from '../../domain/types/plan-revision.type.js'
 import { ProjectManagementEnvironmentSchema } from '../../infrastructure/project-management-environment.schema.js'
 import type { RecordProjectExecutionStepDTO } from '../dtos/record-project-execution-step.dto.js'
 import { buildApprovalMessages, buildStageMessages } from './project-execution-message.builder.js'
@@ -39,6 +40,18 @@ const transitions: Partial<Record<Stage, Status>> = {
   [Stage.REVIEW_APPROVED]: Status.DOCUMENTATION,
   [Stage.FAILED]: Status.BLOCKED,
   [Stage.COMPLETED]: Status.DONE,
+}
+
+// Mensagem de aprovação: id do evento no canal e quando foi enviada (relógio do WhatsApp, em segundos).
+export type ApprovalEventType = { eventId?: string; sentAt?: Date }
+
+// Folga para o relógio do WhatsApp e o do servidor não recusarem uma aprovação legítima enviada logo depois do plano.
+const APPROVAL_CLOCK_TOLERANCE_MS = 2_000
+
+// Aprovação enviada antes de a revisão atual ser exibida se referia a outra versão do plano (C22).
+function isApprovalOlderThan(sentAt: Date | undefined, planRevision: PlanRevisionType | undefined): boolean {
+  if (!sentAt || !planRevision) return false
+  return sentAt.getTime() < planRevision.shownAt.getTime() - APPROVAL_CLOCK_TOLERANCE_MS
 }
 
 @Injectable()
@@ -97,7 +110,7 @@ export class ProjectExecutionService {
     }
   }
 
-  async approve(root: ProjectTaskEntity, requesterId: string, explicitCode?: string) {
+  async approve(root: ProjectTaskEntity, requesterId: string, explicitCode?: string, approvalEvent?: ApprovalEventType) {
     return this.unit.run(async () => {
       const demand = await this.tasks.lockDemand(root.id)
       if (
@@ -114,8 +127,12 @@ export class ProjectExecutionService {
       if (!project.isActive || (!project.workspacePath && demand.some((t) => !t.operation || policies[t.operation.category].technical)))
         return 'Configure o diretório autorizado do projeto antes de aprovar.'
       if (demand.some((t) => !t.assignedAgent || !project.availableAgents.includes(t.assignedAgent))) return 'Há um agente indisponível neste plano.'
+      const planRevision = await this.tracker.findLatestPlanRevision(root.id)
+      if (isApprovalOlderThan(approvalEvent?.sentAt, planRevision))
+        return 'O plano ' + root.code + ' mudou depois da sua mensagem de aprovação. Confira a versão atual e aprove de novo.'
       for (const task of demand) TaskManager.authorize(project, task, requesterId)
       await this.tracker.transition(demand, { actor: 'owner', targetStatus: Status.TODO, summary: 'Plano aprovado pelo proprietário no WhatsApp' })
+      if (planRevision) await this.tracker.approvePlanRevision(planRevision, approvalEvent?.eventId)
       for (const task of demand) await this.tracker.recordActivity(task, TaskActivityTypeEnum.APPROVED, 'owner', 'Aprovação explícita de ' + root.code)
       await this.tracker.enqueueCardComment(root, root.code + ' · Pedido original do proprietário:\n\n' + root.description, 'owner-request')
       await this.scheduleReady(project, demand, requesterId)

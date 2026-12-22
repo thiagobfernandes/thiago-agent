@@ -46,6 +46,7 @@ export class ReceiveWhatsAppMessageUseCase implements UseCasePort<WhatsAppIncomi
         requesterId: whatsAppIncomingMessage.chatJid,
         text: whatsAppIncomingMessage.text,
         eventId: whatsAppIncomingMessage.messageId,
+        sentAt: whatsAppIncomingMessage.sentAt,
         ...(whatsAppIncomingMessage.senderPhone &&
         this.whatsAppAccessPolicy.isOwner(whatsAppIncomingMessage.senderPhone) &&
         /^\d+@(?:s\.whatsapp\.net|lid)$/.test(whatsAppIncomingMessage.chatJid)

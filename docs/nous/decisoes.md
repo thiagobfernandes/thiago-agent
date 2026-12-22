@@ -20,7 +20,7 @@ Decisões tomadas durante a execução do roadmap, cada uma com o motivo e o que
 
 1. Antes de qualquer prompt, `buildConversationScope` procura no texto projetos conhecidos (nome, slug, prefixo, repositório, alias), sem chamar modelo.
 2. Um projeto protegido (profissional ou confidencial) citado → rodada desse projeto.
-3. Nenhum projeto citado e plano pendente de projeto protegido → rodada desse projeto (o "pode seguir" continua no plano). Mensagens fora do assunto nesse momento também vão para a conta de trabalho: é a direção segura (conteúdo pessoal na conta de trabalho, nunca o contrário). **Para revisão.**
+3. Nenhum projeto citado e plano pendente de projeto protegido → rodada desse projeto (o "pode seguir" continua no plano). Sem plano pendente, vale o projeto da última resposta do assistente (RM-006: "dá uma resumida nesse plano" logo depois da aprovação). Mensagens fora do assunto nesse momento também vão para a conta de trabalho: é a direção segura (conteúdo pessoal na conta de trabalho, nunca o contrário). **Para revisão.**
 4. Outro projeto citado (mesmo pessoal) → sai do escopo do plano pendente.
 5. Dois projetos protegidos na mesma mensagem → não há escopo seguro; o James não é chamado e o dono recebe "um projeto em cada mensagem".
 
@@ -92,3 +92,43 @@ O hash do texto não entra na chave: duas mensagens iguais com ids diferentes s�
 - Offline: `inbound-event.service.spec.ts` (reserva, retomada por outro processo, prazo, corrida na retomada, reenvio, confirmação), cenários de repetição em `test/scenarios`, `create-task.outbox-recovery.spec.ts` (queda antes e depois de publicar o job), `receive-whatsapp-message.use-case.spec.ts` (duplicata não envia nada; confirmação depois do envio).
 - SQL real: `inbound-event.typeorm.repository.integration.spec.ts` rodou contra um Postgres 16 descartável em contêiner local (8 reservas concorrentes → 1 vence; retomadas concorrentes → 1 vence; `release` não desfaz `replied`). Fica pulado no `npm test`; para repetir: `TEST_DATABASE_URL=postgres://... npx vitest run <arquivo>`.
 - Não validado: Baileys reentregando de verdade e o reinício real pelo pm2.
+
+## RM-006
+
+### Diagnóstico
+
+A conversa guardava **um** plano pendente (`pendingProject`) e `closePlanning` apagava tudo na aprovação; as demandas não diziam de qual conversa vieram (`createdBy = project_manager`); revisões do plano não existiam. Por isso o resumo depois da aprovação, a escolha entre dois planos e a recusa de aprovação velha não tinham onde se apoiar.
+
+### Modelo
+
+Tabela `plan_revisions` no módulo project-management, append-only (só a aprovação é marcada depois). O schema da conversa não mudou: o vínculo é solicitante (chat) → demanda → revisão.
+
+| Campo | Para quê |
+|---|---|
+| `requester_id`, `demand_id`, `project_id` | Vínculo conversa ↔ demanda |
+| `revision` (único por demanda) | Ordem das versões exibidas |
+| `author`, `reason` (`new_request`, `owner_complement`, `card_import`, `legacy_approval`), `supersedes_demand_id` | Quem gerou e por quê; complemento que abriu outro código aponta a demanda anterior |
+| `operation`, `repositories`, `acceptance_criteria` | Escopo aprovado |
+| `plan_text` | Texto exibido (já passou pelo `redactSecretText`) |
+| `shown_at`, `approved_at`, `approval_event_id` | Quando apareceu e qual mensagem aprovou |
+
+Estados da demanda (sem mudança, só o mapa): `draft` → (Atlas exibe) `awaiting_approval` → (dono aprova) `todo` → (outbox/job) `in_development`/`in_review` → `done`; `blocked` e `canceled` por decisão do dono ou falha registrada. A revisão não tem estado próprio: "esperando aprovação" é a última revisão de uma demanda em `awaiting_approval`.
+
+### Escolhas
+
+| Decisão | Motivo | Revisão |
+|---|---|---|
+| C22 pelo horário da mensagem: aprovação enviada (relógio do WhatsApp, `messageTimestamp`) mais de 2 s antes do `shown_at` da revisão atual é recusada | A mensagem não carrega a versão que o dono viu; o horário de envio é o único dado confiável. A folga cobre a diferença de relógio e a precisão de segundos | **para revisão** |
+| Sem horário (API, testes antigos) não há recusa por versão | Só o WhatsApp informa o horário; a API cria task direto, sem aprovação de plano | — |
+| C18 conta só demandas com revisão | Demanda antiga, sem revisão, não tem vínculo com o solicitante; inventar o vínculo daria consentimento a quem não viu o plano | — |
+| Foco da rodada sem projeto citado e sem plano = projeto da última resposta | Sem isso, "dá uma resumida nesse plano" depois da aprovação caía na rodada pessoal e não via o plano profissional. A direção continua segura (só leva para a conta de trabalho) e citar outro projeto sai do foco | **para revisão** |
+| Resposta de "conta de trabalho indisponível" não marca projeto | Senão toda mensagem seguinte herdaria o foco e falharia de novo | — |
+| Último plano chega ao James como seção própria, "só consulta", e o prompt diz que ele nunca é aprovado | Plano em discussão e plano já aprovado têm papéis diferentes; misturar daria aceite a algo que já saiu da fila | — |
+| Revisões serializadas pelo `lockProject` (o `ask` já trava o projeto) + índice único `(demand_id, revision)` | Duas alterações simultâneas na mesma demanda não perdem revisão; a segunda falha no índice em vez de sobrescrever | — |
+| Migração `2026122200000-PlanRevisions` só cria a tabela, sem backfill | Registro antigo sem revisão: aprova como antes e não ganha resumo nem foco inventados | — |
+
+### Provas
+
+- Offline: cenários "vínculo conversa, demanda e revisão (RM-006)" em `test/scenarios` (C15 com e sem reinício, C18, C22, complemento, concorrência, legado, isolamento), `conversation-scope.builder.spec.ts` (foco da rodada anterior).
+- SQL real: `plan-revision.typeorm.repository.integration.spec.ts` rodou contra um Postgres 16 descartável aplicando a migração (numeração por demanda, índice único recusa duplicata, ordem por solicitante, aprovação marcada). Pulado no `npm test` sem `TEST_DATABASE_URL`.
+- Não validado: `messageTimestamp` real do Baileys (o mapper converte number ou Long) e o James real lendo a seção do último plano (eval pago, não executado).

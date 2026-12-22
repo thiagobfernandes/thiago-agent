@@ -91,7 +91,8 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     )
     const { ownerMessageId } = handleConversationMessageDTO
     // Escopo antes de qualquer prompt: decide a conta do James e o que do histórico ele pode ver nesta rodada.
-    const scope = ownerMessageId ? await this.atlas?.conversationScope(text, conversationEntity.pendingProject?.projectId) : undefined
+    const focus = { pendingProjectId: conversationEntity.pendingProject?.projectId, previousContextProject: findLastReplyContextProject(recentMessages) }
+    const scope = ownerMessageId ? await this.atlas?.conversationScope(text, focus) : undefined
     const contextProject = scope?.project?.slug
     const replyContext: ReplyContextType = { contextProject, inboundEventKey }
     if (!requestMessageId) await this.recordRequest(conversationEntity, text, replyContext)
@@ -106,19 +107,24 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
         .map((message) => message.text),
       immediate: isPlanStillInView(recentMessages, conversationEntity.pendingPlan),
       approval: isExplicitApproval(text),
+      sentAt: handleConversationMessageDTO.sentAt,
       change: (value) => {
         change = value ?? null
       },
     }
-    const replyManaged = async (reply: string) =>
+    const replyManaged = async (reply: string, managedReplyContext = replyContext) =>
       this.unitOfWork.run(async () => {
         if (change !== undefined) {
           if (change) conversationEntity.proposePlan(reply, change)
           else conversationEntity.closePlanning()
           await this.conversationHistory.saveConversation(conversationEntity)
         }
-        await this.appendAssistantMessage({ conversationId: conversationEntity.id, text: reply }, replyContext)
-        return this.buildReply(conversationEntity, { action: change ? ConversationActionEnum.PROPOSE_PLAN : ConversationActionEnum.REPLY, reply }, replyContext)
+        await this.appendAssistantMessage({ conversationId: conversationEntity.id, text: reply }, managedReplyContext)
+        return this.buildReply(
+          conversationEntity,
+          { action: change ? ConversationActionEnum.PROPOSE_PLAN : ConversationActionEnum.REPLY, reply },
+          managedReplyContext,
+        )
       })
     const legacy = !pending && ownerMessageId && conversationEntity.pendingPlan
     const recover =
@@ -143,10 +149,13 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     const pendingPlan =
       conversationEntity.pendingPlan && (!scope || scope.isVisible(conversationEntity.pendingPlan)) ? conversationEntity.pendingPlan : undefined
     const projects = ownerMessageId ? await this.atlas?.projectNames(scope) : undefined
+    // Sem plano pendente, o último plano exibido continua consultável (resumir o que foi aprovado, C15).
+    const recentPlan = ownerMessageId && !pendingPlan ? await this.atlas?.recentPlan(requesterId, scope) : undefined
     const initialDecision = await this.decideInScope(scope, () =>
-      this.decideNextStep(conversationEntity, safeHistory, text, { projects, pendingPlan, trustApproval: Boolean(ownerMessageId) }),
+      this.decideNextStep(conversationEntity, safeHistory, text, { projects, pendingPlan, recentPlan, trustApproval: Boolean(ownerMessageId) }),
     )
-    if (!initialDecision) return replyManaged(buildWorkAccountUnavailableReply(scope?.project?.name))
+    // Sem marca de projeto: a próxima rodada não herda o foco de uma conta que acabou de falhar.
+    if (!initialDecision) return replyManaged(buildWorkAccountUnavailableReply(scope?.project?.name), { ...replyContext, contextProject: undefined })
     if (pending && ownerMessageId && (initialDecision.approvesPlan || initialDecision.action === ConversationActionEnum.EXECUTE)) {
       const approvalReply = await this.atlas?.handle(text, ownerMessageId, requesterId, { ...turn, approval: true, commandsOnly: true })
       if (approvalReply) return replyManaged(approvalReply)
@@ -246,12 +255,13 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     conversationEntity: ConversationEntity,
     recentMessages: ConversationMessageEntity[],
     text: string,
-    { projects, pendingPlan, trustApproval }: { projects?: string[]; pendingPlan?: string; trustApproval: boolean },
+    { projects, pendingPlan, recentPlan, trustApproval }: DecisionContextType,
   ): Promise<ConversationDecisionType> {
     const agentExecutionResult = await this.conversationalAgent.execute({
       message: text,
       history: recentMessages.map((conversationMessageEntity) => mapConversationTurn(conversationMessageEntity)),
       pendingPlan,
+      recentPlan,
       projects,
     })
     const decision = agentExecutionResult.output
@@ -322,6 +332,8 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
   }
 }
 
+type DecisionContextType = { projects?: string[]; pendingPlan?: string; recentPlan?: string; trustApproval: boolean }
+
 type ReplyContextType = { contextProject?: string; inboundEventKey?: InboundEventKeyType }
 
 type InboundTurnType = { inboundEventKey?: InboundEventKeyType; requestMessageId?: string }
@@ -332,6 +344,11 @@ function buildInboundEventKey({ channel, requesterId, eventId }: HandleConversat
 
 function filterVisibleHistory(recentMessages: ConversationMessageEntity[], scope: ConversationScopeType): ConversationMessageEntity[] {
   return recentMessages.filter((conversationMessageEntity) => scope.isVisible(conversationMessageEntity.text, conversationMessageEntity.contextProject))
+}
+
+// Projeto da última resposta do assistente: o foco que uma mensagem sem projeto citado continua.
+function findLastReplyContextProject(recentMessages: ConversationMessageEntity[]): string | undefined {
+  return recentMessages.findLast((conversationMessageEntity) => !conversationMessageEntity.isFromRequester())?.contextProject
 }
 
 function buildWorkAccountUnavailableReply(projectName = 'esse projeto'): string {

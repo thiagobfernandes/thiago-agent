@@ -65,7 +65,6 @@ describe('conversa', () => {
   })
 
   it.todo('C06 "você vai criar isso no Trello?" responde pela sincronização confirmada (RM-010)')
-  it.todo('C15 "dá uma resumida nesse plano" depois da aprovação resume a revisão certa (RM-010)')
   it.todo('C25 cartão pendente de sincronização não é anunciado como criado (RM-010)')
 })
 
@@ -143,8 +142,6 @@ describe('roteamento e demanda', () => {
     expect(reply.reply).toMatch(/indispon/i)
   })
 
-  it.todo('C18 dois planos pendentes e "pode seguir" sem alvo pede escolha (RM-006/RM-013)')
-  it.todo('C22 aprovação da versão 1 não libera a versão 2 (RM-013)')
   it.todo('C23 "não altere o front" durante a execução bloqueia efeitos incompatíveis (RM-007)')
   it.todo('C24 plano com repositório estranho ou escrita em leitura é rejeitado (RM-009)')
 })
@@ -221,6 +218,103 @@ describe('autorização', () => {
     const scenario = createNousScenario()
     await scenario.sendAsGuest(PLAN_REQUEST + ' da Orbita', james.plan('orbita'))
     expect(scenario.snapshot()).toMatchObject({ demands: 0, plannerCalls: 0, jobs: 0 })
+  })
+})
+
+describe('vínculo conversa, demanda e revisão (RM-006)', () => {
+  const DARK_MODE_REQUEST = 'Implemente o modo escuro no caderno-app'
+
+  it('cada plano exibido vira uma revisão ligada ao solicitante, com operação, escopo e critérios', async () => {
+    const { scenario, code } = await withPendingPlan()
+    const [planRevision] = scenario.planRevisions()
+    expect(planRevision).toMatchObject({ requesterId: 'owner-chat', revision: 1, reason: 'new_request', operation: 'development' })
+    expect(planRevision.approvedAt).toBeUndefined()
+    expect(planRevision.repositories).toEqual(['orbita-api', 'orbita-front', 'orbita-docs'])
+    expect(planRevision.acceptanceCriteria.length).toBeGreaterThan(0)
+    expect(planRevision.planText).toContain(code)
+  })
+
+  it('C15 depois da aprovação, o James recebe o último plano aprovado para resumir', async () => {
+    const { scenario, code } = await withPendingPlan()
+    await scenario.send('pode seguir', james.approve())
+    await scenario.send('Dá uma resumida nesse plano', james.reply('Resumo.'))
+    const lastInput = scenario.jamesInputs.at(-1)!
+    expect(lastInput.pendingPlan).toBeUndefined()
+    expect(lastInput.recentPlan).toContain(code)
+    expect(lastInput.recentPlan).toContain('aprovada')
+    expect(lastInput.recentPlan).toContain('Plano pro Orbita')
+    expect(scenario.planRevisions()[0].approvedAt).toBeInstanceOf(Date)
+  })
+
+  it('C15 depois de reiniciar, o último plano aprovado continua recuperável', async () => {
+    const { scenario, code } = await withPendingPlan()
+    await scenario.send('pode seguir', james.approve())
+    scenario.restart()
+    await scenario.send('Dá uma resumida nesse plano', james.reply('Resumo.'))
+    expect(scenario.jamesInputs.at(-1)!.recentPlan).toContain(code)
+  })
+
+  it('C18 dois planos esperando aprovação e "pode seguir" sem alvo: pergunta qual, nada aprovado', async () => {
+    const { scenario, code } = await withPendingPlan()
+    await scenario.send(DARK_MODE_REQUEST, james.plan('caderno'))
+    const reply = await scenario.send('pode seguir', james.approve())
+    expect(reply.reply).toMatch(/mais de um plano esperando aprovação/)
+    expect(reply.reply).toContain(code)
+    expect(scenario.snapshot()).toMatchObject({ approvals: 0, jobs: 0 })
+    await scenario.send(`aprovo ${code}`)
+    expect(scenario.snapshot()).toMatchObject({ approvals: 1 })
+  })
+
+  it('C22 aprovação enviada antes de a revisão atual ser exibida não libera o plano', async () => {
+    const { scenario } = await withPendingPlan()
+    const reply = await scenario.send('pode seguir', james.approve(), crypto.randomUUID(), { sentAt: new Date(Date.now() - 60_000) })
+    expect(reply.reply).toMatch(/mudou depois da sua mensagem/)
+    expect(scenario.snapshot()).toMatchObject({ approvals: 0, jobs: 0 })
+    await scenario.send('pode seguir', james.approve(), crypto.randomUUID(), { sentAt: new Date() })
+    expect(scenario.snapshot()).toMatchObject({ approvals: 1, jobs: 1 })
+  })
+
+  it('complemento abre revisão nova ligada à demanda anterior, e a anterior continua consultável', async () => {
+    const { scenario, code } = await withPendingPlan()
+    await scenario.send('ajusta: inclua também a exportação em CSV', james.plan('orbita'))
+    const planRevisions = scenario.planRevisions()
+    expect(planRevisions).toHaveLength(2)
+    expect(planRevisions[1]).toMatchObject({ reason: 'owner_complement', supersedesDemandId: planRevisions[0].demandId })
+    expect(planRevisions[0].planText).toContain(code)
+  })
+
+  it('duas alterações simultâneas no mesmo projeto preservam as duas revisões', async () => {
+    const scenario = createNousScenario()
+    await Promise.all([
+      scenario.send(PLAN_REQUEST, james.plan('orbita')),
+      scenario.send('Implemente a paginação na listagem da orbita-api', james.plan('orbita')),
+    ])
+    const demandIds = scenario.planRevisions().map((planRevision) => planRevision.demandId)
+    expect(new Set(demandIds).size).toBe(2)
+    expect(scenario.snapshot().demands).toBe(2)
+  })
+
+  it('registro antigo sem revisão: o plano pendente continua aprovável e nada é inventado', async () => {
+    const { scenario } = await withPendingPlan()
+    scenario.planRevisions().length = 0
+    await scenario.send('pode seguir', james.approve(), crypto.randomUUID(), { sentAt: new Date(Date.now() - 60_000) })
+    expect(scenario.snapshot()).toMatchObject({ approvals: 1 })
+    expect(scenario.planRevisions()).toHaveLength(0)
+    await scenario.send('Dá uma resumida nesse plano', james.reply('Não tenho o plano aqui.'))
+    expect(scenario.jamesInputs.at(-1)!.recentPlan).toBeUndefined()
+  })
+
+  it('conversa antiga sem vínculo: o James não recebe plano recente', async () => {
+    const scenario = createNousScenario()
+    await scenario.send('Dá uma resumida nesse plano', james.reply('Qual plano?'))
+    expect(scenario.jamesInputs.at(-1)!.recentPlan).toBeUndefined()
+  })
+
+  it('o último plano de projeto profissional não chega a uma rodada pessoal', async () => {
+    const { scenario } = await withPendingPlan()
+    await scenario.send('pode seguir', james.approve())
+    await scenario.send('No Caderno, o que acha de tags?', james.reply('Gosto.'))
+    expect(scenario.jamesInputs.at(-1)!.recentPlan).toBeUndefined()
   })
 })
 
@@ -343,6 +437,7 @@ describe('isolamento', () => {
     const reply = await scenario.send(`Na Orbita o código interno é ${ISOLATION_MARKERS.orbita}`, james.reply('Anotado.'))
     expect(reply.reply).toMatch(/conta de trabalho/)
     expect(scenario.jamesInputs).toHaveLength(0)
+    // A resposta de falha não marca projeto: a rodada seguinte não fica presa na conta que falhou.
     await scenario.send('Bom dia', james.reply('Bom dia!'))
     expect(scenario.jamesContexts).toEqual([undefined])
   })

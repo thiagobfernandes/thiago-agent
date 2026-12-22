@@ -10,6 +10,8 @@ export type ConversationalInputType = {
   message: string
   history: ConversationTurnType[]
   pendingPlan?: string
+  // Último plano exibido, já aprovado ou fechado. Só para consultar e resumir; não é plano em discussão.
+  recentPlan?: string
   projects?: string[]
 }
 

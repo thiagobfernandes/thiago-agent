@@ -18,7 +18,7 @@ Suíte offline dos cenários do anexo A do roadmap. Roda no `npm test`, sem rede
 - `it.fails` → expectativa correta **ainda não atendida**. O teste descreve o certo; quando a tarefa indicada corrigir, ele passa a "falhar" e precisa virar `it`. Não conta como sucesso.
 - `it.todo` → fluxo que ainda não existe para testar.
 
-Resultado na branch `feat/roadmap-evolucao` depois de RM-005: **35 cenários passam · 4 falhas conhecidas · 11 pendentes** (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
+Resultado na branch `feat/roadmap-evolucao` depois de RM-006: **45 cenários passam · 4 falhas conhecidas · 8 pendentes** (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
 
 ## Cobertura por cenário
 
@@ -53,8 +53,12 @@ Resultado na branch `feat/roadmap-evolucao` depois de RM-005: **35 cenários pas
 | C11 rodada pessoal não recebe a lista de projetos protegidos nem o plano profissional pendente | atendido (RM-004) | — |
 | C11 sem citar projeto e com plano profissional pendente, fica na conta de trabalho; dois projetos profissionais na mesma mensagem: pede um por vez | atendido (RM-004) | — |
 | Não-dono não pede plano profissional; projeto pessoal nunca usa escopo profissional | atendido | — |
-| C06, C15, C25 | pendente | RM-010 |
-| C18, C22 | pendente | RM-006, RM-013 |
+| Cada plano exibido vira revisão ligada ao solicitante (operação, repositórios, critérios, texto); complemento abre revisão nova que aponta a anterior | atendido (RM-006) | — |
+| C15 "dá uma resumida nesse plano" depois da aprovação: o James recebe a última revisão, marcada como aprovada, inclusive depois de reiniciar | atendido (RM-006) | — |
+| C18 dois planos esperando aprovação e "pode seguir" sem código: pergunta qual, nada aprovado; "aprovo CÓDIGO" depois aprova um | atendido (RM-006) | — |
+| C22 aprovação enviada antes de a revisão atual ser exibida (horário do WhatsApp): recusada, plano continua pendente; a nova aprovação libera | atendido (RM-006) | — |
+| Duas alterações simultâneas no mesmo projeto preservam as duas revisões; registro antigo sem revisão aprova como antes e não ganha resumo inventado; último plano profissional não chega a rodada pessoal | atendido (RM-006) | — |
+| C06, C25 | pendente | RM-010 |
 | C23 | pendente | RM-007 |
 | C24 | pendente | RM-009 |
 | C31 | pendente | RM-014 |

@@ -12,7 +12,7 @@ Para não confundir com os códigos de demanda do projeto NOUS no Trello, commit
 | [x] RM-004 Isolamento de contas | concluída (22/12/2026) | Escopo local antes do prompt; James na conta de trabalho em projeto profissional; histórico, plano e lista de projetos filtrados; sem fallback pessoal. Substitui "o dono vê o histórico inteiro" ([decisões](decisoes.md#rm-004)). C11, C19 (James), C30 atendidos. Validado só com mocks |
 | [x] RM-005 Entrada e efeitos repetíveis | concluída (22/12/2026) | Dedupe por evento do canal (`inbound_events`, reserva atômica, retomada após queda, reenvio da resposta sem decidir de novo). C10, C20, C21 atendidos. SQL validado num Postgres descartável; o resto com mocks ([decisões](decisoes.md#rm-005)) |
 | **Saída da fase 1** | apresentada (22/12/2026) | [`saida-fase-1.md`](saida-fase-1.md): repetição e conta de trabalho atendidas; ambiguidade **parcial** (C29 → RM-013). Recomendação: não ativar em produção antes de resolver C29 |
-| [ ] RM-006 Vínculo conversa/demanda/revisão | pendente | |
+| [x] RM-006 Vínculo conversa/demanda/revisão | concluída (22/12/2026) | `plan_revisions` append-only liga solicitante, demanda e revisão; resumo depois da aprovação, escolha entre dois planos, aprovação anterior à revisão recusada; legado sem revisão segue como antes. C15, C18, C22 atendidos. SQL e migração validados num Postgres descartável; o resto com mocks ([decisões](decisoes.md#rm-006)) |
 | [ ] RM-007 Referências e complementos | parcial (PR #7, mocks) | |
 | [ ] RM-008 Planejamento na conta de trabalho | parcial (PR #7, mocks) | Falta validação real e medição de turnos |
 | [ ] RM-009 Plano estruturado | pendente | |

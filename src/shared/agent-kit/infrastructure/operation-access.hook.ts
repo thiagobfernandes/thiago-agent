@@ -44,5 +44,6 @@ function buildDenyHook(operation: Operation): HookCallback {
 function extractFilePath(toolInput: unknown): string {
   if (typeof toolInput !== 'object' || toolInput === null) return ''
   const input = toolInput as { file_path?: unknown; notebook_path?: unknown }
-  return String(input.file_path ?? input.notebook_path ?? '')
+  const filePath = input.file_path ?? input.notebook_path
+  return typeof filePath === 'string' ? filePath : ''
 }

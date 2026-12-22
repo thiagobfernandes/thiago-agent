@@ -14,6 +14,12 @@ export class WhatsAppBaileysMessageMapper {
     return text?.trim() || undefined
   }
 
+  // messageTimestamp vem em segundos, como number ou Long (protobuf).
+  static extractSentAt(waMessage: WAMessage): Date | undefined {
+    const seconds = Number(waMessage.messageTimestamp ?? 0)
+    return seconds > 0 ? new Date(seconds * 1000) : undefined
+  }
+
   // Com LID o número real vem em remoteJidAlt; sem ele o adapter consulta o mapeamento LID → número.
   static findPhoneJid(waMessageKey: WAMessageKey): string | undefined {
     return [waMessageKey.remoteJid, waMessageKey.remoteJidAlt].find((jid): jid is string => Boolean(jid && isPnUser(jid)))

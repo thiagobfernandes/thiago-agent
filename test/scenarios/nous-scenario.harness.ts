@@ -7,6 +7,7 @@ import { AgentAccountEnum } from '../../src/shared/agent-kit/domain/agent-accoun
 import { AgentRoleEnum } from '../../src/shared/agent-kit/domain/agent-role.enum.js'
 import { CorrelationContext } from '../../src/shared/observability/context/correlation-context.js'
 import { InboundEventService } from '../../src/modules/conversations/application/services/inbound-event.service.js'
+import { PlanRevisionInMemoryRepository } from '../../src/modules/project-management/infrastructure/persistence/plan-revision.in-memory.repository.js'
 import { ConfirmReplySentUseCase } from '../../src/modules/conversations/application/use-cases/confirm-reply-sent.use-case.js'
 import type { HandleConversationMessageDTO } from '../../src/modules/conversations/application/dtos/handle-conversation-message.dto.js'
 import { InboundEventInMemoryRepository } from '../../src/modules/conversations/infrastructure/persistence/inbound-event.in-memory.repository.js'
@@ -192,7 +193,14 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
   const agentMessages = { execute: async () => undefined, findMany: async () => [[], 0] }
   const unit = { run: <T>(work: () => Promise<T>) => rowLocks.transaction(work) }
   const board = new InMemoryProjectBoardAdapter()
-  const tracker = new ProjectTaskTrackerService(asPort(taskRepository), asPort(activityRepository), asPort(outbox), asPort(agentMessages))
+  const planRevisionRepository = new PlanRevisionInMemoryRepository()
+  const tracker = new ProjectTaskTrackerService(
+    asPort(taskRepository),
+    asPort(activityRepository),
+    asPort(outbox),
+    asPort(agentMessages),
+    planRevisionRepository,
+  )
   const jobs: { request: string }[] = []
   const createTask = { execute: async (input: { request: string }) => (jobs.push(input), { id: crypto.randomUUID() }) }
   const executions = new ProjectExecutionService(
@@ -301,10 +309,13 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
     text: string,
     jamesScript: JamesScriptType = james.reply(),
     messageId: string = crypto.randomUUID(),
-    { deliver = true }: { deliver?: boolean } = {},
+    { deliver = true, sentAt }: { deliver?: boolean; sentAt?: Date } = {},
   ) {
     script = jamesScript
-    return receive({ channel: ConversationChannelEnum.WHATSAPP, requesterId: 'owner-chat', text, eventId: messageId, ownerMessageId: messageId }, deliver)
+    return receive(
+      { channel: ConversationChannelEnum.WHATSAPP, requesterId: 'owner-chat', text, eventId: messageId, ownerMessageId: messageId, sentAt },
+      deliver,
+    )
   }
 
   // A conta de trabalho do James fica indisponível (só afeta rodadas de projeto profissional).
@@ -343,6 +354,7 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
     jamesContexts,
     sentReplies,
     restart,
+    planRevisions: () => planRevisionRepository.revisions,
     failJamesOnWorkAccount,
     plannerCalls,
     jobs,

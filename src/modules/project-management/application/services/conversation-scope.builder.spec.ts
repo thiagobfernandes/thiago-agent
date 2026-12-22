@@ -43,8 +43,14 @@ describe('buildConversationScope', () => {
   })
 
   it('should keep the pending protected project when the message names no project', () => {
-    expect(buildConversationScope('pode seguir', projects, orbita.id).project?.slug).toBe('orbita')
-    expect(buildConversationScope('no Caderno, pode seguir', projects, orbita.id).project).toBeUndefined()
+    expect(buildConversationScope('pode seguir', projects, { pendingProjectId: orbita.id }).project?.slug).toBe('orbita')
+    expect(buildConversationScope('no Caderno, pode seguir', projects, { pendingProjectId: orbita.id }).project).toBeUndefined()
+  })
+
+  it('should keep the previous round project when the message names no project, until another project is named', () => {
+    expect(buildConversationScope('dá uma resumida nesse plano', projects, { previousContextProject: 'orbita' }).project?.slug).toBe('orbita')
+    expect(buildConversationScope('e o Caderno?', projects, { previousContextProject: 'orbita' }).project).toBeUndefined()
+    expect(buildConversationScope('bom dia', projects, { previousContextProject: 'caderno' }).project).toBeUndefined()
   })
 
   it('should flag two protected projects in one message as ambiguous and show nothing', () => {

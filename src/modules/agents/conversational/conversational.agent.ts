@@ -21,6 +21,9 @@ export class ConversationalAgent extends BaseAgent<ConversationalInputType, Conv
       buildPromptSection('Histórico da conversa', buildHistoryText(conversationalInput.history)),
       ...buildProjectsSection(conversationalInput.projects),
       buildPromptSection('Plano em discussão', conversationalInput.pendingPlan ?? NO_PENDING_PLAN_PLACEHOLDER),
+      ...(conversationalInput.recentPlan
+        ? [buildPromptSection('Último plano exibido (só consulta, não é plano em discussão)', conversationalInput.recentPlan)]
+        : []),
       buildPromptSection('Nova mensagem do solicitante', conversationalInput.message),
     ])
   }

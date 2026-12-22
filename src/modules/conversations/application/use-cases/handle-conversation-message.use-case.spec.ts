@@ -58,7 +58,7 @@ function buildPersonalScope(restricted: (text: string) => boolean = () => false)
 }
 
 function buildUseCaseWithAtlas(
-  atlas: Partial<Pick<AtlasService, 'handle' | 'privateContext' | 'projectNames' | 'conversationScope'>>,
+  atlas: Partial<Pick<AtlasService, 'handle' | 'privateContext' | 'projectNames' | 'conversationScope' | 'recentPlan'>>,
   conversationDecision: ConversationDecisionType = { action: ConversationActionEnum.REPLY, reply: 'oi' },
 ) {
   const built = buildUseCase(conversationDecision, buildConversation())
@@ -233,6 +233,7 @@ describe('HandleConversationMessageUseCase', () => {
       ),
       privateContext: vi.fn(async () => (text: string) => /orbita/i.test(text)),
       projectNames: vi.fn(async () => ['orbita: Orbita (ORB)']),
+      recentPlan: vi.fn(async () => undefined),
       conversationScope: vi.fn(async () => ({
         project: { slug: 'orbita', name: 'Orbita', professional: true },
         ambiguous: false,
@@ -260,7 +261,10 @@ describe('HandleConversationMessageUseCase', () => {
       REQUESTER_ID,
       expect.objectContaining({ routed: ProjectIntentEnum.PLAN, projectSlug: 'nous' }),
     )
-    expect(atlas.conversationScope).toHaveBeenCalledWith('Não é para a orbita, é para você mesmo James', undefined)
+    expect(atlas.conversationScope).toHaveBeenCalledWith('Não é para a orbita, é para você mesmo James', {
+      pendingProjectId: undefined,
+      previousContextProject: undefined,
+    })
     expect(atlas.projectNames).toHaveBeenCalledWith(expect.objectContaining({ project: expect.objectContaining({ slug: 'orbita' }) }))
     expect(conversationReplyDTO.reply).toContain('NOUS-001')
   })
@@ -283,6 +287,7 @@ describe('HandleConversationMessageUseCase', () => {
       ),
       privateContext: vi.fn(async () => () => false),
       projectNames: vi.fn(async () => ['Orbita (KRO)']),
+      recentPlan: vi.fn(async () => undefined),
       conversationScope: vi.fn(async () => buildPersonalScope()),
     }
     const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas, {
@@ -322,6 +327,7 @@ describe('HandleConversationMessageUseCase', () => {
       handle: vi.fn(async () => undefined),
       privateContext: vi.fn(async () => () => false),
       projectNames: vi.fn(async () => []),
+      recentPlan: vi.fn(async () => undefined),
       conversationScope: vi.fn(async () => buildPersonalScope()),
     }
     const { handleConversationMessageUseCase } = buildUseCaseWithAtlas(atlas, {
@@ -340,6 +346,7 @@ describe('HandleConversationMessageUseCase', () => {
       handle: vi.fn(async () => undefined),
       privateContext: vi.fn(async () => (text: string) => /health/i.test(text)),
       projectNames: vi.fn(async () => []),
+      recentPlan: vi.fn(async () => undefined),
       conversationScope: vi.fn(async () => buildPersonalScope((text) => /health/i.test(text))),
     }
     const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas)
@@ -357,6 +364,7 @@ describe('HandleConversationMessageUseCase', () => {
       handle: vi.fn(async () => undefined),
       privateContext: vi.fn(async () => () => true),
       projectNames: vi.fn(async () => []),
+      recentPlan: vi.fn(async () => undefined),
       conversationScope: vi.fn(async () => ({ project: { slug: 'orbita', name: 'Orbita', professional: true }, ambiguous: false, isVisible: () => true })),
     }
     const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas)
@@ -377,6 +385,7 @@ describe('HandleConversationMessageUseCase', () => {
       handle: vi.fn(async () => undefined),
       privateContext: vi.fn(async () => () => true),
       projectNames: vi.fn(async () => []),
+      recentPlan: vi.fn(async () => undefined),
       conversationScope: vi.fn(async () => ({ project: { slug: 'orbita', name: 'Orbita', professional: true }, ambiguous: false, isVisible: () => true })),
     }
     const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas)

@@ -5,6 +5,7 @@ import { ConversationMessageEntity } from '../../../conversations/domain/entitie
 import { ConversationOrmEntity } from '../../../conversations/infrastructure/persistence/conversation.orm-entity.js'
 import { InboundEventInMemoryRepository } from '../../../conversations/infrastructure/persistence/inbound-event.in-memory.repository.js'
 import { InboundEventService } from '../../../conversations/application/services/inbound-event.service.js'
+import { PlanRevisionInMemoryRepository } from '../../infrastructure/persistence/plan-revision.in-memory.repository.js'
 import { createHmac } from 'node:crypto'
 import { AgentAccountEnum } from '../../../../shared/agent-kit/domain/agent-account.enum.js'
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
@@ -124,7 +125,8 @@ function setup() {
   }
   const outbox = { enqueue: vi.fn() }
   const messages = { execute: vi.fn(), findMany: vi.fn() }
-  const tracker = new ProjectTaskTrackerService(mock(tasks), mock(activities), mock(outbox), mock(messages))
+  const planRevisions = new PlanRevisionInMemoryRepository()
+  const tracker = new ProjectTaskTrackerService(mock(tasks), mock(activities), mock(outbox), mock(messages), planRevisions)
   const create = { execute: vi.fn(async () => ({ id: crypto.randomUUID() })) }
   const requeue = { execute: vi.fn() }
   const executions = new ProjectExecutionService(mock(unit), mock(projects), mock(tasks), tracker, mock(create), board, undefined, undefined, mock(requeue))

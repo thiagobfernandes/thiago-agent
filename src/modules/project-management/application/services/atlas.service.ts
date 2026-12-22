@@ -17,8 +17,10 @@ import { ProjectIntentEnum, ProjectManagerAgent, ProjectManagerModeEnum as Mode 
 import type { BoardCardType } from '../../domain/types/project-board.type.js'
 import type { ProjectEntity } from '../../domain/entities/project.entity.js'
 import type { ProjectTaskEntity } from '../../domain/entities/project-task.entity.js'
+import { PlanRevisionReasonEnum } from '../../domain/enums/plan-revision-reason.enum.js'
 import { ProjectCategoryEnum } from '../../domain/enums/project-category.enum.js'
 import { ProjectTaskStatusEnum as Status } from '../../domain/enums/project-task-status.enum.js'
+import type { PlanRevisionType } from '../../domain/types/plan-revision.type.js'
 import { TaskActivityTypeEnum } from '../../domain/enums/task-activity-type.enum.js'
 import { ProjectBoardPort } from '../../domain/ports/project-board.port.js'
 import { ProjectRepositoryPort } from '../../domain/ports/project.repository.port.js'
@@ -27,7 +29,7 @@ import { TaskActivityRepositoryPort } from '../../domain/ports/task-activity.rep
 import { ProjectManagementEnvironmentSchema } from '../../infrastructure/project-management-environment.schema.js'
 import { ProjectExecutionService } from './project-execution.service.js'
 import { buildPlan, describeOperationForOwner, describeTask, describeTaskForOwner, validatePlan } from './project-plan.builder.js'
-import { buildConversationScope, type ConversationScopeType } from './conversation-scope.builder.js'
+import { buildConversationScope, type ConversationFocusType, type ConversationScopeType } from './conversation-scope.builder.js'
 import { findMentionedProjects, toProjectSnapshot, toTaskSnapshots } from './project-snapshot.builder.js'
 import { ProjectTaskTrackerService } from './project-task-tracker.service.js'
 import { kanbanReport } from './kanban-report.builder.js'
@@ -47,6 +49,8 @@ export type AtlasTurn = {
   // Antes do James: só comandos objetivos (código, aprovação, cancelamento, "Atlas …"). Texto livre fica com ele.
   commandsOnly?: boolean
   previous?: string[]
+  // Quando a mensagem foi enviada no canal: aprovação anterior à revisão exibida não vale para ela (C22).
+  sentAt?: Date
   change: (pending?: PendingPlan) => void
 }
 
@@ -127,8 +131,33 @@ export class AtlasService implements OnModuleInit {
     )
   }
 
-  async conversationScope(text: string, pendingProjectId?: string): Promise<ConversationScopeType> {
-    return buildConversationScope(text, await this.resolver.knownProjects(), pendingProjectId)
+  // Último plano exibido a este solicitante, mesmo depois de aprovado ou fechado o planejamento (C15). Só o que o
+  // escopo da rodada pode ver.
+  async recentPlan(requesterId: string, scope?: ConversationScopeType): Promise<string | undefined> {
+    if (!this.enabled) return undefined
+    const [planRevision] = await this.tracker.findRecentPlanRevisions(requesterId)
+    if (!planRevision || (scope && !scope.isVisible(planRevision.planText, scope.project?.slug))) return undefined
+    const root = await this.tasks.findOneById(planRevision.demandId).catch(() => undefined)
+    return buildRecentPlanText(planRevision, root)
+  }
+
+  async conversationScope(text: string, focus: ConversationFocusType = {}): Promise<ConversationScopeType> {
+    return buildConversationScope(text, await this.resolver.knownProjects(), focus)
+  }
+
+  private async isAwaitingApproval(rootId: string): Promise<boolean> {
+    return (await this.tasks.findOneById(rootId)).status === Status.AWAITING_APPROVAL
+  }
+
+  // Demandas deste solicitante esperando aprovação, pela última revisão exibida de cada uma.
+  private async findAwaitingPlans(requesterId: string): Promise<AwaitingPlanType[]> {
+    const planRevisions = await this.tracker.findRecentPlanRevisions(requesterId)
+    const demandIds = [...new Set(planRevisions.map((planRevision) => planRevision.demandId))]
+    const roots = await Promise.all(demandIds.map((demandId) => this.tasks.findOneById(demandId).catch(() => undefined)))
+    const projects = await this.projects.findAllActive()
+    return roots
+      .filter((root): root is ProjectTaskEntity => root?.status === Status.AWAITING_APPROVAL)
+      .map((root) => ({ code: root.code, projectName: projects.find((project) => project.id === root.projectId)?.name ?? root.code }))
   }
 
   async privateContext() {
@@ -248,6 +277,10 @@ export class AtlasService implements OnModuleInit {
     if (resumeCode && !directCode) return this.resume(resumeCode)
     if (cancelCodes.length) return this.cancelDemands(cancelCodes)
     if (shortcut && !pending.code) return 'Ainda falta definir o plano. Nenhuma execução foi liberada.'
+    if (shortcut) {
+      const awaitingPlans = await this.findAwaitingPlans(requesterId)
+      if (awaitingPlans.length > 1) return buildChooseAwaitingPlanReply(awaitingPlans)
+    }
     const code = directCode ?? (shortcut ? pending.code : undefined)
     if (!explicit && !routed && !code && !historyCode && !pending && !turn?.development) return
     const cancel = Boolean(pending) && cancelPlan.test(request)
@@ -344,8 +377,9 @@ export class AtlasService implements OnModuleInit {
           return 'Cartão fora do Backlog autorizado. Nenhuma execução liberada.'
       }
       if (shortcut && (root.id !== pending.rootId || project.id !== pending.projectId)) return 'O plano em discussão mudou. Confira o código antes de aprovar.'
-      const result = await this.executions.approve(root, requesterId, directCode)
-      if (pending?.rootId === root.id) turn?.change()
+      const result = await this.executions.approve(root, requesterId, directCode, { eventId: ownerMessageId, sentAt: turn?.sentAt })
+      // Aprovação recusada (versão mudou, código exigido...) deixa o plano pendente como estava.
+      if (pending?.rootId === root.id && !(await this.isAwaitingApproval(root.id))) turn?.change()
       return result
     }
     if (!plan && !resume && statusQuery.test(request) && !/trello/i.test(request)) return this.report(project, request)
@@ -540,7 +574,20 @@ export class AtlasService implements OnModuleInit {
         await this.tasks.save(task)
         await this.tracker.recordActivity(task, TaskActivityTypeEnum.CREATED, 'project_manager', 'Plano aguardando aprovação')
       }
+      const revisionBase = {
+        demandId: demand[0].id,
+        projectId: project.id,
+        requesterId,
+        author: AgentRoleEnum.PROJECT_MANAGER,
+        operation: record.category,
+        repositories: record.auditRepositories?.length ? record.auditRepositories : project.repositories,
+        acceptanceCriteria: demand.flatMap((task) => task.acceptanceCriteria),
+        supersedesDemandId: replaces,
+        shownAt: new Date(),
+      }
       if (reuse && !record.specific) {
+        const legacyPlanText = redactSecretText(demand.map((task) => describeTaskForOwner(task, demand)).join('\n\n'))
+        await this.tracker.recordPlanRevision({ ...revisionBase, reason: PlanRevisionReasonEnum.LEGACY_APPROVAL, planText: legacyPlanText })
         const result = await this.executions.approve(demand[0], requesterId)
         turn?.change()
         return result
@@ -556,6 +603,7 @@ export class AtlasService implements OnModuleInit {
           buildApprovalHint(demand[0].code, Boolean(turn) && !record.specific),
         ].join('\n\n'),
       )
+      await this.tracker.recordPlanRevision({ ...revisionBase, reason: buildRevisionReason(card, replaces), planText: reply })
       if (ownerDeliveryKey) {
         await this.outbox.enqueue({ target: 'owner', operation: 'message', idempotencyKey: ownerDeliveryKey, payload: { text: reply } })
         return (
@@ -624,6 +672,24 @@ export class AtlasService implements OnModuleInit {
     ]
     return redactSecretText(summary.join('\n')).slice(0, 3500)
   }
+}
+
+type AwaitingPlanType = { code: string; projectName: string }
+
+function buildChooseAwaitingPlanReply(awaitingPlans: AwaitingPlanType[]): string {
+  const options = awaitingPlans.map((awaitingPlan) => awaitingPlan.code + ' (' + awaitingPlan.projectName + ')').join(', ')
+  return 'Tem mais de um plano esperando aprovação: ' + options + '. Qual deles? Me manda “aprovo” e o código. Nada foi aprovado ainda.'
+}
+
+function buildRevisionReason(card: unknown, replaces?: string): PlanRevisionReasonEnum {
+  if (card) return PlanRevisionReasonEnum.CARD_IMPORT
+  return replaces ? PlanRevisionReasonEnum.OWNER_COMPLEMENT : PlanRevisionReasonEnum.NEW_REQUEST
+}
+
+function buildRecentPlanText(planRevision: PlanRevisionType, root?: ProjectTaskEntity): string {
+  const state = 'estado ' + (root?.status ?? 'desconhecido')
+  const approval = planRevision.approvedAt ? 'aprovada' : 'não aprovada'
+  return [(root?.code ?? 'Demanda') + ' · revisão ' + planRevision.revision + ' · ' + approval + ' · ' + state, planRevision.planText].join('\n')
 }
 
 function buildUnclearOperationReply(projectName: string): string {
