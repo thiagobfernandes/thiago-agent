@@ -44,7 +44,13 @@ export type {
 } from './conversational/conversational.types.js'
 export type { SpecialistInputType } from './specialist-input.type.js'
 export type { ExecutionPlanType, SupervisorInputType } from './supervisor/supervisor.types.js'
-export type { DeveloperAttachmentType, DeveloperInputType, DeveloperMessageType, DeveloperReportType } from './developer/developer.types.js'
+export type {
+  DeveloperAttachmentType,
+  DeveloperInputType,
+  DeveloperMessageType,
+  DeveloperReportType,
+  SupervisorReadingType,
+} from './developer/developer.types.js'
 export type { ReviewerInputType, ReviewIssueType, ReviewVerdictType } from './reviewer/reviewer.types.js'
 export type { DocumentationInputType, DocumentationReportType } from './documentation/documentation.types.js'
 export type { FinalizerInputType } from './finalizer/finalizer.types.js'

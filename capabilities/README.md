@@ -10,7 +10,8 @@ Roteiros especializados que os agentes da plataforma abrem **só quando precisam
 | `knowledge/` | Textos curtos que o agente usa em toda execução | Sempre |
 | `capabilities/skills/` | Métodos que só algumas tarefas pedem | Sob demanda |
 | `library/` | Fontes que os especialistas pesquisam | Sob demanda |
-| `.claude/skills/` | Roteiros locais do projeto. Em tarefas de código, o Supervisor indica o caminho do SKILL.md no passo técnico | Developer e Reviewer consultam com Read os roteiros indicados para o passo |
+| `.claude/skills/` | Roteiros locais do projeto, também usados pelo Claude Code de quem desenvolve o NOUS. Em tarefas de código, o Supervisor indica o caminho do SKILL.md no passo técnico | Developer e Reviewer consultam com Read os roteiros indicados para o passo; o runtime não os carrega como skill |
+| `.agents/skills/` | Skills oficiais do NestJS (`npx @nestjs/skills add --agent all`) para os agentes de código locais (Codex e outros) de quem desenvolve | Nunca: os agentes da plataforma não as enxergam |
 
 A associação entre agente e skill fica na definição, ao lado das ferramentas e dos MCPs, para que tudo o que um agente pode fazer seja lido num lugar só.
 

@@ -5,10 +5,11 @@ import type {
   DemandCostType,
   JobCostType,
   ReportWindowType,
+  SkillUsageType,
   TrafficTotalsType,
   TurnLimitType,
 } from './demand-cost-report.type.js'
-import { AGENTS_SQL, JOB_DURATION_SQL, JOBS_SQL, OWNER_MESSAGES_SQL, TOTALS_SQL, TURN_LIMIT_SQL } from './demand-cost-report.sql.js'
+import { AGENTS_SQL, JOB_DURATION_SQL, JOBS_SQL, OWNER_MESSAGES_SQL, SKILLS_SQL, TOTALS_SQL, TURN_LIMIT_SQL } from './demand-cost-report.sql.js'
 
 export type ReportQueryableType = { query(sql: string, parameters: unknown[]): Promise<Record<string, unknown>[]> }
 
@@ -28,6 +29,7 @@ export class DemandCostReport {
     const turnRows = await this.database.query(TURN_LIMIT_SQL, parameters)
     const [durationRow] = await this.database.query(JOB_DURATION_SQL, parameters)
     const [messageRow] = await this.database.query(OWNER_MESSAGES_SQL, parameters)
+    const skillRows = await this.database.query(SKILLS_SQL, parameters)
     const conversation = mapTotals(totalRows.find((row) => row.conversational === true))
     const technical = mapTotals(totalRows.find((row) => row.conversational === false))
     const jobs = jobRows.map(mapJob)
@@ -41,6 +43,7 @@ export class DemandCostReport {
       jobs,
       agents: agentRows.map(mapAgent),
       turnLimits: turnRows.map(mapTurnLimit),
+      skills: skillRows.map(mapSkillUsage),
     }
   }
 }
@@ -180,6 +183,15 @@ function mapTurnLimit(row: Record<string, unknown>): TurnLimitType {
     overLimit: toNumber(row.over_limit) ?? 0,
     maxTurnsObserved: toNumber(row.max_turns_observed) ?? 0,
     turnsP90: toNumber(row.turns_p90),
+  }
+}
+
+function mapSkillUsage(row: Record<string, unknown>): SkillUsageType {
+  return {
+    agentId: toText(row.agent_id) ?? '',
+    skillName: toText(row.skill_name) ?? '',
+    executionsOpening: toNumber(row.executions_opening) ?? 0,
+    executions: toNumber(row.executions) ?? 0,
   }
 }
 

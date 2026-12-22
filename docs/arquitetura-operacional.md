@@ -110,6 +110,11 @@ A [migração 2026122100000](../src/modules/project-management/infrastructure/pe
   - Tarefa sem complexidade no plano fica no padrão conservador da operação (desenvolvimento = alta).
   - `AGENT_MODEL_POLICY=principal` desliga a política.
   - Cada execução grava em `agent_executions.metadata` a decisão (`modelDecision`: política, complexidade, motivo) e, se cair no Codex, o motivo (`fallbackReason`).
+- **Contexto fixo e leituras repetidas** ([RM-022](nous/decisoes.md#rm-022)):
+  - `agent-context.footprint.spec.ts` mede o system prompt mais o conhecimento de cada agente e falha se algum passar do teto (medido em 22/12/2026, mais 10%). A conversa curta (James, resumidor, Atlas respondendo) não carrega o planejamento do Atlas.
+  - O Supervisor devolve `readings` (caminho, linhas e um fato verificável do que leu). O workflow grava o hash desses arquivos com o plano (`WorkspaceSnapshotPort`, fora de segredos e do workspace) e, antes de cada rodada, marca para o Developer o que mudou, o que não mudou e o que não foi conferido.
+  - No Codex, `RunCommand` diz o resultado pelo código de saída e marca como "NÃO verificado" o comando interrompido por tempo ou por excesso de saída. A saída longa mantém o começo e o fim, com o total omitido. No Claude, o próprio Claude Code corta a saída do Bash e informa o código de saída.
+  - O relatório de custo mostra quais skills cada agente abriu de fato (`skills`).
 - **`maxTurns`**: `npm run agents:check-max-turns` confere o SDK instalado contra uma API falsa local, sem custo. O limite é respeitado e, no corte, `num_turns` vem como limite + 1. Cada execução grava o `maxTurns` com que rodou, e o relatório compara (`turnLimits`).
 
 ## Validação e pendências em 21/12/2026

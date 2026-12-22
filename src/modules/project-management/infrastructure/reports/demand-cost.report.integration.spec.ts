@@ -132,6 +132,10 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('DemandCostReport (Postgres)', (
     await insertExecution({ taskId: ids.jobOne, agentId: 'supervisor', role: 'supervisor', costUsd: 0.1, minute: 2, maxTurns: 15, turns: 16 })
     await insertExecution({ taskId: ids.jobOne, agentId: 'developer', role: 'developer', costUsd: 0.5, minute: 5 })
     const firstReview = await insertExecution({ taskId: ids.jobOne, agentId: 'reviewer', role: 'reviewer', costUsd: 0.2, minute: 10 })
+    await dataSource.query(
+      `INSERT INTO ${schema}.agent_execution_events (id, execution_id, event_type, message, metadata) VALUES ($1,$2,'TOOL_REQUESTED','x',$3), ($4,$2,'TOOL_REQUESTED','x',$3)`,
+      [crypto.randomUUID(), firstReview, { toolName: 'Skill', skillName: 'owasp-security' }, crypto.randomUUID()],
+    )
     await insertEvents(firstReview, 'API_RETRY', 2)
     await insertEvents(firstReview, 'TOOL_REQUESTED', 4)
     await insertExecution({ taskId: ids.jobOne, agentId: 'developer', role: 'developer', costUsd: 0.3, minute: 15, cacheRead: 90_000 })
@@ -250,6 +254,12 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('DemandCostReport (Postgres)', (
       expect.objectContaining({ maxTurns: 20, executions: 1, overLimit: 1, maxTurnsObserved: 35 }),
       expect.objectContaining({ maxTurns: 30 }),
     ])
+  })
+
+  it('shows which on-demand skills each agent really opened (RM-022)', async () => {
+    const { skills, jobs } = await report.build({ from, to })
+    expect(skills).toEqual([{ agentId: 'reviewer', skillName: 'owasp-security', executionsOpening: 1, executions: 2 }])
+    expect(jobs.find((jobCost) => jobCost.jobId === ids.jobOne)?.knownCostUsd).toBeCloseTo(1.26, 6)
   })
 
   it('adds a new review round to the cost exactly once', async () => {

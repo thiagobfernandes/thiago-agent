@@ -36,3 +36,23 @@ describe('DeveloperAgent task routing', () => {
     expect(development.allowedTools).toContain('Write')
   })
 })
+
+describe('DeveloperAgent prompt', () => {
+  it('lists the Supervisor readings with location and whether they changed since the plan', async () => {
+    const run = vi.fn(async (_definition: unknown, _input: { prompt: string }) => ({ output: { summary: 'ok', changedFiles: [] } }))
+    await new DeveloperAgent({ run } as unknown as AgentRuntimePort).execute({
+      request: 'pedido aprovado',
+      executionPlan: { track: ExecutionTrackEnum.DEVELOPMENT, steps: [], summary: '', acceptanceCriteria: [], affectedPaths: [], blockingQuestions: [] },
+      reviewIssues: [],
+      supervisorReadings: [
+        { path: 'src/a.ts', lines: '10-20', finding: 'getHealth devolve 200', changedSincePlan: false },
+        { path: 'src/b.ts', finding: 'rota registrada', changedSincePlan: true },
+        { path: 'src/c.ts', finding: 'sem conferência' },
+      ],
+    })
+    const { prompt } = run.mock.calls[0][1]
+    expect(prompt).toContain('src/a.ts:10-20 (sem mudança desde o plano): getHealth devolve 200')
+    expect(prompt).toContain('src/b.ts (MUDOU desde o plano, releia): rota registrada')
+    expect(prompt).toContain('src/c.ts (mudança não conferida): sem conferência')
+  })
+})

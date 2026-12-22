@@ -20,11 +20,14 @@ import {
   SupervisorAgent,
 } from '../../../agents/index.js'
 import type { DocumentationReportType, ReviewIssueType } from '../../../agents/index.js'
+import { WorkspaceSnapshotPort } from '../../domain/ports/workspace-snapshot.port.js'
 import { TaskExecutionState, TaskExecutionStateType } from './task-execution.state.js'
 
 export const UNTRACKED_DEVELOPMENT = 'O desenvolvimento precisa de um plano aprovado e de um cartão confirmado no Trello.'
 export const MAX_REVIEW_ROUNDS = 3
 export const MAX_TECHNICAL_QUESTION_ROUNDS = 2
+
+type TaskExecutionNodeType = (state: TaskExecutionStateType) => Promise<Partial<TaskExecutionStateType>>
 
 export enum TaskExecutionNodeEnum {
   SUPERVISOR = 'supervisor',
@@ -45,6 +48,7 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
     private readonly finalizerAgent: FinalizerAgent,
     private readonly learningPathArchitectAgent: LearningPathArchitectAgent,
     private readonly journal?: WorkflowJournal,
+    private readonly workspaceSnapshot?: WorkspaceSnapshotPort,
   ) {
     super()
   }
@@ -118,8 +122,8 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
 
   protected buildGraph(): CompiledWorkflowGraphType<TaskExecutionStateType> {
     return new StateGraph(TaskExecutionState)
-      .addNode(TaskExecutionNodeEnum.SUPERVISOR, this.durable(TaskExecutionNodeEnum.SUPERVISOR, this.buildSupervisorNode()))
-      .addNode(TaskExecutionNodeEnum.DEVELOPER, this.durable(TaskExecutionNodeEnum.DEVELOPER, this.buildDeveloperNode()))
+      .addNode(TaskExecutionNodeEnum.SUPERVISOR, this.durable(TaskExecutionNodeEnum.SUPERVISOR, this.withReadingSnapshot(this.buildSupervisorNode())))
+      .addNode(TaskExecutionNodeEnum.DEVELOPER, this.durable(TaskExecutionNodeEnum.DEVELOPER, this.withCheckedReadings(this.buildDeveloperNode())))
       .addNode(TaskExecutionNodeEnum.REVIEWER, this.durable(TaskExecutionNodeEnum.REVIEWER, this.buildReviewerNode()))
       .addNode(TaskExecutionNodeEnum.DOCUMENTATION, this.durable(TaskExecutionNodeEnum.DOCUMENTATION, this.buildDocumentationNode()))
       .addNode(TaskExecutionNodeEnum.FINALIZER, this.durable(TaskExecutionNodeEnum.FINALIZER, this.buildFinalizerNode()))
@@ -148,6 +152,30 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
       .addEdge(TaskExecutionNodeEnum.FINALIZER, END)
       .addEdge(TaskExecutionNodeEnum.LEARNING_PATH_ARCHITECT, END)
       .compile()
+  }
+
+  // O Supervisor já leu os arquivos do plano. O hash deles vai junto com o plano para o Developer saber o que mudou.
+  private withReadingSnapshot(node: TaskExecutionNodeType): TaskExecutionNodeType {
+    return async (state) => {
+      const update = await node(state)
+      const readingPaths = update.executionPlan?.readings?.map((reading) => reading.path) ?? []
+      if (!readingPaths.length || !this.workspaceSnapshot || !state.workspacePath) return update
+      return { ...update, readingSnapshot: await this.workspaceSnapshot.fingerprint(state.workspacePath, readingPaths) }
+    }
+  }
+
+  private withCheckedReadings(node: TaskExecutionNodeType): TaskExecutionNodeType {
+    return async (state) => node({ ...state, supervisorReadings: await this.checkReadings(state) })
+  }
+
+  private async checkReadings(state: TaskExecutionStateType) {
+    const readings = state.executionPlan?.readings ?? []
+    if (!readings.length || !this.workspaceSnapshot || !state.workspacePath || !state.readingSnapshot) return readings
+    const current = await this.workspaceSnapshot.fingerprint(
+      state.workspacePath,
+      readings.map((reading) => reading.path),
+    )
+    return readings.map((reading) => ({ ...reading, changedSincePlan: isReadingChanged(state.readingSnapshot, current, reading.path) }))
   }
 
   private buildSupervisorNode() {
@@ -193,6 +221,7 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
         request: state.request,
         executionPlan: requireStateField(state.executionPlan, 'executionPlan'),
         reviewIssues: state.reviewVerdict?.issues ?? [],
+        supervisorReadings: state.supervisorReadings,
       }),
       mapOutput: (result, state) => ({
         developerReport: result.output,
@@ -350,4 +379,11 @@ function buildDocumentationSummary(documentationReport: DocumentationReportType 
     'Decisões técnicas para você decidir se registra:',
     ...decisionProposals.map((decisionProposal) => '- ' + decisionProposal),
   ].join('\n')
+}
+
+// Sem hash no plano ou agora (arquivo novo, apagado, protegido): não dá para afirmar que está igual.
+function isReadingChanged(snapshot: Record<string, string> | undefined, current: Record<string, string>, readingPath: string): boolean | undefined {
+  const before = snapshot?.[readingPath]
+  if (!before) return undefined
+  return before !== current[readingPath]
 }

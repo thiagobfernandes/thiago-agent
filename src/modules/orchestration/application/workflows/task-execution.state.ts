@@ -1,6 +1,13 @@
 import { Annotation } from '@langchain/langgraph'
 import { AgentAccountEnum } from '../../../../shared/agent-kit/domain/agent-account.enum.js'
-import type { DeveloperReportType, DocumentationReportType, ExecutionPlanType, LearningRoadmapReportType, ReviewVerdictType } from '../../../agents/index.js'
+import type {
+  DeveloperReportType,
+  DocumentationReportType,
+  ExecutionPlanType,
+  LearningRoadmapReportType,
+  ReviewVerdictType,
+  SupervisorReadingType,
+} from '../../../agents/index.js'
 
 export const TaskExecutionState = Annotation.Root({
   taskId: Annotation<string>(),
@@ -10,6 +17,10 @@ export const TaskExecutionState = Annotation.Root({
   workspacePath: Annotation<string>(),
   account: Annotation<AgentAccountEnum>(),
   executionPlan: Annotation<ExecutionPlanType | undefined>(),
+  // Hash dos arquivos que o Supervisor leu, gravado junto com o plano (inclusive no diário da retomada).
+  readingSnapshot: Annotation<Record<string, string> | undefined>(),
+  // Leituras conferidas logo antes de cada rodada do Developer; não é devolvido ao estado.
+  supervisorReadings: Annotation<SupervisorReadingType[] | undefined>(),
   developerReport: Annotation<DeveloperReportType | undefined>(),
   reviewVerdict: Annotation<ReviewVerdictType | undefined>(),
   questionRounds: Annotation<number>({ reducer: (_current, next) => next, default: () => 0 }),

@@ -6,13 +6,20 @@ import { AgentAccountEnum } from '../../../../shared/agent-kit/domain/agent-acco
 import { ExecutionTrackEnum } from '../../../agents/index.js'
 import type { DeveloperAgent, DocumentationAgent, FinalizerAgent, LearningPathArchitectAgent, ReviewerAgent, SupervisorAgent } from '../../../agents/index.js'
 import { TaskExecutionOutputDTO } from '../dtos/task-execution-output.dto.js'
+import type { WorkspaceSnapshotPort } from '../../domain/ports/workspace-snapshot.port.js'
 import { TaskExecutionWorkflow } from './task-execution.workflow.js'
 
 function buildResult<Output>(output: Output, costUsd: number) {
   return { output, executionId: 'execution-id', sessionId: 'session-id', costUsd, turns: 1, durationMs: 10 }
 }
 
-function buildFakeAgents(blockingQuestions: string[] = [], track = ExecutionTrackEnum.DEVELOPMENT, changedFiles = ['src/a.ts'], journal?: WorkflowJournal) {
+function buildFakeAgents(
+  blockingQuestions: string[] = [],
+  track = ExecutionTrackEnum.DEVELOPMENT,
+  changedFiles = ['src/a.ts'],
+  journal?: WorkflowJournal,
+  workspaceSnapshot?: WorkspaceSnapshotPort,
+) {
   const callOrder: string[] = []
   const fakeAgent = <Output>(name: string, output: Output, costUsd: number) => ({
     execute: vi.fn(async () => {
@@ -38,6 +45,7 @@ function buildFakeAgents(blockingQuestions: string[] = [], track = ExecutionTrac
     finalizer as unknown as FinalizerAgent,
     learningPathArchitect as unknown as LearningPathArchitectAgent,
     journal,
+    workspaceSnapshot,
   )
   return { workflow, callOrder, supervisor, developer, reviewer, documentation, finalizer, learningPathArchitect }
 }
@@ -63,6 +71,39 @@ describe('TaskExecutionWorkflow', () => {
     expect(callOrder).toEqual(['supervisor', 'developer', 'reviewer', 'documentation', 'finalizer'])
     expect(finalState.finalMessage).toBe('Pronto, alterei src/a.ts.')
     expect(finalState.totalCostUsd).toBeCloseTo(0.47)
+  })
+
+  it('hands the Supervisor readings to the Developer marking what changed since the plan (RM-022)', async () => {
+    const fingerprint = vi
+      .fn()
+      .mockResolvedValueOnce({ 'src/a.ts': 'hash-a', 'src/b.ts': 'hash-b' })
+      .mockResolvedValueOnce({ 'src/a.ts': 'hash-a', 'src/b.ts': 'hash-b2' })
+    const { workflow, supervisor, developer } = buildFakeAgents(undefined, undefined, undefined, undefined, { fingerprint })
+    const readings = [
+      { path: 'src/a.ts', lines: '10-20', finding: 'getHealth devolve 200' },
+      { path: 'src/b.ts', finding: 'rota registrada no módulo' },
+      { path: 'src/novo.ts', finding: 'ainda não existe' },
+    ]
+    supervisor.execute.mockResolvedValueOnce(
+      buildResult(
+        { track: ExecutionTrackEnum.DEVELOPMENT, summary: 'plano', steps: [], acceptanceCriteria: [], affectedPaths: [], blockingQuestions: [], readings },
+        0.1,
+      ),
+    )
+
+    await workflow.run(workflowInput, 'thread-task')
+
+    expect(fingerprint).toHaveBeenNthCalledWith(1, '/tmp/workspace', ['src/a.ts', 'src/b.ts', 'src/novo.ts'])
+    expect(developer.execute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        supervisorReadings: [
+          { ...readings[0], changedSincePlan: false },
+          { ...readings[1], changedSincePlan: true },
+          { ...readings[2], changedSincePlan: undefined },
+        ],
+      }),
+      expect.anything(),
+    )
   })
 
   it('passes the technical decision proposals of the documentation to the finalizer as a question, without registering anything', async () => {

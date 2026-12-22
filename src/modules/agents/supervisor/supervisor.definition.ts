@@ -14,6 +14,8 @@ const ExecutionPlanSchema = z.object({
   steps: z.array(z.object({ title: z.string(), detail: z.string(), projectGuides: z.array(ProjectGuidePathSchema).optional() })),
   acceptanceCriteria: z.array(z.string()),
   affectedPaths: z.array(z.string()),
+  // Síntese verificável do que já foi lido, para o Developer não reler o repositório só para reconfirmar.
+  readings: z.array(z.object({ path: z.string(), lines: z.string().optional(), finding: z.string() })).optional(),
   blockingQuestions: z.array(z.string()),
 })
 
@@ -32,6 +34,7 @@ export const SupervisorDefinition = defineAgent({
     'Neste projeto, para criar ou alterar um agente, confira .claude/skills/new-agent/SKILL.md e .claude/rules/06-agents-and-workflows.md. Para workflows, confira new-workflow e a mesma regra. Para módulos ou casos de uso, procure new-module ou new-use-case. Em outro workspace confirme o que existe lá.',
     'Leia só o necessário para planejar: os arquivos que serão alterados e as regras que se aplicam a eles. Não percorra o repositório inteiro; o Developer lê o resto ao implementar.',
     'O plano deve ter passos objetivos e ordenados, critérios de aceite verificáveis e os caminhos de arquivos que devem ser criados ou alterados.',
+    'Em readings, registre o que você leu e o Developer vai precisar: caminho relativo, linhas (ex.: 10-42) e um fato verificável (função, assinatura, regra, onde algo é chamado). Sem trechos de código, sem segredos e só arquivos que você leu de fato. O Developer usa isso em vez de reler, e o sistema avisa se o arquivo mudou desde o plano.',
     "O solicitante recebe no WhatsApp o 'summary' e os títulos dos passos. Escreva o 'summary' em uma a três frases simples sobre o resultado para ele, incluindo suposições. Cada 'title' é uma ação curta, de até 10 palavras, começando por verbo, sem numeração nem markdown. Caminhos de arquivo e detalhes técnicos ficam em 'detail'.",
     'Não altere arquivos e não implemente nada: sua saída é apenas o plano.',
     'A solicitação pode trazer um plano já combinado com o solicitante: siga esse plano e as decisões dele, detalhe os passos técnicos e não mude o escopo.',

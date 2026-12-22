@@ -539,3 +539,39 @@ Isso resolve C29 mesmo quando o modelo erra a leitura. O cenário que prova isso
 - **Registro:** `metadata.modelDecision` (`policy`, `complexity`, `reason`) e `metadata.fallbackReason` (`claude_quota_exhausted` quando cai no Codex, na mesma conta, com o mesmo orçamento e as mesmas permissões). Nenhum modelo reduz controle de autorização: conta, aprovação e lista profissional são checadas antes da escolha, com as duas políticas (teste).
 - **Comparação com a linha de base não feita.** Ela exige o relatório do RM-020 no banco real, por classe de tarefa e com janelas antes e depois. Os indicadores a observar são aceite na primeira revisão, defeitos, duração, falhas e custo.
 
+## RM-022
+
+**Medição do contexto fixo** (system prompt + conhecimento, em caracteres; tokens ≈ caracteres ÷ 4), em 22/12/2026:
+
+| Agente | Prompt | Conhecimento | Total | ≈ tokens |
+|---|---|---|---|---|
+| James | 8.395 | 14.632 | 23.027 | 5,8 mil |
+| Resumidor | 694 | 7.365 | 8.059 | 2,0 mil |
+| Supervisor | 3.368 | 10.659 | 14.027 | 3,5 mil |
+| Developer (código) | 3.922 | 25.055 | 28.977 | 7,2 mil |
+| Developer (pesquisa) | 227 | 11.627 | 11.854 | 3,0 mil |
+| Developer (envio de texto) | 309 | 9.997 | 10.306 | 2,6 mil |
+| Reviewer | 1.091 | 27.591 | 28.682 | 7,2 mil |
+| Documentation | 890 | 10.659 | 11.549 | 2,9 mil |
+| Finalizer | 664 | 9.997 | 10.661 | 2,7 mil |
+| Learning Path Architect | 4.522 | 13.291 | 17.813 | 4,5 mil |
+| Study Guide | 2.670 | 13.291 | 15.961 | 4,0 mil |
+| Masters Advisor | 2.598 | 13.291 | 15.889 | 4,0 mil |
+| Atlas planejando | 3.971 | 27.103 | 31.074 | 7,8 mil |
+| Atlas respondendo | 1.467 | 15.066 | 16.533 | 4,1 mil |
+
+O teto de cada agente fica em `agent-context.footprint.spec.ts` (medido + ~10%). Para subir um teto, registre o motivo aqui.
+
+- **O conhecimento de planejamento do Atlas não virou skill.** O Atlas planejando roda sem ferramentas e com `maxTurns: 2`, e todo planejamento usa esse conteúdo. Abrir skill exigiria a ferramenta `Skill` e turnos a mais, então não há economia demonstrável. O que o roadmap pede, "conversa curta não carrega planejamento completo", já valia: o Atlas respondendo, o James e o resumidor não carregam esses textos. Agora isso tem teste. **Para revisão.**
+- **Candidatos a skill, ainda sem medição:** `engineering/clean-architecture`, `solid`, `testing` e `reliability` (≈13 mil caracteres) estão sempre no Developer e no Reviewer. Mover exige o eval pago, para conferir que os critérios obrigatórios da revisão continuam cobertos.
+- **`knowledge/skills/debugging` ficou.** Nenhum agente o carrega (o Developer usa a skill `systematic-debugging`), mas o eval pago o usa como linha de base do "antes" (`evals/agent-capabilities.eval.ts`). Remover não economizaria nenhum token e quebraria a comparação. A referência só apareceu ao procurar antes de apagar.
+- **Leituras do Supervisor para o Developer.** O plano ganha `readings` opcional. O workflow grava o sha256 dos arquivos citados (máx. 30, até 2 MiB, só dentro do workspace com realpath e nunca de arquivo protegido) junto com o plano, inclusive no diário da retomada. Antes de cada rodada do Developer, ele confere de novo. A economia real depende do modelo seguir a instrução e precisa ser medida com o relatório (tokens do Developer antes e depois). **Para revisão.**
+- **Saída grande.** No Codex, `RunCommand` e `GitCommand` devolvem no máximo 30 mil caracteres: começo e fim, com o total omitido. A primeira linha do `RunCommand` diz o resultado pelo código de saída. Comando morto por tempo ou por excesso de saída sai como "resultado NÃO verificado", mesmo que o texto cortado diga "passed". No Claude, o Bash é do Claude Code (corte próprio, `BASH_MAX_OUTPUT_LENGTH`, que o runtime não repassa, então vale o padrão) e o código de saída aparece no resultado da ferramenta.
+- **Diretórios locais preservados e documentados** (`capabilities/README.md`):
+  - `capabilities/skills` é o runtime;
+  - `.claude/skills` é roteiro de projeto, lido com Read e usado também pelo Claude Code local;
+  - `.agents/skills` são as skills do NestJS para agentes de código locais e nunca entram nos agentes da plataforma.
+
+  Origem, licença e hash das skills do runtime continuam no `skills.lock.json` (`npm run skills:check`).
+- **Tokens e acertos antes e depois, por tipo de tarefa, não medidos.** Isso exige execuções reais. O relatório (`costs:report`) agora mostra `skills` (quantas execuções de cada agente abriram cada skill), para confirmar pelo evento de ferramenta que as skills esperadas foram abertas.
+

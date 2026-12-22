@@ -109,4 +109,13 @@ SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM t.finished
   percentile_cont(0.9) WITHIN GROUP (ORDER BY extract(epoch FROM t.finished_at - t.started_at) * 1000) AS p90_ms
 FROM jobs j JOIN tasks t ON t.id = j.task_id WHERE t.finished_at IS NOT NULL AND t.started_at IS NOT NULL`
 
+// Prova de uso das skills sob demanda: quantas execuções de cada agente abriram cada skill (evento de ferramenta Skill).
+export const SKILLS_SQL = `WITH ${EXECUTION_SAMPLE_CTE},
+agent_executions_count AS (SELECT agent_id, count(*)::int AS executions FROM execution_sample GROUP BY agent_id)
+SELECT s.agent_id, e.metadata->>'skillName' AS skill_name, count(DISTINCT s.id)::int AS executions_opening, c.executions
+FROM execution_sample s
+JOIN agent_execution_events e ON e.execution_id = s.id AND e.event_type = 'TOOL_REQUESTED' AND e.metadata->>'skillName' IS NOT NULL
+JOIN agent_executions_count c ON c.agent_id = s.agent_id
+GROUP BY s.agent_id, e.metadata->>'skillName', c.executions ORDER BY s.agent_id, skill_name`
+
 export const OWNER_MESSAGES_SQL = `SELECT count(*)::int AS messages FROM conversation_messages WHERE role = 'REQUESTER' AND created_at >= $1 AND created_at < $2`

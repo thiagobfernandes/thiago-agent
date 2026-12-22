@@ -3,10 +3,14 @@ import type { ReviewIssueType } from '../reviewer/reviewer.types.js'
 import type { ExecutionPlanType } from '../supervisor/supervisor.types.js'
 import { DeveloperDefinition } from './developer.definition.js'
 
+export type SupervisorReadingType = NonNullable<ExecutionPlanType['readings']>[number] & { changedSincePlan?: boolean }
+
 export type DeveloperInputType = {
   request: string
   executionPlan: ExecutionPlanType
   reviewIssues: ReviewIssueType[]
+  // changedSincePlan undefined = não conferido (sem workspace ou sem o serviço de conferência).
+  supervisorReadings?: SupervisorReadingType[]
 }
 export type DeveloperReportType = AgentOutputType<typeof DeveloperDefinition>
 export type DeveloperAttachmentType = NonNullable<DeveloperReportType['attachments']>[number]

@@ -4,7 +4,18 @@ import { AgentRuntimePort } from '../../../shared/agent-kit/application/ports/ag
 import { buildExecutionPlanSection, buildPrompt, buildPromptList, buildPromptSection } from '../prompt-section.builder.js'
 import { ExecutionTrackEnum } from '../supervisor/execution-track.enum.js'
 import { DeveloperDefinition, ResearchDefinition, TextDeliveryDefinition } from './developer.definition.js'
-import { DeveloperInputType, DeveloperReportType } from './developer.types.js'
+import { DeveloperInputType, DeveloperReportType, SupervisorReadingType } from './developer.types.js'
+
+function buildReadingText(supervisorReading: SupervisorReadingType): string {
+  const location = supervisorReading.lines ? `${supervisorReading.path}:${supervisorReading.lines}` : supervisorReading.path
+  return `${location} (${READING_STATUS_LABELS[String(supervisorReading.changedSincePlan)]}): ${supervisorReading.finding}`
+}
+
+const READING_STATUS_LABELS: Record<string, string> = {
+  false: 'sem mudança desde o plano',
+  true: 'MUDOU desde o plano, releia',
+  undefined: 'mudança não conferida',
+}
 
 @Injectable()
 export class DeveloperAgent extends BaseAgent<DeveloperInputType, DeveloperReportType> {
@@ -24,6 +35,7 @@ export class DeveloperAgent extends BaseAgent<DeveloperInputType, DeveloperRepor
     return buildPrompt([
       buildPromptSection('Solicitação', developerInput.request),
       buildExecutionPlanSection(developerInput.executionPlan),
+      buildPromptSection('Leituras do Supervisor', buildPromptList((developerInput.supervisorReadings ?? []).map(buildReadingText))),
       buildPromptSection(
         'Pendências da revisão anterior',
         buildPromptList(developerInput.reviewIssues.map((reviewIssue) => `${reviewIssue.file}: ${reviewIssue.detail}`)),

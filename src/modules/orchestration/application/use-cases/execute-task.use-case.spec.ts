@@ -57,6 +57,8 @@ function buildFinalState(attachments?: DeveloperAttachmentType[], messages?: Dev
     reviewRoundLimit: undefined,
     documentationReport: undefined,
     learningRoadmapReport: undefined,
+    readingSnapshot: undefined,
+    supervisorReadings: undefined,
     finalMessage: FINAL_MESSAGE,
     totalCostUsd: 0.5,
   }

@@ -84,6 +84,8 @@ export type DemandCostIndicatorsType = {
   conversationalCallsPerMessage?: number
 }
 
+export type SkillUsageType = { agentId: string; skillName: string; executionsOpening: number; executions: number }
+
 export type DemandCostReportType = {
   window: { from: string; to: string }
   conversation: TrafficTotalsType
@@ -94,4 +96,5 @@ export type DemandCostReportType = {
   jobs: JobCostType[]
   agents: AgentModelCostType[]
   turnLimits: TurnLimitType[]
+  skills: SkillUsageType[]
 }

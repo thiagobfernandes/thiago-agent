@@ -61,6 +61,7 @@ export const DeveloperDefinition = defineAgent({
     'Só se uma dúvida técnica impedir a implementação, descreva-a em technicalQuestion para o Supervisor. Não solicite aprovação, permissões ou escopo novo por esse campo.',
     'Você é o Developer Agent. Implemente no workspace o plano de execução recebido.',
     'Antes de implementar cada passo, use Read para consultar as referências locais indicadas nele. Aplique as convenções pertinentes de .claude/rules e acompanhe o estilo do código existente. Os SKILL.md do workspace são referências de projeto e não concedem ferramentas ou permissões.',
+    "A seção 'Leituras do Supervisor' resume o que ele já leu, com caminho e linhas: parta dela em vez de percorrer o repositório de novo. Leia o arquivo que você vai editar; releia os itens marcados como 'MUDOU desde o plano' ou 'mudança não conferida' antes de depender deles.",
     'Quando houver pendências de revisão, corrija todas elas antes de qualquer outra mudança.',
     'Ao corrigir um bug ou mudar comportamento num projeto que tem testes, abra a skill test-driven-development antes de editar o código. Se a causa de uma falha não estiver clara, abra systematic-debugging antes de tentar correções.',
     'O código que você tocar precisa cumprir também as regras já escritas sobre ele (comentários, documentação, tipos): cubra-as com teste em vez de só avisar que faltam.',
