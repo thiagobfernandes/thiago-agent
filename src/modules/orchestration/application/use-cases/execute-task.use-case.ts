@@ -8,6 +8,7 @@ import {
   ProjectExecutionService,
   ProjectExecutionStageEnum as Stage,
 } from '../../../project-management/index.js'
+import type { ProjectHandoffStepType } from '../../../project-management/index.js'
 import { ExecutionTrackEnum } from '../../../agents/index.js'
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
 import { Injectable, Logger } from '@nestjs/common'
@@ -28,6 +29,8 @@ import { ExecuteTaskDTO } from '../dtos/execute-task.dto.js'
 import { TaskExecutionOutputDTO } from '../dtos/task-execution-output.dto.js'
 import { MAX_REVIEW_ROUNDS, TaskExecutionWorkflow } from '../workflows/task-execution.workflow.js'
 import type { TaskExecutionStateType } from '../workflows/task-execution.state.js'
+import type { TechnicalHandoffType } from '../workflows/technical-handoff.js'
+import { HandoffStatusEnum } from '../../domain/enums/handoff-status.enum.js'
 import { buildTaskProgressText } from '../workflows/task-progress-message.builder.js'
 import { TaskFailureActionEnum } from '../../domain/enums/task-failure-action.enum.js'
 import { TaskFailureKindEnum } from '../../domain/enums/task-failure-kind.enum.js'
@@ -273,6 +276,7 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
                     : [update.executionPlan.summary, ...(update.questionRounds ? update.executionPlan.steps.map((step) => step.detail) : [])].join('\n'),
                   blockingQuestionsCount: count,
                   totalCostUsd: count ? spent : undefined,
+                  handoff: count ? undefined : buildHandoffStep(update.technicalHandoffs?.find((handoff) => handoff.status === HandoffStatusEnum.ANSWERED)),
                   details: count ? undefined : update.executionPlan.steps.map((planStep) => planStep.title + ' — ' + planStep.detail),
                 })
                 freshStep = recorded === true
@@ -289,6 +293,7 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
                     changedFilesCount,
                     changedFiles: update.developerReport.changedFiles,
                     goesToReview,
+                    handoff: buildHandoffStep(update.technicalHandoffs?.find((handoff) => handoff.id === update.pendingHandoffId)),
                   })) === true
               } else if (update.reviewVerdict) {
                 round = update.reviewRounds ?? round + 1
@@ -469,3 +474,17 @@ function extractFailureReason(error: unknown): string {
 
 // O motivo técnico fica só na task (GET /tasks/:taskId): a mensagem ao solicitante não expõe detalhes internos.
 const TASK_FAILED_TEXT = 'Poxa, deu um problema no meio do caminho e não consegui terminar o que combinamos. Quer que eu tente de novo?'
+
+// Só o evento registrado sai do workflow: pergunta, decisão, evidência e efeito. O texto passa pela máscara de segredos no registro.
+function buildHandoffStep(handoff: TechnicalHandoffType | undefined): ProjectHandoffStepType | undefined {
+  if (!handoff) return undefined
+  return {
+    id: handoff.id,
+    question: handoff.question,
+    reason: handoff.reason,
+    outcome: handoff.answer?.outcome,
+    answer: handoff.answer?.answer,
+    evidence: handoff.answer?.evidence ?? handoff.evidence,
+    effect: handoff.effect,
+  }
+}

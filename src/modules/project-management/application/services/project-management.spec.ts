@@ -1133,3 +1133,82 @@ it('blocks a queued legacy plan whose text names no operation instead of promoti
   await expect(executions.confirmCard('exec-clear')).rejects.not.toThrow('Operação legada')
   expect(clear.operation?.category).toBe('development')
 })
+
+describe('decisões técnicas publicadas e trilha interna (RM-026)', () => {
+  const question = { id: 'h-indice', question: 'B-tree ou GIN?', reason: 'duas opções', evidence: ['src/a.ts:10'], effect: 'supervisor_answers' }
+  const answer = {
+    ...question,
+    outcome: 'decision',
+    answer: 'Use B-tree: as buscas são por igualdade.',
+    evidence: ['src/a.ts:12'],
+    effect: 'developer_continues',
+  }
+
+  async function approvedTask() {
+    const context = setup()
+    await context.provision.execute(false)
+    context.project.linkSlackChannel('C-CTX')
+    await context.atlas.handle('Crie login Contexty', 'plan', 'owner', routedPlan)
+    await context.atlas.handle('aprovo CTX-001', 'approval', 'owner')
+    const [task] = [...context.rows.values()]
+    const executionTaskId = task.executionTaskIds[0]
+    await context.executions.record({ executionTaskId, stage: Stage.PLANNED })
+    context.messages.execute.mockClear()
+    context.outbox.enqueue.mockClear()
+    return { ...context, executionTaskId }
+  }
+
+  const cardComments = (outbox: ReturnType<typeof setup>['outbox']) =>
+    outbox.enqueue.mock.calls.map(([entry]) => entry).filter((entry) => entry.operation === 'card.comment')
+
+  it('H05 keeps the question internal, publishes the real decision once and keeps the trail', async () => {
+    const { executions, messages, outbox, executionTaskId } = await approvedTask()
+
+    await executions.record({ executionTaskId, stage: Stage.QUESTION, resultSummary: question.question, handoff: question })
+    await executions.record({ executionTaskId, stage: Stage.ANSWER, resultSummary: 'plano', handoff: answer })
+    await executions.record({ executionTaskId, stage: Stage.ANSWER, resultSummary: 'plano', handoff: answer })
+
+    expect(messages.execute).toHaveBeenCalledTimes(2)
+    expect(messages.execute).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ type: 'QUESTION', externalChannel: undefined, internalContent: expect.stringContaining('Evidências: src/a.ts:10') }),
+    )
+    expect(messages.execute).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        type: 'TECHNICAL_DECISION',
+        content: 'Decisão técnica: Use B-tree: as buscas são por igualdade.',
+        externalChannel: 'C-CTX',
+        internalContent: expect.stringContaining('Pergunta: B-tree ou GIN?'),
+      }),
+    )
+    expect(cardComments(outbox)).toHaveLength(1)
+    expect(cardComments(outbox)[0].payload.text).toContain('Use B-tree')
+  })
+
+  it('records two different questions of the same round as separate events', async () => {
+    const { executions, messages, executionTaskId } = await approvedTask()
+    await executions.record({ executionTaskId, stage: Stage.QUESTION, handoff: question })
+    await executions.record({ executionTaskId, stage: Stage.QUESTION, handoff: { ...question, id: 'h-nome', question: 'Qual nome da migração?' } })
+    expect(messages.execute).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps decisions of a confidential project out of the channel and the card', async () => {
+    const { executions, messages, outbox, project, executionTaskId } = await approvedTask()
+    Object.assign(project.settings, { confidential: true })
+    await executions.record({ executionTaskId, stage: Stage.ANSWER, handoff: answer })
+    expect(messages.execute).toHaveBeenCalledWith(expect.objectContaining({ type: 'TECHNICAL_DECISION', externalChannel: undefined }))
+    expect(cardComments(outbox)).toHaveLength(0)
+  })
+
+  it('keeps an answer without decision internal', async () => {
+    const { executions, messages, outbox, executionTaskId } = await approvedTask()
+    await executions.record({
+      executionTaskId,
+      stage: Stage.ANSWER,
+      handoff: { ...answer, outcome: 'insufficient_evidence', answer: 'Falta o plano de consulta.' },
+    })
+    expect(messages.execute).toHaveBeenCalledWith(expect.objectContaining({ type: 'ANSWER', externalChannel: undefined }))
+    expect(cardComments(outbox)).toHaveLength(0)
+  })
+})

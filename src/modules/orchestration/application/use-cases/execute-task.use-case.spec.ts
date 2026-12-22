@@ -7,6 +7,7 @@ import { TaskOriginEnum, TaskStatusEnum } from '../../../tasks/index.js'
 import type { CompleteTaskUseCase, FailTaskUseCase, FindTaskByIdUseCase, StartTaskUseCase, TaskOutputDTO } from '../../../tasks/index.js'
 import type { TaskNotifierPort } from '../../domain/ports/task-notifier.port.js'
 import type { TaskExecutionStateType } from '../workflows/task-execution.state.js'
+import { TaskExecutionWorkflow as RealTaskExecutionWorkflow } from '../workflows/task-execution.workflow.js'
 import type { TaskExecutionWorkflow } from '../workflows/task-execution.workflow.js'
 import { ExecuteTaskUseCase } from './execute-task.use-case.js'
 import { AgentUsageLimitError } from '../../../../shared/agent-kit/domain/agent-usage-limit.error.js'
@@ -550,4 +551,92 @@ it('should release unfinished steps, reopen the review and grant new review roun
   expect(journal.reopenReview).toHaveBeenCalledWith('task-1')
   expect(taskExecutionWorkflow.run).toHaveBeenCalledWith(expect.objectContaining({ reviewRoundLimit: 6 }), 'task-1', expect.any(Function))
   expect(texts()).toContain('[NOUS-003] Retomando a correção das pendências da revisão. As etapas já concluídas não rodam de novo.')
+})
+
+describe('discussão interna x decisão do dono (RM-026, C32 e H05)', () => {
+  const plan = {
+    track: ExecutionTrackEnum.DEVELOPMENT,
+    summary: 'Criar o índice da busca',
+    steps: [{ title: 'Criar o índice', detail: 'src/a.ts' }],
+    acceptanceCriteria: [],
+    affectedPaths: ['src/a.ts'],
+    blockingQuestions: [],
+  }
+  const verification = { criteria: [], commands: [{ command: 'npm test', result: 'passed', exitCode: 0 }], gaps: [] }
+
+  function buildRealRun(secondPlanAnswer: Record<string, unknown>) {
+    const queue = (outputs: unknown[]) => ({
+      execute: vi.fn(async () => ({ output: outputs.length > 1 ? outputs.shift() : outputs[0], costUsd: 0.1, executionId: 'exec', turns: 1, durationMs: 1 })),
+    })
+    const agents = {
+      supervisor: queue([plan, { ...plan, handoffAnswer: secondPlanAnswer }]),
+      developer: queue([
+        { summary: 'dúvida', changedFiles: [], handoff: { to: 'supervisor', reason: 'duas opções', question: 'B-tree ou GIN?', evidence: ['src/a.ts'] } },
+        { summary: 'índice criado', changedFiles: ['src/a.ts'], verification },
+      ]),
+      reviewer: queue([{ approved: true, issues: [] }]),
+      documentation: queue([{ summary: 'docs', updatedFiles: [] }]),
+      finalizer: queue(['Pronto: índice B-tree criado.']),
+    }
+    const workflow = new RealTaskExecutionWorkflow(
+      agents.supervisor as never,
+      agents.developer as never,
+      agents.reviewer as never,
+      agents.documentation as never,
+      agents.finalizer as never,
+      { execute: vi.fn() } as never,
+    )
+    const projects = {
+      confirmCard: vi.fn().mockResolvedValue('card'),
+      context: vi.fn().mockResolvedValue({ taskCode: 'ORB-010', trelloCardId: 'card', workspacePath: '/tmp/workspace' }),
+      record: vi.fn(async () => true),
+      checkTokens: vi.fn(),
+      validateNotCanceled: vi.fn(),
+    }
+    const collaborators = buildExecuteTaskUseCase(undefined, undefined, projects as unknown as ProjectExecutionService)
+    collaborators.taskExecutionWorkflow.run.mockImplementation((async (...args: Parameters<TaskExecutionWorkflow['run']>) => workflow.run(...args)) as never)
+    const texts = () => collaborators.taskNotifier.notify.mock.calls.map(([notification]) => notification.text)
+    return { execute: () => executeTaskUseCase(projects, collaborators).execute(executeTaskDTO), projects, texts, agents }
+  }
+
+  it('a discussion resolved inside the team makes no WhatsApp noise and records who answered what', async () => {
+    const run = buildRealRun({ outcome: 'decision', answer: 'Use B-tree.', evidence: ['src/a.ts'] })
+
+    await run.execute()
+
+    const texts = run.texts()
+    expect(texts.filter((text) => /B-tree ou GIN|decisão sua/.test(text))).toEqual([])
+    expect(texts.filter((text) => text.includes('Plano montado'))).toHaveLength(1)
+    expect(texts.at(-1)).toContain('Pronto: índice B-tree criado.')
+    expect(run.projects.record).toHaveBeenCalledWith(
+      expect.objectContaining({ stage: 'question', handoff: expect.objectContaining({ question: 'B-tree ou GIN?' }) }),
+    )
+    expect(run.projects.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        stage: 'answer',
+        handoff: expect.objectContaining({ outcome: 'decision', answer: 'Use B-tree.', effect: 'developer_continues' }),
+      }),
+    )
+  })
+
+  it('a decision that depends on the owner produces one clear request with the alternatives and their effect', async () => {
+    const run = buildRealRun({
+      outcome: 'needs_intervention',
+      answer: 'O índice GIN exige migração da tabela de buscas. Faço a migração?',
+      evidence: [],
+      alternatives: [
+        { option: 'Migrar agora', effect: 'buscas por texto ficam rápidas; a tabela fica bloqueada uns minutos' },
+        { option: 'Ficar com B-tree', effect: 'sem migração; busca por texto continua lenta' },
+      ],
+    })
+
+    await run.execute()
+
+    const decisionTexts = run.texts().filter((text) => text.includes('preciso de uma decisão sua'))
+    expect(decisionTexts).toHaveLength(1)
+    expect(decisionTexts[0]).toContain('Opções:')
+    expect(decisionTexts[0]).toContain('Ficar com B-tree: sem migração')
+    expect(run.agents.developer.execute).toHaveBeenCalledTimes(1)
+    expect(run.projects.record.mock.calls.flat().filter((step) => (step as { stage?: string }).stage === 'blocked')).toHaveLength(1)
+  })
 })

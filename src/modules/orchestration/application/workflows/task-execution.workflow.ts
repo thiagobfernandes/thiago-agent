@@ -378,6 +378,13 @@ function buildRepeatedQuestion(repeatedHandoff: TechnicalHandoffType, executionP
   return buildBlockedQuestion(`A dúvida voltou depois de tratada: ${repeatedHandoff.question}.${earlierAnswer} Como sigo?`, executionPlan)
 }
 
+// Uma única pergunta ao dono: o problema e, quando houver, cada alternativa com o efeito.
+function buildDecisionRequest(handoffAnswer: HandoffAnswerType): string {
+  const alternatives = handoffAnswer.alternatives ?? []
+  if (!alternatives.length) return handoffAnswer.answer
+  return [handoffAnswer.answer, 'Opções:', ...alternatives.map((alternative) => `  • ${alternative.option}: ${alternative.effect}`)].join('\n')
+}
+
 // Resposta que amplia os caminhos aprovados volta ao controle de escopo: nada roda até um plano revisado ser aprovado.
 function buildScopedAnswer(handoffAnswer: HandoffAnswerType, previousPlan: ExecutionPlanType | undefined, nextPlan: ExecutionPlanType): HandoffAnswerType {
   const newPaths = findScopeExpansion(previousPlan, nextPlan)
@@ -386,6 +393,10 @@ function buildScopedAnswer(handoffAnswer: HandoffAnswerType, previousPlan: Execu
     ...handoffAnswer,
     outcome: HandoffOutcomeEnum.NEEDS_INTERVENTION,
     answer: `A resposta técnica sai do escopo aprovado (${newPaths.join(', ')}). Preciso de um plano revisado e da sua aprovação antes de continuar.`,
+    alternatives: [
+      { option: 'Revisar o plano com os novos caminhos', effect: 'o Atlas monta a revisão e nada roda até você aprovar' },
+      { option: 'Manter o escopo atual', effect: 'retomo a tarefa só nos caminhos já aprovados, sem a mudança sugerida' },
+    ],
   }
 }
 
@@ -415,7 +426,8 @@ function buildSupervisorAnswerUpdate(
     plan,
   )
   const answeredHandoff = answerHandoff(pendingHandoff, handoffAnswer, { executionId: result.executionId, planVersion, costUsd: result.costUsd })
-  const intervention = answeredHandoff.effect === HandoffEffectEnum.BLOCKED_FOR_OWNER ? buildBlockedQuestion(handoffAnswer.answer, plan) : undefined
+  const intervention =
+    answeredHandoff.effect === HandoffEffectEnum.BLOCKED_FOR_OWNER ? buildBlockedQuestion(buildDecisionRequest(handoffAnswer), plan) : undefined
   return {
     needsProjectPlan: false,
     executionPlan: intervention?.executionPlan ?? plan,

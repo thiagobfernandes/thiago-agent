@@ -128,6 +128,13 @@ A [migração 2026122100000](../src/modules/project-management/infrastructure/pe
   - Resposta que acrescenta caminho fora do plano aprovado vira `needs_intervention`, antes de o Developer agir.
   - O orçamento, o tempo e os tokens do projeto são conferidos entre uma etapa e outra, então antes de cada salto.
   - O custo de cada resposta fica no registro.
+- **Publicação** ([RM-026](nous/decisoes.md#rm-026)):
+  - O registro da demanda recebe o evento real (`handoff`): pergunta, motivo, resultado, resposta, evidências e efeito. O raciocínio do modelo não entra.
+  - Pergunta e resposta sem decisão ficam só no histórico interno (`agent_messages.internal_content`, consultável pelo dono com "histórico <código>"). Não vão ao Slack, ao cartão nem ao WhatsApp.
+  - Decisão técnica (`decision`) vai ao Slack e ao cartão com o texto real, menos em projeto profissional ou confidencial, onde fica interna.
+  - O anúncio genérico ("Preciso de uma decisão técnica", "Decisão técnica enviada nos passos do plano") saiu. Registro antigo sem o evento fica só no histórico interno.
+  - O id da transferência entra na chave de deduplicação da etapa, do cartão e das mensagens: duas dúvidas da mesma rodada são eventos distintos, e o replay do mesmo não publica de novo.
+  - Decisão do dono sai uma vez, pelo bloqueio: o problema e, quando houver, as alternativas com o efeito de cada uma (`alternatives` na resposta do Supervisor; a saída de escopo já traz as duas opções).
 - **Permissões.** Nada na transferência muda dono, conta, projeto ou permissões. Cada nó roda com a própria definição e o mesmo contexto, e o schema descarta campos extras (ferramentas, conta, modo de permissão).
 
 ## Custo e medição

@@ -15,5 +15,6 @@ export {
   CANCELED_EXECUTION_REASON,
 } from './application/services/project-execution.service.js'
 export { ProjectExecutionStageEnum } from './domain/enums/project-execution-stage.enum.js'
+export type { ProjectHandoffStepType } from './application/dtos/record-project-execution-step.dto.js'
 export { ProjectRepositoryPort } from './domain/ports/project.repository.port.js'
 export { ProjectManagementEnvironmentSchema } from './infrastructure/project-management-environment.schema.js'

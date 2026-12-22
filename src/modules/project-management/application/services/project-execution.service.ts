@@ -21,7 +21,7 @@ import { ProjectTaskRepositoryPort } from '../../domain/ports/project-task.repos
 import type { PlanRevisionType } from '../../domain/types/plan-revision.type.js'
 import { ProjectManagementEnvironmentSchema } from '../../infrastructure/project-management-environment.schema.js'
 import type { RecordProjectExecutionStepDTO } from '../dtos/record-project-execution-step.dto.js'
-import { buildApprovalMessages, buildStageMessages } from './project-execution-message.builder.js'
+import { buildApprovalMessages, buildStageMessages, isCardWorthy } from './project-execution-message.builder.js'
 import { describeTask } from './project-plan.builder.js'
 import { buildStepComment } from './project-step-comment.builder.js'
 import { ProjectTaskTrackerService } from './project-task-tracker.service.js'
@@ -315,7 +315,14 @@ export class ProjectExecutionService {
       const project = await this.projects.findOneById(current.projectId)
       const target = step.stage === Stage.DEVELOPED && !step.goesToReview ? undefined : transitions[step.stage]
       if (target && !current.canMoveTo(target)) return
-      const stepKey = [step.executionTaskId, step.stage, step.reviewRound ?? 0, ...(step.attempt ? ['attempt' + step.attempt] : [])].join(':')
+      // Cada transferência é um evento próprio: duas dúvidas na mesma rodada não colidem, e o replay da mesma não publica de novo.
+      const stepKey = [
+        step.executionTaskId,
+        step.stage,
+        step.reviewRound ?? 0,
+        ...(step.attempt ? ['attempt' + step.attempt] : []),
+        ...(step.handoff ? ['handoff:' + step.handoff.id] : []),
+      ].join(':')
       if ((step.reviewRound !== undefined || step.stage !== Stage.DEVELOPED) && !(await this.tracker.claimStep(current, stepKey))) return false
       if (step.stage === Stage.COMPLETED || step.stage === Stage.FAILED || step.stage === Stage.BLOCKED || step.stage === Stage.DEVELOPED)
         await this.tracker.recordActivity(
@@ -346,15 +353,16 @@ export class ProjectExecutionService {
           blockedReason: reason,
           withoutComment: true,
         })
-      await this.tracker.enqueueCardComment(current, buildStepComment(current.code, step), stepKey)
+      const sensitive = TaskManager.sensitive(project)
+      if (isCardWorthy(step, sensitive)) await this.tracker.enqueueCardComment(current, buildStepComment(current.code, step), stepKey)
       await this.tracker.sendMessages(
         {
           projectEntity: project,
           rootTaskEntity: current,
           executionId: step.executionTaskId,
-          dedupePrefix: [step.executionTaskId, step.stage, step.reviewRound ?? 0].join(':'),
+          dedupePrefix: [step.executionTaskId, step.stage, step.reviewRound ?? 0, ...(step.handoff ? [step.handoff.id] : [])].join(':'),
         },
-        buildStageMessages(step),
+        buildStageMessages(step, { sensitive }),
       )
       if (target === Status.DONE && requesterId) await this.scheduleReady(project, demand, requesterId)
       return true

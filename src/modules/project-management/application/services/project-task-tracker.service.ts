@@ -160,7 +160,7 @@ export class ProjectTaskTrackerService {
         internalContent: stageMessage.internalContent,
         requiresResponse: stageMessage.requiresResponse,
         dedupeKey: `${projectMessageContext.dedupePrefix}:${messageIndex}`,
-        externalChannel: projectMessageContext.projectEntity.integrations.slack?.channelId,
+        externalChannel: stageMessage.internalOnly ? undefined : projectMessageContext.projectEntity.integrations.slack?.channelId,
         threadKey: projectMessageContext.rootTaskEntity.id,
       })
     }
