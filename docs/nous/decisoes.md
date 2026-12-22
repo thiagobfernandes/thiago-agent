@@ -654,3 +654,9 @@ O teto de cada agente fica em `agent-context.footprint.spec.ts` (medido + ~10%).
 - **Ganho só conta sem perda de precisão.** Debate que cobre mais, mas inventa número, não acrescenta informação útil.
 - **Conclusão pendente** e modo desligado, como o roadmap manda quando não há execução real autorizada.
 
+## RM-029
+
+- **Adiar a busca vetorial.** Não há evidência real de falha recorrente. A falha que o mecanismo atual tem (só os 8 fatos mais recentes do escopo) se resolve com a busca textual do Postgres, que mediu 6/7 contra 4/7 sem serviço novo.
+- **Também não ativar a busca textual agora.** O roadmap proíbe mudar produção com base neste estudo, e não se sabe se algum escopo real passa de 8 fatos vigentes. O estudo deixa a consulta para o dono conferir e a troca de ordenação descrita, testada e reversível. **Para revisão.**
+- **Medição.** É feita na mesma ORM e no mesmo SQL de produção (`MemoryFactTypeormRepository.record`, filtros de `findActive`), num Postgres 16 descartável. O resultado do Postgres é igual ao da versão em memória, e por isso só a versão em memória roda no `npm test`.
+
