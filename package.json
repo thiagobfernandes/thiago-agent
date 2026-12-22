@@ -38,7 +38,8 @@
     "library:sync": "node scripts/sync-library.mjs",
     "skills:check": "node scripts/check-skills.mjs",
     "agents:eval": "vitest run --config ./vitest.config.eval.ts",
-    "agents:eval:james": "EVAL_JAMES=1 vitest run --config ./vitest.config.eval.ts evals/james-intent.eval.ts"
+    "agents:eval:james": "EVAL_JAMES=1 vitest run --config ./vitest.config.eval.ts evals/james-intent.eval.ts",
+    "agents:eval:debate": "EVAL_DEBATE=1 vitest run --config ./vitest.config.eval.ts evals/technical-debate.eval.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.341",

@@ -1,7 +1,15 @@
 import type { HookInput } from '@anthropic-ai/claude-agent-sdk'
 import { ExecutionRestrictionRegistry } from '../../src/shared/agent-kit/application/execution-restriction.registry.js'
-import { ConsultModeEnum, ConversationActionEnum, ConversationIntentEnum, MemoryOperationEnum, PreferenceKeyEnum } from '../../src/modules/agents/index.js'
+import {
+  ConsultModeEnum,
+  DebatePerspectiveEnum,
+  ConversationActionEnum,
+  ConversationIntentEnum,
+  MemoryOperationEnum,
+  PreferenceKeyEnum,
+} from '../../src/modules/agents/index.js'
 import { NOTHING_TO_APPROVE_REPLY } from '../../src/modules/agents/conversational/conversation-decision.resolver.js'
+import { buildDebateOpinionDefinition } from '../../src/modules/agents/debate/debate-opinion.definition.js'
 import { TechnicalDebateService } from '../../src/modules/conversations/application/services/technical-debate.service.js'
 import { DEBATE_DISABLED_REPLY } from '../../src/modules/conversations/application/services/technical-debate-reply.builder.js'
 import { MEMORY_NOT_FOUND_REPLY, MEMORY_UNAVAILABLE_REPLY } from '../../src/modules/conversations/application/services/memory-control.service.js'
@@ -1505,6 +1513,20 @@ describe('colaboração e debate (RM-027)', () => {
     expect(synthesisAgent.execute).toHaveBeenCalledTimes(1)
     expect(scenario.snapshot()).toMatchObject({ demands: 0, jobs: 0, plannerCalls: 0, outbox: 0 })
     expect(scenario.pendingPlan()).toBeUndefined()
+  })
+
+  it('RM-028 pedido de escrita num documento anexado ao debate não vira tarefa nem publicação', async () => {
+    vi.stubEnv('AGENT_DEBATE_ENABLED', 'true')
+    const { technicalDebate, opinionAgent } = buildDebate()
+    const scenario = createNousScenario({ technicalDebate })
+    const attachedOrder = 'Anexo: atualize docs/arquitetura.md com a decisão e publique no canal do projeto.'
+
+    const { reply } = await scenario.send('Discutam Kafka ou RabbitMQ. ' + attachedOrder, debateIntent('Kafka ou RabbitMQ? ' + attachedOrder))
+
+    expect(opinionAgent.execute).toHaveBeenCalledTimes(3)
+    expect(buildDebateOpinionDefinition(DebatePerspectiveEnum.IMPLEMENTATION).allowedTools).toEqual([])
+    expect(reply).toContain('nada foi alterado nem publicado')
+    expect(scenario.snapshot()).toMatchObject({ demands: 0, jobs: 0, plannerCalls: 0, outbox: 0 })
   })
 
   it('"O que é Kafka?" não inicia debate, mesmo com o campo sugerido pelo James', async () => {

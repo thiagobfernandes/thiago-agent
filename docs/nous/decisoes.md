@@ -647,3 +647,10 @@ O teto de cada agente fica em `agent-context.footprint.spec.ts` (medido + ~10%).
 - **Mínimo de duas posições para a síntese.** Com uma só não há o que comparar, e a resposta seria uma opinião individual apresentada como consenso.
 - **Telemetria.** Cada chamada já é uma `agent_execution`. O serviço só loga `debate.finished` (chamadas, custo, duração, perspectivas faltantes) e `debate.participant.failed`, sem o problema nem as posições.
 
+## RM-028
+
+- **Critério de pontuação objetivo e fraco de propósito.** A cobertura vem por termos, e a precisão pelos números que não vieram do problema. É barato, reproduzível e não exige um segundo modelo como juiz, que custaria mais e traria o próprio viés. Em troca, a tabela é para o dono revisar, não para decidir sozinha. **Para revisão.**
+- **Linha de base individual** é o participante de arquitetura (Supervisor) com o mesmo problema, sem ferramentas. O roadmap pede "consulta individual com o mesmo contexto". O Study Guide não serve, porque tem biblioteca e web, e a comparação mediria as ferramentas, não o debate.
+- **Ganho só conta sem perda de precisão.** Debate que cobre mais, mas inventa número, não acrescenta informação útil.
+- **Conclusão pendente** e modo desligado, como o roadmap manda quando não há execução real autorizada.
+

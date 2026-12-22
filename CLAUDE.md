@@ -84,6 +84,7 @@ As regras em `.claude/rules/` são carregadas automaticamente e prevalecem sobre
 - `npm run start:dev` — desenvolvimento (precisa de Postgres e Redis, ver `.env.example`)
 - `npm run build` / `npm test` / `npm run lint` / `npm run format`
 - `npm run skills:check` — confere as skills dos agentes contra o lock (`-- --update` regrava os hashes depois de revisar)
+- `npm run agents:eval:debate` — compara consulta individual e debate em 3 problemas sintéticos (gasta tokens; `EVAL_MAX_USD`; tabela em `storage/evals/`)
 - `npm run agents:eval` — compara os agentes com e sem as capacidades no modelo real (gasta tokens; `EVAL_REPEATS=3` repete; resultado em `storage/evals/`)
 - `npm run agents:eval:james` — acerto de intenção do James no dataset sintético `evals/datasets/james-intents.v1.json` (gasta tokens; teto `EVAL_MAX_USD`, padrão 2). Cenários offline de conversa e aprovação: `test/scenarios/` (ver `docs/nous/cenarios.md`)
 - `npm run library:sync` — baixa de novo as fontes dos especialistas (`library/`)
