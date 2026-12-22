@@ -231,3 +231,40 @@ As regras antigas (`validatePlan`: até 6 tarefas, refs, dependências sem ciclo
 - Offline: `plan-contract.validator.spec.ts`, cenários "plano estruturado (RM-009)" em `test/scenarios` (C04, C24 com correção que falha e que resolve, checklist vazio, mesma revisão no WhatsApp e no cartão, leitura que continua leitura).
 - SQL real: `plan-revision.typeorm.repository.integration.spec.ts` com `details` contra Postgres 16 descartável.
 - Não validado: o modelo real preenchendo os campos novos e respondendo à correção (eval pago).
+
+## RM-010
+
+### O que o James recebe
+
+`AtlasService.demandStatus(requesterId, text, scope)` monta uma linha por demanda (tarefa principal) dos projetos visíveis na rodada, com o mesmo filtro de `projectNames`: projeto do escopo, ou só os não protegidos quando a rodada não tem projeto. Cada linha traz:
+
+- código e título;
+- estado da tarefa no NOUS;
+- última revisão do plano e se foi aprovada;
+- último evento do diário (`task_activities`, mais recente por tarefa);
+- bloqueio;
+- próxima ação esperada;
+- situação do cartão no Trello.
+
+O James recebe isso como seção "Estado confirmado das demandas (fonte da verdade, mais novo que o histórico)", depois do último plano e antes da mensagem nova. O prompt manda responder andamento por ela e dizer a limitação quando o dado não está lá.
+
+### Escolhas
+
+| Decisão | Motivo | Revisão |
+|---|---|---|
+| Código citado e foco (última revisão exibida ao solicitante) primeiro, depois as abertas mais recentes, até 8; fechadas só quando citadas ou em foco | "Prioridade ao código citado e ao foco; o restante por relevância e orçamento de contexto". Oito linhas cabem em poucas centenas de tokens | o limite 8 não foi medido |
+| Situação do cartão separada do estado da tarefa (`card-sync-status.builder.ts`) | Item 2 do roadmap. "Criado" só com `externalReferences.trello.cardId`; "atualizado" só com `syncedVersion` igual à versão; sem id: aguardando aprovação, pendente, falhou ou desconhecido, nessa ordem | — |
+| Última entrega da outbox por prefixo de chave (`trello:card-sync:<taskId>:`), via `OutboxService.findLatestDelivery` | A chave já tem a versão no fim; o prefixo pega qualquer versão. Curingas do LIKE são escapados | — |
+| Só o dono recebe o estado | Igual a `projectNames` e `recentPlan`: convidado não fala de projetos | — |
+| Projeção calculada a cada rodada, sem cache | Leituras indexadas por projeto e tarefa. O custo de tokens da seção entra em RM-022 | — |
+
+### Fora do escopo desta tarefa
+
+- O James continua decidindo sozinho a resposta. Se ele ignorar o estado e repetir o histórico, só o eval pago mostra (RM-016).
+- O cartão importado de outro quadro continua com o estado do NOUS. A leitura ao vivo do Trello não entrou: precisaria da API real.
+
+### Provas
+
+- Offline: cenários "estado real para o James (RM-010)" e "saída da fase 2" em `test/scenarios`; `card-sync-status.builder.spec.ts`; teste do prompt em `conversational.agent.spec.ts`.
+- SQL real: `outbox.typeorm.repository.integration.spec.ts` (prefixo e escape de curingas) contra Postgres 16 descartável.
+- Só com mocks: `TaskActivityTypeormRepository.findLatestByTask`, uma consulta simples ordenada por `created_at`.

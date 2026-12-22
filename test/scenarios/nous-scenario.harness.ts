@@ -28,6 +28,7 @@ import { ProjectCategoryEnum } from '../../src/modules/project-management/domain
 import { ProjectPriorityEnum } from '../../src/modules/project-management/domain/enums/project-priority.enum.js'
 import { ProjectStatusEnum } from '../../src/modules/project-management/domain/enums/project-status.enum.js'
 import { TaskActivityTypeEnum } from '../../src/modules/project-management/domain/enums/task-activity-type.enum.js'
+import { OutboxStatusEnum } from '../../src/shared/outbox/index.js'
 import { InMemoryProjectBoardAdapter } from '../../src/modules/project-management/infrastructure/trello/in-memory-project-board.adapter.js'
 import { AtlasService } from '../../src/modules/project-management/application/services/atlas.service.js'
 import { McpGateway } from '../../src/modules/project-management/application/services/mcp-gateway.service.js'
@@ -187,9 +188,19 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
     save: async (activity: TaskActivityEntity) => activityLog.push(activity),
     findManySince: async () => [],
     findTransitions: async () => [],
+    findLatestByTask: async (taskId: string) => activityLog.filter((activity) => activity.projectTaskId === taskId).at(-1),
   }
-  const outboxMessages: unknown[] = []
-  const outbox = { enqueue: async (message: unknown) => outboxMessages.push(message) }
+  type HarnessOutboxMessageType = { idempotencyKey: string; operation: string; payload: Record<string, unknown> }
+  const outboxMessages: HarnessOutboxMessageType[] = []
+  // Situação de cada entrega (pendente até o teste dizer o contrário), como a outbox real guardaria.
+  const deliveryStatuses = new Map<string, OutboxStatusEnum>()
+  const outbox = {
+    enqueue: async (message: HarnessOutboxMessageType) => outboxMessages.push(message),
+    findLatestDelivery: async (keyPrefix: string) => {
+      const message = outboxMessages.filter((outboxMessage) => outboxMessage.idempotencyKey.startsWith(keyPrefix)).at(-1)
+      return message ? { status: deliveryStatuses.get(message.idempotencyKey) ?? OutboxStatusEnum.PENDING } : undefined
+    },
+  }
   const agentMessages = { execute: async () => undefined, findMany: async () => [[], 0] }
   const unit = { run: <T>(work: () => Promise<T>) => rowLocks.transaction(work) }
   const board = new InMemoryProjectBoardAdapter()
@@ -370,6 +381,17 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
     outboxMessages,
     executions,
     activities: () => activityLog,
+    linkTrello: (slug: string) => projects.find((project) => project.slug === slug)!.linkTrelloBoard({ boardId: 'board-' + slug, listIds: {}, labelIds: {} }),
+    // Marca a última entrega de sincronização do cartão da tarefa, como o despachante da outbox faria.
+    settleCardSync: (taskId: string, status: OutboxStatusEnum) => {
+      outboxMessages
+        .filter((outboxMessage) => outboxMessage.idempotencyKey.includes(':' + taskId + ':'))
+        .forEach((outboxMessage) => deliveryStatuses.set(outboxMessage.idempotencyKey, status))
+    },
+    confirmCard: (taskId: string, cardId: string) => {
+      const task = rows.get(taskId)!
+      task.linkExternalReferences({ trello: { boardId: 'board', cardId, syncedVersion: task.version } })
+    },
   }
 }
 

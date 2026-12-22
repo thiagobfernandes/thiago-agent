@@ -12,6 +12,8 @@ export type ConversationalInputType = {
   pendingPlan?: string
   // Último plano exibido, já aprovado ou fechado. Só para consultar e resumir; não é plano em discussão.
   recentPlan?: string
+  // Estado confirmado pelo backend (tarefas, revisão, último evento, cartão). Fonte da verdade para perguntas de andamento.
+  demandStatus?: string
   projects?: string[]
 }
 

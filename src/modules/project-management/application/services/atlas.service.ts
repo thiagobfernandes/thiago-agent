@@ -34,6 +34,7 @@ import { findMentionedProjects, toProjectSnapshot, toTaskSnapshots } from './pro
 import { ProjectTaskTrackerService } from './project-task-tracker.service.js'
 import { kanbanReport } from './kanban-report.builder.js'
 import { trelloTools } from './trello-tools.js'
+import { describeCardSync } from './card-sync-status.builder.js'
 import { classifyDemandMessage, findWithdrawnRepositories, isNewObjective } from './demand-message.classifier.js'
 import { findEffectiveRepositories, findPlanContractViolations, type PlanContractType } from './plan-contract.validator.js'
 import { DemandMessageIntentEnum as Intent } from '../../domain/enums/demand-message-intent.enum.js'
@@ -143,6 +144,45 @@ export class AtlasService implements OnModuleInit {
     if (!planRevision || (scope && !scope.isVisible(planRevision.planText, scope.project?.slug))) return undefined
     const root = await this.tasks.findOneById(planRevision.demandId).catch(() => undefined)
     return buildRecentPlanText(planRevision, root)
+  }
+
+  // Estado confirmado das demandas que a rodada pode ver, para o James responder sem depender do histórico (que corta em 20
+  // mensagens) nem do texto de respostas anteriores. Código citado e foco primeiro; o resto por atualização recente.
+  async demandStatus(requesterId: string, text: string, scope?: ConversationScopeType): Promise<string | undefined> {
+    if (!this.enabled) return undefined
+    const visible = (project: ProjectEntity) => (scope?.project ? project.slug === scope.project.slug : !scope || !TaskManager.sensitive(project))
+    const projects = (await this.projects.findAllActive()).filter(visible)
+    if (!projects.length) return undefined
+    const roots = (await Promise.all(projects.map((project) => this.tasks.findManyByProject(project.id)))).flat().filter((task) => task.isDemandRoot)
+    const [focusRevision] = await this.tracker.findRecentPlanRevisions(requesterId)
+    const selected = selectRelevantDemands(roots, text.toUpperCase().match(DEMAND_CODE) ?? [], focusRevision?.demandId)
+    if (!selected.length) return 'Nenhuma demanda registrada nos projetos visíveis nesta conversa.'
+    const lines = await Promise.all(
+      selected.map((root) =>
+        this.describeDemandStatus(
+          root,
+          projects.find((project) => project.id === root.projectId)!,
+        ),
+      ),
+    )
+    return redactSecretText(lines.join('\n'))
+  }
+
+  private async describeDemandStatus(root: ProjectTaskEntity, project: ProjectEntity): Promise<string> {
+    const [planRevision, activity, delivery] = await Promise.all([
+      this.tracker.findLatestPlanRevision(root.id),
+      this.tracker.findLatestActivity(root),
+      this.tracker.findLatestCardSync(root),
+    ])
+    return [
+      root.code + ' · ' + root.title,
+      'estado ' + root.status,
+      ...(planRevision ? ['revisão ' + planRevision.revision + (planRevision.approvedAt ? ' aprovada' : ' não aprovada')] : []),
+      ...(activity ? ['último evento: ' + activity.toProps().summary + ' (' + activity.toProps().createdAt.toISOString().slice(0, 16) + ')'] : []),
+      ...(root.blockedReason ? ['bloqueio: ' + root.blockedReason] : []),
+      'próxima ação: ' + EXPECTED_ACTIONS[root.status].replace('CODE', root.code),
+      'Trello: ' + describeCardSync({ project, task: root, boardEnabled: this.board.isEnabled(), delivery }),
+    ].join(' · ')
   }
 
   async conversationScope(text: string, focus: ConversationFocusType = {}): Promise<ConversationScopeType> {
@@ -828,6 +868,29 @@ export class AtlasService implements OnModuleInit {
 type AwaitingPlanType = { code: string; projectName: string }
 
 type DemandTargetType = { root: ProjectTaskEntity; explicit: boolean }
+
+const DEMAND_STATUS_LIMIT = 8
+
+const EXPECTED_ACTIONS: Record<Status, string> = {
+  [Status.BACKLOG]: 'planejar quando o dono pedir',
+  [Status.PLANNING]: 'terminar o plano',
+  [Status.AWAITING_APPROVAL]: 'o dono aprovar com “aprovo CODE” ou pedir ajuste',
+  [Status.TODO]: 'entrar na fila depois da confirmação do cartão',
+  [Status.IN_DEVELOPMENT]: 'nenhuma do dono; em execução',
+  [Status.IN_REVIEW]: 'nenhuma do dono; em revisão',
+  [Status.DOCUMENTATION]: 'nenhuma do dono; documentando',
+  [Status.BLOCKED]: 'o dono decidir: “retoma CODE” ou “cancela CODE”',
+  [Status.DONE]: 'nenhuma; concluída',
+  [Status.CANCELED]: 'nenhuma; cancelada',
+}
+
+// Código citado e foco (última revisão exibida) primeiro; depois as abertas mais recentes. Fechadas só se citadas ou em foco.
+function selectRelevantDemands(roots: ProjectTaskEntity[], citedCodes: string[], focusDemandId?: string): ProjectTaskEntity[] {
+  const isPinned = (root: ProjectTaskEntity) => citedCodes.includes(root.code) || root.id === focusDemandId
+  const pinned = roots.filter(isPinned)
+  const open = roots.filter((root) => !isPinned(root) && !root.isClosed).sort((left, right) => right.updatedAt.getTime() - left.updatedAt.getTime())
+  return [...pinned, ...open].slice(0, DEMAND_STATUS_LIMIT)
+}
 
 const MAX_PLAN_CORRECTIONS = 1
 const MAX_PLAN_QUESTIONS = 2

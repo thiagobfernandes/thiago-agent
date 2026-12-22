@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common'
 import { LogEventEnum } from '../../../../shared/observability/logger/log-event.enum.js'
-import { OutboxService } from '../../../../shared/outbox/index.js'
+import { OutboxService, type OutboxMessageEntity } from '../../../../shared/outbox/index.js'
 import { SendAgentMessageUseCase } from '../../../agent-communication/index.js'
 import { ProjectEntity } from '../../domain/entities/project.entity.js'
 import { ProjectTaskEntity } from '../../domain/entities/project-task.entity.js'
@@ -110,6 +110,15 @@ export class ProjectTaskTrackerService {
             : { projectTaskId: projectTaskEntity.id, taskVersion: projectTaskEntity.version },
       })
     }
+  }
+
+  // Mesma chave do enqueueSync, sem a versão: a entrega mais recente de qualquer versão do cartão desta tarefa.
+  async findLatestCardSync(projectTaskEntity: ProjectTaskEntity): Promise<OutboxMessageEntity | undefined> {
+    return this.outboxService.findLatestDelivery(`${ProjectIntegrationTargetEnum.TRELLO}:${TRELLO_CARD_SYNC_OPERATION}:${projectTaskEntity.id}:`)
+  }
+
+  async findLatestActivity(projectTaskEntity: ProjectTaskEntity): Promise<TaskActivityEntity | undefined> {
+    return this.taskActivityRepository.findLatestByTask(projectTaskEntity.id)
   }
 
   async enqueueCardComment(projectTaskEntity: ProjectTaskEntity, text: string, commentKey: string): Promise<void> {

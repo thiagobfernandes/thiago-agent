@@ -6,6 +6,7 @@ import { buildOperationAccessHooks } from '../../src/shared/agent-kit/infrastruc
 import { CorrelationContext } from '../../src/shared/observability/context/correlation-context.js'
 import { TaskManager } from '../../src/modules/project-management/application/services/task-manager.service.js'
 import { ProjectExecutionStageEnum } from '../../src/modules/project-management/domain/enums/project-execution-stage.enum.js'
+import { OutboxStatusEnum } from '../../src/shared/outbox/index.js'
 import { buildCardDescription } from '../../src/modules/project-management/application/services/project-card.builder.js'
 import { ISOLATION_MARKERS, buildPlannedTask, createNousScenario, james, type NousScenarioType } from './nous-scenario.harness.js'
 
@@ -71,9 +72,114 @@ describe('conversa', () => {
     await scenario.send('e aí, o que acha disso?', james.reply('Disso o quê? Me dá mais contexto.'))
     expect(scenario.snapshot()).toMatchObject({ demands: 0, plannerCalls: 0, jobs: 0 })
   })
+})
 
-  it.todo('C06 "você vai criar isso no Trello?" responde pela sincronização confirmada (RM-010)')
-  it.todo('C25 cartão pendente de sincronização não é anunciado como criado (RM-010)')
+describe('estado real para o James (RM-010)', () => {
+  const statusOf = (scenario: NousScenarioType) => scenario.jamesInputs.at(-1)!.demandStatus ?? ''
+
+  it('C03 consulta de andamento recebe o estado confirmado da demanda, sem criar nada', async () => {
+    const { scenario, code } = await withPendingPlan()
+    await scenario.send('Como está a Orbita?', james.reply('Esperando sua aprovação.'))
+    expect(statusOf(scenario)).toContain(code + ' · Filtro de distância no relatório')
+    expect(statusOf(scenario)).toContain('estado awaiting_approval · revisão 1 não aprovada')
+    expect(statusOf(scenario)).toContain('próxima ação: o dono aprovar com “aprovo ' + code + '”')
+    expect(scenario.snapshot()).toMatchObject({ demands: 1, approvals: 0, jobs: 0 })
+  })
+
+  it('C06 "vai colocar no Trello?" com o plano pendente: o cartão só vem depois da aprovação, e a revisão não muda', async () => {
+    const { scenario } = await withPendingPlan()
+    scenario.linkTrello('orbita')
+    const before = scenario.planRevisions().length
+    await scenario.send('Você vai colocar no Trello?', james.reply('Depois da aprovação.'))
+    expect(statusOf(scenario)).toContain('Trello: o cartão só é criado depois da aprovação')
+    expect(scenario.planRevisions()).toHaveLength(before)
+  })
+
+  it('C25 entrega pendente e falha de sincronização nunca viram "cartão criado"; só o id gravado confirma', async () => {
+    const scenario = createNousScenario()
+    scenario.linkTrello('orbita')
+    await scenario.send(PLAN_REQUEST, james.plan('orbita'))
+    await scenario.send('pode seguir', james.approve())
+    const [root] = scenario.demands()
+    await scenario.send('Já está no Trello?', james.reply('Ainda não.'))
+    expect(statusOf(scenario)).toContain('Trello: criação do cartão pendente')
+    scenario.settleCardSync(root.id, OutboxStatusEnum.FAILED)
+    await scenario.send('E agora, já está no Trello?', james.reply('Falhou.'))
+    expect(statusOf(scenario)).toContain('Trello: a criação do cartão falhou')
+    expect(statusOf(scenario)).not.toContain('cartão criado')
+    scenario.confirmCard(root.id, 'card-1')
+    await scenario.send('E agora?', james.reply('Criado.'))
+    expect(statusOf(scenario)).toContain('Trello: cartão criado e atualizado')
+  })
+
+  it('projeto sem quadro e demanda inexistente aparecem como limitação, não como confirmação', async () => {
+    const { scenario } = await withPendingPlan()
+    await scenario.send('Já está no Trello?', james.reply('Esse projeto não tem quadro.'))
+    expect(statusOf(scenario)).toContain('Trello: projeto sem quadro do Trello')
+    const empty = createNousScenario()
+    await empty.send('Como está a Orbita?', james.reply('Nada registrado.'))
+    expect(statusOf(empty)).toBe('Nenhuma demanda registrada nos projetos visíveis nesta conversa.')
+  })
+
+  it('depois de 25 mensagens e um reinício, o estado e a versão aprovada continuam disponíveis', async () => {
+    const { scenario, code } = await withPendingPlan()
+    await scenario.send('pode seguir', james.approve())
+    for (let index = 0; index < 25; index++) await scenario.send('papo ' + index, james.reply('ok ' + index))
+    scenario.restart()
+    await scenario.send('Como está o filtro? Me resume o plano', james.reply('Resumo.'))
+    expect(scenario.jamesInputs.at(-1)!.history.length).toBeLessThanOrEqual(20)
+    expect(statusOf(scenario)).toContain(code)
+    expect(statusOf(scenario)).toContain('revisão 1 aprovada')
+    expect(scenario.jamesInputs.at(-1)!.recentPlan).toContain(code)
+    expect(scenario.snapshot()).toMatchObject({ demands: 1, approvals: 1 })
+  })
+
+  it('C30 rodada pessoal não recebe o estado de demandas profissionais', async () => {
+    const { scenario, code } = await withPendingPlan()
+    await scenario.send('Agora sobre o Caderno: como está?', james.reply('Nada por lá.'))
+    expect(statusOf(scenario)).not.toContain(code)
+    expect(scenario.jamesContexts.at(-1)).toBeUndefined()
+  })
+})
+
+describe('saída da fase 2: percurso 1, etapas 1 a 6 (anexo C)', () => {
+  it('ideia → plano na conta de trabalho → detalhes → Trello → tira o front → explica os testes', async () => {
+    const scenario = createNousScenario()
+    scenario.linkTrello('orbita')
+    const cards = () => scenario.outboxMessages.filter((outboxMessage) => outboxMessage.idempotencyKey.startsWith('trello:')).length
+    const counts = () => ({ ...scenario.snapshot(), revisions: scenario.planRevisions().length, cards: cards() })
+
+    await scenario.send('Tô pensando em colocar um filtro de distância na Orbita. O que acha?', james.reply('Faz sentido; o relatório já tem a distância.'))
+    expect(counts()).toMatchObject({ demands: 0, revisions: 0, cards: 0, jobs: 0 })
+
+    scenario.planNext({ repositories: ['orbita-api', 'orbita-front'], outOfScope: ['deploy'], estimatedCostUsd: null })
+    const v1 = await scenario.send('Faz isso na Orbita, API e front.', james.plan('orbita'))
+    const code = scenario.pending()!.code
+    expect(v1.reply).toContain('revisão 1')
+    expect(scenario.plannerCalls.at(-1)).toMatchObject({ account: AgentAccountEnum.WORK })
+    expect(counts()).toMatchObject({ demands: 1, revisions: 1, cards: 0, jobs: 0 })
+
+    const details = await scenario.send('Mas cadê os detalhes das tarefas?', james.plan('orbita'))
+    expect(details.reply).toContain(code)
+    expect(details.reply).toContain('Sem parâmetros, a fixture devolve os mesmos registros')
+    expect(counts()).toMatchObject({ demands: 1, revisions: 1 })
+
+    await scenario.send('Você vai colocar no Trello?', james.reply('Depois da sua aprovação.'))
+    expect(scenario.jamesInputs.at(-1)!.demandStatus).toContain('Trello: o cartão só é criado depois da aprovação')
+    expect(counts()).toMatchObject({ demands: 1, revisions: 1, cards: 0 })
+
+    scenario.planNext({ repositories: ['orbita-api'], outOfScope: ['orbita-front', 'deploy'], estimatedCostUsd: null })
+    const v2 = await scenario.send('Pensando melhor, deixa o front de fora.', james.plan('orbita'))
+    expect(v2.reply).toContain('revisão 2')
+    expect(scenario.planRevisions().at(-1)!.repositories).toEqual(['orbita-api'])
+    expect(scenario.pending()?.code).toBe(code)
+    expect(scenario.planRevisions()[0].approvedAt).toBeUndefined()
+
+    await scenario.send('Antes de aprovar, me explica como vai testar.', james.reply('Pelos testes do relatório com e sem filtro.'))
+    expect(scenario.pending()?.code).toBe(code)
+    expect(counts()).toMatchObject({ demands: 1, revisions: 2, approvals: 0, cards: 0, jobs: 0 })
+    expect(scenario.plannerCalls.every((plannerCall) => plannerCall.account === AgentAccountEnum.WORK)).toBe(true)
+  })
 })
 
 describe('roteamento e demanda', () => {

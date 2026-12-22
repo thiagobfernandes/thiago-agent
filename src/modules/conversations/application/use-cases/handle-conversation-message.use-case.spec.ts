@@ -234,6 +234,7 @@ describe('HandleConversationMessageUseCase', () => {
       privateContext: vi.fn(async () => (text: string) => /orbita/i.test(text)),
       projectNames: vi.fn(async () => ['orbita: Orbita (ORB)']),
       recentPlan: vi.fn(async () => undefined),
+      demandStatus: vi.fn(async () => undefined),
       conversationScope: vi.fn(async () => ({
         project: { slug: 'orbita', name: 'Orbita', professional: true },
         ambiguous: false,
@@ -286,8 +287,9 @@ describe('HandleConversationMessageUseCase', () => {
         turn?.routed ? 'ORB-001 — Levantar pendências e PRs abertos' : undefined,
       ),
       privateContext: vi.fn(async () => () => false),
-      projectNames: vi.fn(async () => ['Orbita (KRO)']),
+      projectNames: vi.fn(async () => ['Orbita (ORB)']),
       recentPlan: vi.fn(async () => undefined),
+      demandStatus: vi.fn(async () => undefined),
       conversationScope: vi.fn(async () => buildPersonalScope()),
     }
     const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas, {
@@ -302,7 +304,7 @@ describe('HandleConversationMessageUseCase', () => {
       ownerMessageId: 'owner-msg-2',
     })
 
-    expect(conversationalAgent.execute).toHaveBeenCalledWith(expect.objectContaining({ projects: ['Orbita (KRO)'] }))
+    expect(conversationalAgent.execute).toHaveBeenCalledWith(expect.objectContaining({ projects: ['Orbita (ORB)'] }))
     expect(atlas.handle).toHaveBeenLastCalledWith(
       'dá uma olhada no que falta fazer naquele projeto do trampo',
       'owner-msg-2',
@@ -313,7 +315,7 @@ describe('HandleConversationMessageUseCase', () => {
   })
 
   it('should not show the projects to James when the sender is not the owner', async () => {
-    const atlas = { handle: vi.fn(async () => undefined), privateContext: vi.fn(async () => () => false), projectNames: vi.fn(async () => ['Orbita (KRO)']) }
+    const atlas = { handle: vi.fn(async () => undefined), privateContext: vi.fn(async () => () => false), projectNames: vi.fn(async () => ['Orbita (ORB)']) }
     const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas)
 
     await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'qual a capital da Austrália?' })
@@ -328,6 +330,7 @@ describe('HandleConversationMessageUseCase', () => {
       privateContext: vi.fn(async () => () => false),
       projectNames: vi.fn(async () => []),
       recentPlan: vi.fn(async () => undefined),
+      demandStatus: vi.fn(async () => undefined),
       conversationScope: vi.fn(async () => buildPersonalScope()),
     }
     const { handleConversationMessageUseCase } = buildUseCaseWithAtlas(atlas, {
@@ -347,6 +350,7 @@ describe('HandleConversationMessageUseCase', () => {
       privateContext: vi.fn(async () => (text: string) => /health/i.test(text)),
       projectNames: vi.fn(async () => []),
       recentPlan: vi.fn(async () => undefined),
+      demandStatus: vi.fn(async () => undefined),
       conversationScope: vi.fn(async () => buildPersonalScope((text) => /health/i.test(text))),
     }
     const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas)
@@ -365,6 +369,7 @@ describe('HandleConversationMessageUseCase', () => {
       privateContext: vi.fn(async () => () => true),
       projectNames: vi.fn(async () => []),
       recentPlan: vi.fn(async () => undefined),
+      demandStatus: vi.fn(async () => undefined),
       conversationScope: vi.fn(async () => ({ project: { slug: 'orbita', name: 'Orbita', professional: true }, ambiguous: false, isVisible: () => true })),
     }
     const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas)
@@ -386,6 +391,7 @@ describe('HandleConversationMessageUseCase', () => {
       privateContext: vi.fn(async () => () => true),
       projectNames: vi.fn(async () => []),
       recentPlan: vi.fn(async () => undefined),
+      demandStatus: vi.fn(async () => undefined),
       conversationScope: vi.fn(async () => ({ project: { slug: 'orbita', name: 'Orbita', professional: true }, ambiguous: false, isVisible: () => true })),
     }
     const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas)

@@ -117,13 +117,14 @@ function setup() {
     }),
     save: vi.fn(),
     findManySince: async () => [],
+    findLatestByTask: async () => undefined,
     findTransitions: vi.fn(async (taskId: string, after: number, through: number): Promise<TaskActivityEntity[]> =>
       activities.save.mock.calls
         .map(([a]) => a as TaskActivityEntity)
         .filter((a) => a.projectTaskId === taskId && (a.toProps().taskVersion ?? 0) > after && (a.toProps().taskVersion ?? 0) <= through),
     ),
   }
-  const outbox = { enqueue: vi.fn() }
+  const outbox = { enqueue: vi.fn(), findLatestDelivery: vi.fn(async () => undefined) }
   const messages = { execute: vi.fn(), findMany: vi.fn() }
   const planRevisions = new PlanRevisionInMemoryRepository()
   const tracker = new ProjectTaskTrackerService(mock(tasks), mock(activities), mock(outbox), mock(messages), planRevisions)
@@ -920,7 +921,7 @@ it('uses prior context, aliases, directories, remote IDs and multiple repos with
   const configured = ProjectEntity.create({
     ...project.toProps(),
     slug: 'orbita',
-    taskPrefix: 'KRO',
+    taskPrefix: 'ORB',
     name: 'Orbita',
     workspacePath: '/repos/k',
     settings: { repositories: ['k-api', 'k-front', 'k-docs'], aliases: ['Loja Ágil'] },

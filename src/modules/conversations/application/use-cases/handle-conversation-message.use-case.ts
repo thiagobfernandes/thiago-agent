@@ -151,8 +151,16 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     const projects = ownerMessageId ? await this.atlas?.projectNames(scope) : undefined
     // Sem plano pendente, o último plano exibido continua consultável (resumir o que foi aprovado, C15).
     const recentPlan = ownerMessageId && !pendingPlan ? await this.atlas?.recentPlan(requesterId, scope) : undefined
+    // Só o dono: o estado vem do banco e da outbox, não do histórico, e respeita o escopo da rodada.
+    const demandStatus = ownerMessageId ? await this.atlas?.demandStatus(requesterId, text, scope) : undefined
     const initialDecision = await this.decideInScope(scope, () =>
-      this.decideNextStep(conversationEntity, safeHistory, text, { projects, pendingPlan, recentPlan, trustApproval: Boolean(ownerMessageId) }),
+      this.decideNextStep(conversationEntity, safeHistory, text, {
+        projects,
+        pendingPlan,
+        recentPlan,
+        demandStatus,
+        trustApproval: Boolean(ownerMessageId),
+      }),
     )
     // Sem marca de projeto: a próxima rodada não herda o foco de uma conta que acabou de falhar.
     if (!initialDecision) return replyManaged(buildWorkAccountUnavailableReply(scope?.project?.name), { ...replyContext, contextProject: undefined })
@@ -255,13 +263,14 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     conversationEntity: ConversationEntity,
     recentMessages: ConversationMessageEntity[],
     text: string,
-    { projects, pendingPlan, recentPlan, trustApproval }: DecisionContextType,
+    { projects, pendingPlan, recentPlan, demandStatus, trustApproval }: DecisionContextType,
   ): Promise<ConversationDecisionType> {
     const agentExecutionResult = await this.conversationalAgent.execute({
       message: text,
       history: recentMessages.map((conversationMessageEntity) => mapConversationTurn(conversationMessageEntity)),
       pendingPlan,
       recentPlan,
+      demandStatus,
       projects,
     })
     const decision = agentExecutionResult.output
@@ -332,7 +341,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
   }
 }
 
-type DecisionContextType = { projects?: string[]; pendingPlan?: string; recentPlan?: string; trustApproval: boolean }
+type DecisionContextType = { projects?: string[]; pendingPlan?: string; recentPlan?: string; demandStatus?: string; trustApproval: boolean }
 
 type ReplyContextType = { contextProject?: string; inboundEventKey?: InboundEventKeyType }
 

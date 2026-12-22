@@ -60,6 +60,19 @@ describe('ConversationalAgent', () => {
     )
   })
 
+  it('should put the confirmed demand state before the new message so it outranks the history', async () => {
+    const { run, conversationalAgent } = buildConversationalAgent({ action: ConversationActionEnum.REPLY, reply: 'Pendente.' })
+
+    await conversationalAgent.execute({ message: 'já está no Trello?', history: [], demandStatus: 'ORB-001 · Trello: criação do cartão pendente' })
+
+    expect(run).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        prompt: expect.stringMatching(/Estado confirmado das demandas[^\n]*:\nORB-001 · Trello: criação do cartão pendente[\s\S]*Nova mensagem do solicitante/),
+      }),
+    )
+  })
+
   it('should describe the project action with its intents when the system prompt is built', () => {
     const systemPrompt = ConversationalDefinition.systemPrompt
 

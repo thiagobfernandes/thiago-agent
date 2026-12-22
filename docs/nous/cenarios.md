@@ -18,7 +18,7 @@ Suíte offline dos cenários do anexo A do roadmap. Roda no `npm test`, sem rede
 - `it.fails` → expectativa correta **ainda não atendida**. O teste descreve o certo; quando a tarefa indicada corrigir, ele passa a "falhar" e precisa virar `it`. Não conta como sucesso.
 - `it.todo` → fluxo que ainda não existe para testar.
 
-Resultado na branch `feat/roadmap-evolucao` depois de RM-009: **63 cenários passam · 1 falha conhecida · 6 pendentes** (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
+Resultado na branch `feat/roadmap-evolucao` depois de RM-010: **70 cenários passam · 1 falha conhecida · 4 pendentes** (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
 
 ## Cobertura por cenário
 
@@ -61,7 +61,13 @@ Resultado na branch `feat/roadmap-evolucao` depois de RM-009: **63 cenários pas
 | C18 dois planos esperando aprovação e "pode seguir" sem código: pergunta qual, nada aprovado; "aprovo CÓDIGO" depois aprova um | atendido (RM-006) | — |
 | C22 aprovação enviada antes de a revisão atual ser exibida (horário do WhatsApp): recusada, plano continua pendente; a nova aprovação libera | atendido (RM-006) | — |
 | Duas alterações simultâneas no mesmo projeto preservam as duas revisões; registro antigo sem revisão aprova como antes e não ganha resumo inventado; último plano profissional não chega a rodada pessoal | atendido (RM-006) | — |
-| C06, C25 | pendente | RM-010 |
+| C03 andamento: o James recebe o estado confirmado (código, estado, revisão, último evento, próxima ação, Trello) sem criar nada | atendido (RM-010) | — |
+| C06 "vai colocar no Trello?" com plano pendente: o cartão só vem depois da aprovação, sem nova revisão | atendido (RM-010) | — |
+| C25 entrega pendente e falha de sincronização nunca viram "cartão criado"; só o id gravado confirma | atendido (RM-010) | — |
+| Projeto sem quadro e conversa sem demanda aparecem como limitação | atendido (RM-010) | — |
+| 25 mensagens e reinício: estado e versão aprovada continuam disponíveis (C15) | atendido (RM-010) | — |
+| C30 rodada pessoal não recebe o estado de demandas profissionais | atendido (RM-010) | — |
+| Saída da fase 2: percurso 1 do anexo C, etapas 1 a 6, com contagens | atendido (RM-010) | — |
 | C04 filtro de distância: plano específico e testável com repositórios, fora do escopo, complexidade com motivo e custo desconhecido; revisão 1 no WhatsApp | atendido (RM-009) | — |
 | C24 repositório estranho: uma correção do modelo e depois recusa com a causa, sem demanda; correção que resolve vira o plano; checklist vazio e critério genérico recusados | atendido (RM-009) | — |
 | WhatsApp e cartão mostram o mesmo número de revisão; pedido de leitura continua só leitura com o plano local | atendido (RM-009) | — |
