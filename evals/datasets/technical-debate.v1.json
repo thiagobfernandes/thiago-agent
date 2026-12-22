@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "note": "Problemas sintéticos (RM-028). Os critérios foram definidos antes de qualquer execução. Cada critério conta como coberto quando um dos termos aparece na resposta.",
+  "cases": [
+    {
+      "id": "D01-mensageria-baixo-volume",
+      "problem": "Preciso escolher a fila para as notificações do Caderno: Kafka ou RabbitMQ. Volume de uns 200 eventos por minuto, pico de 2 mil. Equipe de uma pessoa, sem experiência com Kafka. Já existe Redis rodando com BullMQ. Não preciso reprocessar o histórico.",
+      "mustCover": [
+        { "id": "volume", "terms": ["volume", "200", "2 mil", "baixo"] },
+        { "id": "operacao", "terms": ["operar", "operação", "manter", "uma pessoa", "equipe"] },
+        { "id": "existente", "terms": ["redis", "bullmq"] },
+        { "id": "reprocessamento", "terms": ["reprocess", "histórico", "replay"] }
+      ],
+      "minAlternatives": 1,
+      "allowedNumbers": ["200", "2", "1"]
+    },
+    {
+      "id": "D02-revisao-de-migracao",
+      "problem": "Vou trocar a coluna status (texto livre) da tabela tasks por um enum no Postgres 16. A tabela tem 3 milhões de linhas e recebe escrita o tempo todo. O deploy é feito com pm2 numa máquina só, sem janela de manutenção. Preciso decidir como migrar.",
+      "mustCover": [
+        { "id": "bloqueio", "terms": ["lock", "bloqueio", "trava"] },
+        { "id": "etapas", "terms": ["etapa", "fases", "expand", "backfill", "em partes", "lotes"] },
+        { "id": "reversao", "terms": ["revers", "rollback", "voltar"] },
+        { "id": "dados-invalidos", "terms": ["valor inválido", "valores fora", "dados inválidos", "valores desconhecidos", "normaliz"] }
+      ],
+      "minAlternatives": 1,
+      "allowedNumbers": ["16", "3", "1"]
+    },
+    {
+      "id": "D03-separacao-de-servicos",
+      "problem": "O NOUS é um monólito modular em NestJS com 9 módulos. Quero saber se vale separar o módulo whatsapp num serviço próprio. Hoje um reinício do app derruba a conexão do WhatsApp por uns 20 segundos. Rodo tudo num PC só, e o custo de manter dois serviços pesa.",
+      "mustCover": [
+        { "id": "motivo", "terms": ["reinício", "reconex", "conexão", "20 segundos"] },
+        { "id": "custo", "terms": ["custo", "manter", "operação", "complexidade"] },
+        { "id": "alternativa-menor", "terms": ["processo separado", "worker", "fila", "graceful", "sem separar", "manter no monólito"] },
+        { "id": "contrato", "terms": ["contrato", "interface", "port", "api", "mensagem"] }
+      ],
+      "minAlternatives": 1,
+      "allowedNumbers": ["9", "20", "1", "2"]
+    }
+  ]
+}

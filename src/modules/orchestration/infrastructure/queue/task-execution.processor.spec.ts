@@ -1,4 +1,9 @@
 import { DelayedError, type Job } from 'bullmq'
+
+// O processor lê o ambiente ao ser importado (concorrência do @Processor). Sem isso o teste dependia do .env local.
+vi.hoisted(() => {
+  process.env.AGENT_WORKSPACE_PATH ??= '/tmp/nous-test-workspace'
+})
 import { CardPendingError } from '../../../project-management/index.js'
 import type { TaskJobDataType } from '../../../tasks/index.js'
 import type { ExecuteTaskUseCase } from '../../application/use-cases/execute-task.use-case.js'

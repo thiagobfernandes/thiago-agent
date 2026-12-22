@@ -6,8 +6,15 @@ export { ProjectEntity } from './domain/entities/project.entity.js'
 export { ProjectTaskEntity } from './domain/entities/project-task.entity.js'
 export { TaskActivityEntity } from './domain/entities/task-activity.entity.js'
 export type { AtlasTurn } from './application/services/atlas.service.js'
+export type { ConversationScopeType } from './application/services/conversation-scope.builder.js'
 export { AtlasService } from './application/services/atlas.service.js'
-export { ProjectExecutionService, CardPendingError } from './application/services/project-execution.service.js'
+export {
+  ProjectExecutionService,
+  CardPendingError,
+  ExecutionCanceledError,
+  CANCELED_EXECUTION_REASON,
+} from './application/services/project-execution.service.js'
 export { ProjectExecutionStageEnum } from './domain/enums/project-execution-stage.enum.js'
+export type { ProjectHandoffStepType } from './application/dtos/record-project-execution-step.dto.js'
 export { ProjectRepositoryPort } from './domain/ports/project.repository.port.js'
 export { ProjectManagementEnvironmentSchema } from './infrastructure/project-management-environment.schema.js'

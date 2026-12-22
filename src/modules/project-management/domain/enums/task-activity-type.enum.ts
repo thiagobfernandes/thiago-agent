@@ -7,4 +7,7 @@ export enum TaskActivityTypeEnum {
   COMPLETED = 'completed',
   FAILED = 'failed',
   CANCELED = 'canceled',
+  NOTE_ADDED = 'note_added',
+  CHANGE_REQUESTED = 'change_requested',
+  RESTRICTION_ADDED = 'restriction_added',
 }

@@ -9,7 +9,7 @@
   {
     "name": "Orbita",
     "slug": "orbita",
-    "taskPrefix": "KRO",
+    "taskPrefix": "ORB",
     "category": "professional",
     "account": "work",
     "repositories": ["orbita-api", "orbita-docs", "orbita-front"]
@@ -17,7 +17,7 @@
   {
     "name": "Nimbus",
     "slug": "nimbus",
-    "taskPrefix": "SKY",
+    "taskPrefix": "NIM",
     "category": "professional",
     "account": "work"
   },

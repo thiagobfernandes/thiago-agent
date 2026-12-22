@@ -10,7 +10,11 @@ export type StageMessageType = {
   content: string
   internalContent?: string
   requiresResponse?: boolean
+  // Só o histórico interno (agent_messages): não vai ao Slack.
+  internalOnly?: boolean
 }
+
+export type StageMessageOptionsType = { sensitive: boolean }
 
 const AGENT_NAMES: Record<string, string> = { supervisor: 'Supervisor', developer: 'Developer', reviewer: 'Reviewer', documentation: 'Documentation' }
 const PRIORITY_NAMES: Record<string, string> = { critical: 'crítica', high: 'alta', medium: 'média', low: 'baixa' }
@@ -29,11 +33,66 @@ export function buildApprovalMessages(rootTaskEntity: ProjectTaskEntity, taskCou
   ]
 }
 
-export function buildStageMessages(recordProjectExecutionStepDTO: RecordProjectExecutionStepDTO): StageMessageType[] {
+export function buildStageMessages(
+  recordProjectExecutionStepDTO: RecordProjectExecutionStepDTO,
+  stageMessageOptions: StageMessageOptionsType = { sensitive: false },
+): StageMessageType[] {
+  if (recordProjectExecutionStepDTO.handoff) return buildHandoffMessages(recordProjectExecutionStepDTO, stageMessageOptions)
   const stageMessageBuilder = STAGE_MESSAGE_BUILDERS[recordProjectExecutionStepDTO.stage]
   const messages = stageMessageBuilder(recordProjectExecutionStepDTO)
   if (messages.length) messages[0].internalContent = recordProjectExecutionStepDTO.resultSummary
   return messages
+}
+
+// Pergunta técnica e resposta resolvidas entre os agentes ficam no histórico interno. Só uma decisão tomada sai para o canal,
+// com o texto real dela, e nunca em projeto profissional ou confidencial. Decisão do dono sai pelo bloqueio, não por aqui.
+function buildHandoffMessages(recordProjectExecutionStepDTO: RecordProjectExecutionStepDTO, stageMessageOptions: StageMessageOptionsType): StageMessageType[] {
+  const handoff = recordProjectExecutionStepDTO.handoff!
+  const trail = buildHandoffTrail(handoff)
+  if (recordProjectExecutionStepDTO.stage === ProjectExecutionStageEnum.QUESTION)
+    return [
+      {
+        senderAgentId: 'developer',
+        recipientAgentId: 'supervisor',
+        type: AgentMessageTypeEnum.QUESTION,
+        content: handoff.question,
+        internalContent: trail,
+        internalOnly: true,
+      },
+    ]
+  const isDecision = handoff.outcome === 'decision'
+  return [
+    {
+      senderAgentId: 'supervisor',
+      recipientAgentId: 'developer',
+      type: isDecision ? AgentMessageTypeEnum.TECHNICAL_DECISION : AgentMessageTypeEnum.ANSWER,
+      content: isDecision ? `Decisão técnica: ${handoff.answer ?? ''}` : (handoff.answer ?? ''),
+      internalContent: trail,
+      internalOnly: !isDecision || stageMessageOptions.sensitive,
+    },
+  ]
+}
+
+function buildHandoffTrail(handoff: NonNullable<RecordProjectExecutionStepDTO['handoff']>): string {
+  return [
+    `Transferência ${handoff.id}`,
+    `Pergunta: ${handoff.question}`,
+    handoff.reason ? `Motivo: ${handoff.reason}` : '',
+    handoff.outcome ? `Resultado: ${handoff.outcome}` : '',
+    handoff.answer ? `Resposta: ${handoff.answer}` : '',
+    handoff.evidence.length ? `Evidências: ${handoff.evidence.join(', ')}` : '',
+    handoff.effect ? `Efeito: ${handoff.effect}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+// O cartão recebe o que ajuda quem acompanha: pergunta interna e resposta sem decisão não viram comentário, nem decisão de
+// projeto profissional ou confidencial.
+export function isCardWorthy(recordProjectExecutionStepDTO: RecordProjectExecutionStepDTO, sensitive: boolean): boolean {
+  const handoff = recordProjectExecutionStepDTO.handoff
+  if (!handoff) return true
+  return recordProjectExecutionStepDTO.stage === ProjectExecutionStageEnum.ANSWER && handoff.outcome === 'decision' && !sensitive
 }
 
 const STAGE_MESSAGE_BUILDERS: Record<ProjectExecutionStageEnum, (recordProjectExecutionStepDTO: RecordProjectExecutionStepDTO) => StageMessageType[]> = {
@@ -45,17 +104,25 @@ const STAGE_MESSAGE_BUILDERS: Record<ProjectExecutionStageEnum, (recordProjectEx
       content: 'Cartão confirmado. Execução registrada no NOUS.',
     },
   ],
+  // Registro sem o evento da transferência (antigo): o texto fica só no histórico interno. O anúncio genérico no canal
+  // ("Preciso de uma decisão", "Decisão enviada nos passos") não dizia qual pergunta nem qual decisão.
   [ProjectExecutionStageEnum.QUESTION]: () => [
     {
       senderAgentId: 'developer',
       recipientAgentId: 'supervisor',
       type: AgentMessageTypeEnum.QUESTION,
-      content: 'Preciso de uma decisão técnica para continuar.',
-      requiresResponse: true,
+      content: 'Pergunta técnica registrada.',
+      internalOnly: true,
     },
   ],
   [ProjectExecutionStageEnum.ANSWER]: () => [
-    { senderAgentId: 'supervisor', recipientAgentId: 'developer', type: AgentMessageTypeEnum.ANSWER, content: 'Decisão técnica enviada nos passos do plano.' },
+    {
+      senderAgentId: 'supervisor',
+      recipientAgentId: 'developer',
+      type: AgentMessageTypeEnum.ANSWER,
+      content: 'Resposta técnica registrada.',
+      internalOnly: true,
+    },
   ],
   [ProjectExecutionStageEnum.PLANNED]: () => [
     {

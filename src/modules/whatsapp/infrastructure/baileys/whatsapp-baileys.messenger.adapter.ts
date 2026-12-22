@@ -191,6 +191,7 @@ export class WhatsAppBaileysMessengerAdapter extends WhatsAppMessengerPort imple
       chatJid: waMessage.key.remoteJid as string,
       senderPhone,
       text,
+      sentAt: WhatsAppBaileysMessageMapper.extractSentAt(waMessage),
     }
   }
 

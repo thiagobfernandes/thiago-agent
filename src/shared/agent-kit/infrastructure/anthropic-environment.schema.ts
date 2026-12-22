@@ -1,9 +1,12 @@
 import Joi from 'joi'
+import { ModelPolicyEnum } from '../domain/model-decision.type.js'
 
 export type AnthropicEnvironmentType = {
   AGENT_WORK_PROJECTS: string
   AGENT_STANDARD_MODEL?: string
   AGENT_SUPPORT_MODEL?: string
+  AGENT_MODEL_POLICY: ModelPolicyEnum
+  AGENT_DEVELOPER_MODEL_BY_COMPLEXITY: boolean
   AGENT_ECONOMY_MODEL: string
   AGENT_CODEX_ECONOMY_MODEL?: string
   ANTHROPIC_MODEL: string
@@ -22,6 +25,13 @@ export const AnthropicEnvironmentSchema = Joi.object<AnthropicEnvironmentType>({
   AGENT_WORK_PROJECTS: Joi.string().allow('').default(''),
   AGENT_STANDARD_MODEL: Joi.string().trim().empty(''),
   AGENT_SUPPORT_MODEL: Joi.string().trim().empty('').default('sonnet'),
+  // complexity: plano e revisão simples ou médios no AGENT_SUPPORT_MODEL; principal: todo papel técnico no ANTHROPIC_MODEL.
+  AGENT_MODEL_POLICY: Joi.string()
+    .valid(...Object.values(ModelPolicyEnum))
+    .empty('')
+    .default(ModelPolicyEnum.COMPLEXITY),
+  // Experimento separado: Developer e Documentation no AGENT_STANDARD_MODEL em tarefa simples ou média sem risco elevado.
+  AGENT_DEVELOPER_MODEL_BY_COMPLEXITY: Joi.boolean().empty('').default(false),
   AGENT_ECONOMY_MODEL: Joi.string().trim().empty('').default('haiku'),
   AGENT_CODEX_ECONOMY_MODEL: Joi.string().trim().empty(''),
   ANTHROPIC_MODEL: Joi.string().default('claude-opus-5-5'),

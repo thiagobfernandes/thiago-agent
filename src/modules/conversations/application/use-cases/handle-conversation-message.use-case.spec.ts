@@ -1,16 +1,29 @@
 import { UnitOfWorkPort } from '../../../../shared/application/ports/unit-of-work.port.js'
+import type { AgentRuntimePort } from '../../../../shared/agent-kit/application/ports/agent-runtime.port.js'
+import { INVALID_STRUCTURED_OUTPUT } from '../../../../shared/agent-kit/domain/agent-output.error.js'
 import { DomainException } from '../../../../shared/domain/exceptions/domain.exception.js'
-import { ConversationActionEnum, ProjectIntentEnum, SpecialistEnum } from '../../../agents/index.js'
-import type { ConversationalAgent, ConversationDecisionType, MastersAdvisorAgent, StudyGuideAgent } from '../../../agents/index.js'
+import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
+import {
+  ConversationActionEnum,
+  ConversationalAgent,
+  ConversationIntentEnum,
+  ProjectIntentEnum,
+  SpecialistEnum,
+  UNKNOWN_PROJECT_REPLY,
+} from '../../../agents/index.js'
+import type { ConversationDecisionType, MastersAdvisorAgent, StudyGuideAgent } from '../../../agents/index.js'
 import { TaskOriginEnum } from '../../../tasks/index.js'
 import type { CreateTaskUseCase } from '../../../tasks/index.js'
-import type { AtlasService } from '../../../project-management/index.js'
+import type { AtlasService, ConversationScopeType } from '../../../project-management/index.js'
 import { ConversationEntity } from '../../domain/entities/conversation.entity.js'
 import { ConversationMessageEntity } from '../../domain/entities/conversation-message.entity.js'
 import { ConversationChannelEnum } from '../../domain/enums/conversation-channel.enum.js'
 import { ConversationMessageRoleEnum } from '../../domain/enums/conversation-message-role.enum.js'
 import { ConversationStatusEnum } from '../../domain/enums/conversation-status.enum.js'
 import type { ConversationHistoryService } from '../services/conversation-history.service.js'
+import { InboundEventInMemoryRepository } from '../../infrastructure/persistence/inbound-event.in-memory.repository.js'
+import { InboundEventService } from '../services/inbound-event.service.js'
+import type { ProjectMemoryService } from '../services/project-memory.service.js'
 import { HandleConversationMessageUseCase } from './handle-conversation-message.use-case.js'
 
 const REQUESTER_ID = '5511999999999@s.whatsapp.net'
@@ -44,13 +57,20 @@ function buildUseCase(conversationDecision: ConversationDecisionType, conversati
     createTaskUseCase as unknown as CreateTaskUseCase,
     studyGuideAgent as unknown as StudyGuideAgent,
     mastersAdvisorAgent as unknown as MastersAdvisorAgent,
+    new InboundEventService(new InboundEventInMemoryRepository()),
   )
   return { handleConversationMessageUseCase, conversationalAgent, createTaskUseCase, studyGuideAgent, mastersAdvisorAgent, savedMessages, conversationHistory }
 }
 
+// Rodada pessoal: só não vê o que `restricted` marca como protegido.
+function buildPersonalScope(restricted: (text: string) => boolean = () => false): ConversationScopeType {
+  return { ambiguous: false, isVisible: (text, contextProject) => !contextProject && !restricted(text) }
+}
+
 function buildUseCaseWithAtlas(
-  atlas: Partial<Pick<AtlasService, 'handle' | 'privateContext' | 'projectNames'>>,
+  atlas: Partial<Pick<AtlasService, 'handle' | 'privateContext' | 'projectNames' | 'conversationScope' | 'recentPlan'>>,
   conversationDecision: ConversationDecisionType = { action: ConversationActionEnum.REPLY, reply: 'oi' },
+  projectMemory?: Partial<ProjectMemoryService>,
 ) {
   const built = buildUseCase(conversationDecision, buildConversation())
   const handleConversationMessageUseCase = new HandleConversationMessageUseCase(
@@ -60,7 +80,10 @@ function buildUseCaseWithAtlas(
     built.createTaskUseCase as unknown as CreateTaskUseCase,
     built.studyGuideAgent as unknown as StudyGuideAgent,
     built.mastersAdvisorAgent as unknown as MastersAdvisorAgent,
+    new InboundEventService(new InboundEventInMemoryRepository()),
     atlas as unknown as AtlasService,
+    undefined,
+    projectMemory as ProjectMemoryService | undefined,
   )
   return { handleConversationMessageUseCase, conversationalAgent: built.conversationalAgent }
 }
@@ -74,6 +97,28 @@ function buildConversation(pendingPlan?: string): ConversationEntity {
 const incomingMessage = { channel: ConversationChannelEnum.WHATSAPP, requesterId: REQUESTER_ID, text: 'Pode seguir' }
 
 describe('HandleConversationMessageUseCase', () => {
+  it('should tell James the state is unavailable and leave the old memory out when the demand state cannot be read', async () => {
+    const atlas = {
+      handle: vi.fn(async () => undefined),
+      privateContext: vi.fn(async () => () => false),
+      projectNames: vi.fn(async () => []),
+      recentPlan: vi.fn(async () => undefined),
+      demandStatus: vi.fn(async () => {
+        throw new Error('banco fora do ar')
+      }),
+      conversationScope: vi.fn(async () => ({ ambiguous: false, isVisible: () => true })),
+    }
+    const projectMemory = { buildContext: vi.fn(async () => 'Resumo da conversa: a ORB-001 está pendente.'), recordFact: vi.fn() }
+    const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas, undefined, projectMemory)
+
+    await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'como está a ORB-001?', ownerMessageId: 'owner-msg-1' })
+
+    expect(conversationalAgent.execute).toHaveBeenCalledWith(
+      expect.objectContaining({ demandStatus: expect.stringContaining('Indisponível agora'), projectMemory: undefined }),
+    )
+    expect(projectMemory.buildContext).not.toHaveBeenCalled()
+  })
+
   it('should reply without creating a task and record both messages when the decision is a reply', async () => {
     const { handleConversationMessageUseCase, conversationalAgent, createTaskUseCase, savedMessages } = buildUseCase(
       { action: ConversationActionEnum.REPLY, reply: 'Opa, tudo certo por aqui!' },
@@ -89,6 +134,7 @@ describe('HandleConversationMessageUseCase', () => {
         { fromRequester: false, text: 'Posso seguir?' },
       ],
       pendingPlan: undefined,
+      pendingProjectPlan: false,
     })
     expect(createTaskUseCase.execute).not.toHaveBeenCalled()
     expect(conversationReplyDTO).toMatchObject({ reply: 'Opa, tudo certo por aqui!', taskId: undefined, conversationStatus: ConversationStatusEnum.IDLE })
@@ -222,7 +268,14 @@ describe('HandleConversationMessageUseCase', () => {
         turn?.routed ? '*Atlas · NOUS*\nNOUS-001 — Transcrição de áudio' : undefined,
       ),
       privateContext: vi.fn(async () => (text: string) => /orbita/i.test(text)),
-      projectNames: vi.fn(async () => ['orbita: Orbita (KRO)', 'nous: NOUS (NOUS) — é você mesmo']),
+      projectNames: vi.fn(async () => ['orbita: Orbita (ORB)']),
+      recentPlan: vi.fn(async () => undefined),
+      demandStatus: vi.fn(async () => undefined),
+      conversationScope: vi.fn(async () => ({
+        project: { slug: 'orbita', name: 'Orbita', professional: true },
+        ambiguous: false,
+        isVisible: () => true,
+      })),
     }
     const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas, {
       action: ConversationActionEnum.PROJECT,
@@ -245,6 +298,11 @@ describe('HandleConversationMessageUseCase', () => {
       REQUESTER_ID,
       expect.objectContaining({ routed: ProjectIntentEnum.PLAN, projectSlug: 'nous' }),
     )
+    expect(atlas.conversationScope).toHaveBeenCalledWith('Não é para a orbita, é para você mesmo James', {
+      pendingProjectId: undefined,
+      previousContextProject: undefined,
+    })
+    expect(atlas.projectNames).toHaveBeenCalledWith(expect.objectContaining({ project: expect.objectContaining({ slug: 'orbita' }) }))
     expect(conversationReplyDTO.reply).toContain('NOUS-001')
   })
 
@@ -262,10 +320,13 @@ describe('HandleConversationMessageUseCase', () => {
   it('should hand the message to Atlas with the intent James chose when the decision is a project', async () => {
     const atlas = {
       handle: vi.fn(async (_text: string, _ownerMessageId: string | undefined, _requesterId: string, turn?: { routed?: ProjectIntentEnum }) =>
-        turn?.routed ? 'KRO-001 — Levantar pendências e PRs abertos' : undefined,
+        turn?.routed ? 'ORB-001 — Levantar pendências e PRs abertos' : undefined,
       ),
       privateContext: vi.fn(async () => () => false),
-      projectNames: vi.fn(async () => ['Orbita (KRO)']),
+      projectNames: vi.fn(async () => ['Orbita (ORB)']),
+      recentPlan: vi.fn(async () => undefined),
+      demandStatus: vi.fn(async () => undefined),
+      conversationScope: vi.fn(async () => buildPersonalScope()),
     }
     const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas, {
       action: ConversationActionEnum.PROJECT,
@@ -279,18 +340,18 @@ describe('HandleConversationMessageUseCase', () => {
       ownerMessageId: 'owner-msg-2',
     })
 
-    expect(conversationalAgent.execute).toHaveBeenCalledWith(expect.objectContaining({ projects: ['Orbita (KRO)'] }))
+    expect(conversationalAgent.execute).toHaveBeenCalledWith(expect.objectContaining({ projects: ['Orbita (ORB)'] }))
     expect(atlas.handle).toHaveBeenLastCalledWith(
       'dá uma olhada no que falta fazer naquele projeto do trampo',
       'owner-msg-2',
       REQUESTER_ID,
       expect.objectContaining({ routed: ProjectIntentEnum.PLAN, development: true }),
     )
-    expect(conversationReplyDTO.reply).toBe('KRO-001 — Levantar pendências e PRs abertos')
+    expect(conversationReplyDTO.reply).toBe('ORB-001 — Levantar pendências e PRs abertos')
   })
 
   it('should not show the projects to James when the sender is not the owner', async () => {
-    const atlas = { handle: vi.fn(async () => undefined), privateContext: vi.fn(async () => () => false), projectNames: vi.fn(async () => ['Orbita (KRO)']) }
+    const atlas = { handle: vi.fn(async () => undefined), privateContext: vi.fn(async () => () => false), projectNames: vi.fn(async () => ['Orbita (ORB)']) }
     const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas)
 
     await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'qual a capital da Austrália?' })
@@ -300,7 +361,14 @@ describe('HandleConversationMessageUseCase', () => {
   })
 
   it('should explain that project management is off when Atlas gives no answer to a project decision', async () => {
-    const atlas = { handle: vi.fn(async () => undefined), privateContext: vi.fn(async () => () => false), projectNames: vi.fn(async () => []) }
+    const atlas = {
+      handle: vi.fn(async () => undefined),
+      privateContext: vi.fn(async () => () => false),
+      projectNames: vi.fn(async () => []),
+      recentPlan: vi.fn(async () => undefined),
+      demandStatus: vi.fn(async () => undefined),
+      conversationScope: vi.fn(async () => buildPersonalScope()),
+    }
     const { handleConversationMessageUseCase } = buildUseCaseWithAtlas(atlas, {
       action: ConversationActionEnum.PROJECT,
       reply: 'Vou passar pro Atlas.',
@@ -312,19 +380,63 @@ describe('HandleConversationMessageUseCase', () => {
     expect(conversationReplyDTO.reply).toMatch(/gestão de projetos está desligada/)
   })
 
-  it('should show the owner the whole history when earlier messages are about a professional project', async () => {
+  it('should hide professional messages from the owner too when the round is personal', async () => {
     const atlas = {
       handle: vi.fn(async () => undefined),
       privateContext: vi.fn(async () => (text: string) => /health/i.test(text)),
-      projectNames: vi.fn(async () => ['orbita: Orbita (KRO)']),
+      projectNames: vi.fn(async () => []),
+      recentPlan: vi.fn(async () => undefined),
+      demandStatus: vi.fn(async () => undefined),
+      conversationScope: vi.fn(async () => buildPersonalScope((text) => /health/i.test(text))),
     }
     const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas)
 
     await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'como está a implementação?', ownerMessageId: 'm4' })
 
     expect(conversationalAgent.execute).toHaveBeenCalledWith(
-      expect.objectContaining({ history: expect.arrayContaining([expect.objectContaining({ text: expect.stringMatching(/health/i) })]) }),
+      expect.objectContaining({ history: expect.not.arrayContaining([expect.objectContaining({ text: expect.stringMatching(/health/i) })]) }),
     )
+    expect(conversationalAgent.execute).not.toHaveBeenCalledWith(expect.objectContaining({ history: [] }))
+  })
+
+  it('should run James under the professional project context so the runtime picks the work account', async () => {
+    const atlas = {
+      handle: vi.fn(async () => undefined),
+      privateContext: vi.fn(async () => () => true),
+      projectNames: vi.fn(async () => []),
+      recentPlan: vi.fn(async () => undefined),
+      demandStatus: vi.fn(async () => undefined),
+      conversationScope: vi.fn(async () => ({ project: { slug: 'orbita', name: 'Orbita', professional: true }, ambiguous: false, isVisible: () => true })),
+    }
+    const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas)
+    let contextProject: unknown
+    const decide = conversationalAgent.execute.getMockImplementation()!
+    conversationalAgent.execute.mockImplementation(async () => {
+      contextProject = CorrelationContext.get().contextProject
+      return decide()
+    })
+
+    await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'e a orbita?', ownerMessageId: 'm5' })
+
+    expect(contextProject).toEqual({ slug: 'orbita', professional: true })
+  })
+
+  it('should stop instead of falling back to the personal account when the work account fails', async () => {
+    const atlas = {
+      handle: vi.fn(async () => undefined),
+      privateContext: vi.fn(async () => () => true),
+      projectNames: vi.fn(async () => []),
+      recentPlan: vi.fn(async () => undefined),
+      demandStatus: vi.fn(async () => undefined),
+      conversationScope: vi.fn(async () => ({ project: { slug: 'orbita', name: 'Orbita', professional: true }, ambiguous: false, isVisible: () => true })),
+    }
+    const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas)
+    conversationalAgent.execute.mockRejectedValueOnce(new Error('work account down'))
+
+    const conversationReplyDTO = await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'e a orbita?', ownerMessageId: 'm6' })
+
+    expect(conversationReplyDTO.reply).toMatch(/conta de trabalho/)
+    expect(conversationalAgent.execute).toHaveBeenCalledTimes(1)
   })
 
   it('should hide the private history from James when the sender is not the owner', async () => {
@@ -341,5 +453,81 @@ describe('HandleConversationMessageUseCase', () => {
 
     await expect(handleConversationMessageUseCase.execute({ ...incomingMessage, text: '   ' })).rejects.toBeInstanceOf(DomainException)
     expect(conversationalAgent.execute).not.toHaveBeenCalled()
+  })
+
+  describe('contrato de intenção com o agente real e o runtime simulado (RM-011)', () => {
+    const buildWithRuntime = (run: () => Promise<unknown>, pendingPlan?: string) => {
+      const built = buildUseCase({ action: ConversationActionEnum.REPLY, reply: 'não usado' }, buildConversation(pendingPlan))
+      const atlas = {
+        handle: vi.fn(async (_text: string, _ownerMessageId: string | undefined, _requesterId: string, turn?: { routed?: ProjectIntentEnum }) =>
+          turn?.routed ? 'Plano pro Orbita · revisão 2' : undefined,
+        ),
+        privateContext: vi.fn(async () => () => false),
+        projectNames: vi.fn(async () => ['orbita: Orbita (ORB)']),
+        recentPlan: vi.fn(async () => undefined),
+        demandStatus: vi.fn(async () => undefined),
+        conversationScope: vi.fn(async () => buildPersonalScope()),
+      }
+      const conversationEntity = buildConversation(pendingPlan)
+      built.conversationHistory.findOrCreateConversation.mockResolvedValue(conversationEntity)
+      const useCase = new HandleConversationMessageUseCase(
+        { run: vi.fn(<Result>(work: () => Promise<Result>) => work()), afterCommit: vi.fn() } as unknown as UnitOfWorkPort,
+        built.conversationHistory as unknown as ConversationHistoryService,
+        new ConversationalAgent({ run } as unknown as AgentRuntimePort),
+        built.createTaskUseCase as unknown as CreateTaskUseCase,
+        built.studyGuideAgent as unknown as StudyGuideAgent,
+        built.mastersAdvisorAgent as unknown as MastersAdvisorAgent,
+        new InboundEventService(new InboundEventInMemoryRepository()),
+        atlas as unknown as AtlasService,
+      )
+      return { useCase, atlas, conversationEntity, createTaskUseCase: built.createTaskUseCase }
+    }
+
+    it('should send a refine with a demand code to the Atlas as a plan for the same demand', async () => {
+      const run = vi.fn(async () => ({
+        output: { intent: ConversationIntentEnum.REFINE, reply: 'Vou passar pro Atlas.', projectSlug: 'orbita', demandCode: 'ORB-008', note: 'Front fora' },
+      }))
+      const { useCase, atlas } = buildWithRuntime(run)
+
+      const conversationReplyDTO = await useCase.execute({ ...incomingMessage, text: 'na ORB-008 deixa o front de fora', ownerMessageId: 'owner-1' })
+
+      expect(atlas.handle).toHaveBeenLastCalledWith(
+        'na ORB-008 deixa o front de fora',
+        'owner-1',
+        REQUESTER_ID,
+        expect.objectContaining({ routed: ProjectIntentEnum.PLAN, projectSlug: 'orbita' }),
+      )
+      expect(conversationReplyDTO.reply).toBe('Plano pro Orbita · revisão 2')
+    })
+
+    it('should answer a project the backend does not know with a question and no effect', async () => {
+      const run = vi.fn(async () => ({ output: { intent: ConversationIntentEnum.REQUEST, reply: 'Vou passar pro Atlas.', projectSlug: 'inventado' } }))
+      const { useCase, atlas, createTaskUseCase, conversationEntity } = buildWithRuntime(run)
+
+      const conversationReplyDTO = await useCase.execute({ ...incomingMessage, text: 'faz isso no inventado', ownerMessageId: 'owner-2' })
+
+      expect(conversationReplyDTO.reply).toBe(UNKNOWN_PROJECT_REPLY)
+      expect(atlas.handle).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.anything(),
+        expect.objectContaining({ routed: expect.anything() }),
+      )
+      expect(createTaskUseCase.execute).not.toHaveBeenCalled()
+      expect(conversationEntity.pendingPlan).toBeUndefined()
+    })
+
+    it('should turn an output outside the contract into a question without writing a plan or a task', async () => {
+      const run = vi.fn(async () => {
+        throw new DomainException('run-agent-conversational', INVALID_STRUCTURED_OUTPUT, 'intent: invalid option')
+      })
+      const { useCase, createTaskUseCase, conversationEntity } = buildWithRuntime(run, '1. Mandar o resumo')
+
+      const conversationReplyDTO = await useCase.execute({ ...incomingMessage, text: 'manda ver', ownerMessageId: 'owner-3' })
+
+      expect(conversationReplyDTO.reply).toMatch(/Não consegui entender direito/)
+      expect(createTaskUseCase.execute).not.toHaveBeenCalled()
+      expect(conversationEntity.pendingPlan).toBe('1. Mandar o resumo')
+    })
   })
 })

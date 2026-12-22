@@ -8,6 +8,10 @@ import { AgentToolPresets } from '../../../shared/agent-kit/domain/agent-tool.js
 const DocumentationReportSchema = z.object({
   summary: z.string(),
   updatedFiles: z.array(z.string()),
+  decisionProposals: z
+    .array(z.string())
+    .optional()
+    .describe('Decisões técnicas relevantes que não couberam num registro existente do repositório: uma frase cada, para o dono decidir se registra.'),
 })
 
 export const DocumentationDefinition = defineAgent({
@@ -24,6 +28,8 @@ export const DocumentationDefinition = defineAgent({
     'Altere somente arquivos de documentação (README, arquivos .md, pasta docs/); nunca altere código-fonte nem testes.',
     'Mantenha o idioma e o estilo da documentação existente; não crie documentação para o que não mudou.',
     'Se nada precisar ser atualizado, não altere arquivos e diga isso no resumo.',
+    'Decisão técnica relevante nas alterações (biblioteca trocada, padrão novo, formato de dado, contrato): registre-a só onde o repositório já registra decisões (ex: docs/adr/, docs/decisions/, um arquivo de decisões já existente), no formato dele. Sem esse lugar, não crie pasta nem arquivo de ADR: descreva a proposta em decisionProposals.',
+    'Registre só o que as alterações revisadas mostram. Hipótese ou ideia não vira decisão.',
     'Termine quando a documentação estiver coerente com as alterações.',
   ].join('\n'),
 })

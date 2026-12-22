@@ -28,6 +28,14 @@
     "mode": "original",
     "sha256": "14784a2cc99a6356f9575b1ddfeb5a21a16c51330427ec009329779199275b14"
   },
+  "receiving-code-review": {
+    "origin": "https://github.com/obra/superpowers/tree/522986dabe61efd8bee711a6ffe30df679cf6195/skills/receiving-code-review",
+    "version": "522986dabe61efd8bee711a6ffe30df679cf6195",
+    "license": "MIT",
+    "mode": "adapted",
+    "changes": "Revisão vem do Reviewer da mesma task: dúvidas vão para technicalQuestion, divergência para reviewResponses com evidência e alternativa; nova seção para correção que quebra teste válido; retirados o parceiro humano e as respostas em thread do GitHub.",
+    "sha256": "e17b7834cc1ae48327ad64de27ac8fd51fe1ad3a12a991eb6599de84efc80b8c"
+  },
   "systematic-debugging": {
     "origin": "https://github.com/obra/superpowers/tree/522986dabe61efd8bee711a6ffe30df679cf6195/skills/systematic-debugging",
     "version": "522986dabe61efd8bee711a6ffe30df679cf6195",
@@ -43,5 +51,13 @@
     "mode": "adapted",
     "changes": "Descrição limitada a projetos com testes; a regra de apagar código vale só para o que foi escrito na própria task; exceções vão para o resumo em vez de pedir aprovação.",
     "sha256": "57b10c8c7c2cee0f0375f043b43042d7155c57fa403502d21d9150000ac29f9e"
+  },
+  "verification-before-completion": {
+    "origin": "https://github.com/obra/superpowers/tree/522986dabe61efd8bee711a6ffe30df679cf6195/skills/verification-before-completion",
+    "version": "522986dabe61efd8bee711a6ffe30df679cf6195",
+    "license": "MIT",
+    "mode": "adapted",
+    "changes": "Trocada a seção de delegação a agentes pelo bloco verification do relatório do Developer (critérios, comandos com código de saída, lacunas).",
+    "sha256": "e2a0cd4495d556daad621fd1111f14f9b6073f9ac26f3215bb9b86e685cfbf58"
   }
 }

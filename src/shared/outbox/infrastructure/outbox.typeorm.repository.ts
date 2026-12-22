@@ -26,6 +26,16 @@ export class OutboxTypeormRepository extends OutboxRepositoryPort {
       .execute()
   }
 
+  async findLatestByKeyPrefix(keyPrefix: string): Promise<OutboxMessageEntity | undefined> {
+    const outboxMessageOrmEntity = await this.repository
+      .createQueryBuilder('msg')
+      .where("msg.idempotency_key LIKE :pattern ESCAPE '\\'", { pattern: escapeLikePattern(keyPrefix) + '%' })
+      .orderBy('msg.created_at', 'DESC')
+      .addOrderBy('msg.id', 'DESC')
+      .getOne()
+    return outboxMessageOrmEntity?.toModel()
+  }
+
   async findDue(now: Date, limit: number): Promise<OutboxMessageEntity[]> {
     // Reserva o lote por tempo limitado. Uma queda devolve as entregas à próxima varredura.
     return this.repository.manager.transaction(async (manager) => {
@@ -54,4 +64,8 @@ export class OutboxTypeormRepository extends OutboxRepositoryPort {
   async save(outboxMessageEntity: OutboxMessageEntity): Promise<void> {
     await this.repository.save(OutboxMessageOrmEntity.fromModel(outboxMessageEntity))
   }
+}
+
+function escapeLikePattern(text: string): string {
+  return text.replace(/[\\%_]/g, (character) => '\\' + character)
 }

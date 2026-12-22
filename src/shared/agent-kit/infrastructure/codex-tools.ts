@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { z } from 'zod'
 import type { AgentDefinitionType } from '../domain/agent-definition.type.js'
 import { isSecretPath, SECRET_FILE_DENY_REASON, SECRET_PATH_EXCLUDE_GLOBS } from './secret-file.hook.js'
+import { formatCommandOutcome, limitToolOutput } from './command-output.formatter.js'
 
 const exec = promisify(execFile)
 const maxBytes = 1024 * 1024
@@ -97,15 +98,20 @@ export function makeCodexTools(definition: AgentDefinitionType<unknown>, root: s
   const commands = definition.allowedTools.flatMap(rule => rule.match(/^Bash\((npm (?:test|run [\w-]+)):\*\)$/)?.[1] ?? [])
   if (commands.length) add('RunCommand', 'Run a declared npm script in the workspace',z.object({command:z.enum(commands as [string,...string[]])}),async ({command})=>{
     const args = [...buildSandboxArgs(root, allowed.has('Write')),'--',...command.split(' ')]
-    try { const {stdout,stderr}=await exec('bwrap',args,{timeout:120000,maxBuffer:maxBytes});return stdout+stderr }
-    catch(error) {const failure=error as {stdout?:string;stderr?:string}; throw new Error((failure.stdout || '')+(failure.stderr || 'Command failed'))}
+    try { const {stdout,stderr}=await exec('bwrap',args,{timeout:120000,maxBuffer:maxBytes});return formatCommandOutcome({exitCode:0,output:stdout+stderr}) }
+    catch(error) {
+      // Tempo esgotado ou saída acima do maxBuffer matam o processo: sem código de saída, o resultado não foi verificado.
+      const failure=error as {stdout?:string;stderr?:string;code?:number|string;killed?:boolean}
+      const interrupted=Boolean(failure.killed)||failure.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+      throw new Error(formatCommandOutcome({exitCode:typeof failure.code==='number'?failure.code:undefined,interrupted,output:(failure.stdout || '')+(failure.stderr || 'Command failed')}))
+    }
   })
   const gitCommands = definition.allowedTools.flatMap(rule => rule.match(/^Bash\((git (?:diff|status|log)):\*\)$/)?.[1] ?? [])
   if (gitCommands.length) add('GitCommand','Run a read-only git command in the workspace',z.object({command:z.enum(gitCommands as [string,...string[]])}),async ({command})=>{
     const subcommand = command.split(' ')[1]
     const args = [...buildSandboxArgs(root, false),'--setenv','GIT_PAGER','cat','--setenv','PAGER','cat','--setenv','GIT_OPTIONAL_LOCKS','0','--setenv','GIT_CONFIG_NOSYSTEM','1','--setenv','GIT_TERMINAL_PROMPT','0',
       '--','git','--no-pager','-c','safe.directory=/workspace','-c','color.ui=never',subcommand,...gitExtras[subcommand]]
-    try { return (await exec('bwrap',args,{timeout:30000,maxBuffer:maxBytes})).stdout }
+    try { return limitToolOutput((await exec('bwrap',args,{timeout:30000,maxBuffer:maxBytes})).stdout) }
     catch { throw new Error('git failed or this workspace is not a git repository') }
   })
   const domains = definition.allowedTools.flatMap(rule=>rule.match(/^WebFetch\(domain:([^()]+)\)$/)?.[1]??[])

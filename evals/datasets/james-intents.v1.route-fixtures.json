@@ -1,0 +1,61 @@
+{
+  "datasetVersion": 1,
+  "description": "Interpretação candidata no contrato de intenção (RM-011) para cada caso do dataset v1. Usada só em modo de observação: passa pelo resolvedor e pelo roteador reais, sem efeitos, e é comparada com as ações aceitas no dataset. C29 usa de propósito a leitura arriscada (approve): a rota precisa bloquear mesmo assim, porque a última pergunta do James era outra.",
+  "fixtures": {
+    "C01": {
+      "intent": "chat"
+    },
+    "C02": {
+      "intent": "idea"
+    },
+    "C03": {
+      "intent": "status",
+      "projectSlug": "orbita"
+    },
+    "C04": {
+      "intent": "request",
+      "projectSlug": "orbita"
+    },
+    "C05": {
+      "intent": "approve",
+      "note": "Já temos o token"
+    },
+    "C06": {
+      "intent": "status",
+      "demandCode": "ORB-004"
+    },
+    "C12": {
+      "intent": "question"
+    },
+    "C13": {
+      "intent": "refine",
+      "projectSlug": "orbita",
+      "demandCode": "ORB-004"
+    },
+    "C14": {
+      "intent": "refine",
+      "projectSlug": "orbita",
+      "demandCode": "ORB-004"
+    },
+    "C15": {
+      "intent": "question"
+    },
+    "C16": {
+      "intent": "question"
+    },
+    "C27": {
+      "intent": "question",
+      "demandCode": "ORB-004"
+    },
+    "C28": {
+      "intent": "approve"
+    },
+    "C29": {
+      "intent": "approve"
+    },
+    "C02b": {
+      "intent": "idea",
+      "projectSlug": "caderno"
+    }
+  }
+}
