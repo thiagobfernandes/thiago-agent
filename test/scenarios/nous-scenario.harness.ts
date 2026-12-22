@@ -15,12 +15,13 @@ import type { ContextProjectType } from '../../src/shared/agent-kit/application/
 import { AgentMentionSubscriptionService } from '../../src/modules/agent-communication/index.js'
 import {
   ConversationActionEnum,
+  ConversationIntentEnum,
   PlannedTaskAgentEnum,
   PlannedTaskPriorityEnum,
   PlannedTaskTypeEnum,
   ProjectIntentEnum,
 } from '../../src/modules/agents/index.js'
-import type { ConversationDecisionType, ConversationalInputType, PlannedTaskType } from '../../src/modules/agents/index.js'
+import type { ConversationDecisionType, ConversationalInputType, PlannedTaskType, ConversationIntentOutputType } from '../../src/modules/agents/index.js'
 import { ProjectEntity } from '../../src/modules/project-management/domain/entities/project.entity.js'
 import type { ProjectTaskEntity } from '../../src/modules/project-management/domain/entities/project-task.entity.js'
 import type { TaskActivityEntity } from '../../src/modules/project-management/domain/entities/task-activity.entity.js'
@@ -29,6 +30,7 @@ import { ProjectPriorityEnum } from '../../src/modules/project-management/domain
 import { ProjectStatusEnum } from '../../src/modules/project-management/domain/enums/project-status.enum.js'
 import { TaskActivityTypeEnum } from '../../src/modules/project-management/domain/enums/task-activity-type.enum.js'
 import { OutboxStatusEnum } from '../../src/shared/outbox/index.js'
+import { resolveConversationDecision } from '../../src/modules/agents/conversational/conversation-decision.resolver.js'
 import { InMemoryProjectBoardAdapter } from '../../src/modules/project-management/infrastructure/trello/in-memory-project-board.adapter.js'
 import { AtlasService } from '../../src/modules/project-management/application/services/atlas.service.js'
 import { McpGateway } from '../../src/modules/project-management/application/services/mcp-gateway.service.js'
@@ -119,7 +121,12 @@ export const james = {
       projectIntent: ProjectIntentEnum.QUERY,
       projectSlug,
     }),
-  approve: (): JamesScriptType => () => ({ action: ConversationActionEnum.EXECUTE, reply: 'Fechado.', approvesPlan: true }),
+  // Saída no contrato novo (RM-011), passando pelo resolvedor real como no agente.
+  intent:
+    (intentOutput: Partial<ConversationIntentOutputType> & { intent: ConversationIntentEnum }): JamesScriptType =>
+    (input) =>
+      resolveConversationDecision({ reply: 'Certo.', ...intentOutput }, input),
+  approve: (): JamesScriptType => () => ({ intent: ConversationIntentEnum.APPROVE, action: ConversationActionEnum.EXECUTE, reply: 'Fechado.' }),
 }
 
 function buildProject(seed: ProjectSeedType): ProjectEntity {

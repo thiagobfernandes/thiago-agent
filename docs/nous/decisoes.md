@@ -312,3 +312,50 @@ O `ConversationalAgent.execute` passa a saída por `resolveConversationDecision`
   - `conversational.agent.spec.ts`, com o prompt, o conhecimento e a rota;
   - três casos em `handle-conversation-message.use-case.spec.ts`: ajuste com código vai ao Atlas, projeto desconhecido vira pergunta, saída inválida não grava nada.
 - Não validado: a qualidade linguística e a escolha de intenção no modelo real. O `agents:eval:james` (pago) agora registra também `intent`; o dataset v1 continua pontuando pela rota.
+
+## RM-012
+
+### Caminho único
+
+```
+mensagem
+  → comandos completos (texto inteiro, sem citação): routeBeforeInterpretation + Atlas.handle(commandsOnly)
+  → James (intenção) → resolveConversationDecision (RM-011)
+  → routeConversation → uma rota: ATLAS_APPROVAL | ATLAS_LEGACY_PLAN | ATLAS_PROJECT | ATLAS_COMMAND | ATLAS_PROPOSAL | BLOCKED | APPLY
+  → followRoute (um efeito) ou applyDecision (plano do James, execução aprovada, descarte, especialista, reinício)
+```
+
+### O que saiu e o que ficou
+
+| Antes | Agora | Por quê |
+|---|---|---|
+| Plano antigo do James era reinterpretado antes do James por regex sobre a mensagem (`sim`, `ajuste`, `mude`, `dentro`, `verifique`, `prefiro`) | Só a frase fixa de aprovação passa antes do James. Ajuste em texto livre vai pela intenção `refine` ou `approve` | Item 3: retirar regex que reinterpretam linguagem livre |
+| `resumeCommand` aceitava "retoma CÓDIGO" em qualquer ponto do texto | Precisa começar a mensagem, sem pergunta e sem aspas. "Pode retomar a ORB-003" chega ao Atlas como `retoma ORB-003` pela intenção `resume` | Item 1: nunca disparar por substring em citação ou documento |
+| Desistência em texto livre de um plano do Atlas só limpava a conversa (a demanda ficava esperando aprovação) | Intenção `cancel` vira `cancela` no Atlas, que descarta a demanda pendente | Um caminho com efeito coerente |
+| `approvesPlan` (campo do modelo) aprovava mesmo com outra ação | Só a rota `execute` aprova. O campo saiu do contrato, do resolvedor, do scorer e do harness | Item 4: retirar leitores antigos |
+| — | Aprovação que cita código diferente do plano em discussão é bloqueada e explicada | Item 3: conflito bloqueia a ação de risco |
+
+Ficam, por serem validação de domínio e não leitura de intenção:
+
+- `classifyRequest` e `TaskManager.classify`, que dão a operação, ou seja, permissão de leitura ou escrita;
+- `findWithdrawnRepositories`, que lê o repositório retirado;
+- a detecção de credenciais;
+- `classifyDemandMessage`, que separa nota, ajuste e retirada dentro de `refine`.
+
+O último é o próximo a sair, quando o James devolver o subtipo do ajuste. `development` continua no `AtlasTurn` com o sentido "pedido de plano", nunca categoria: a operação sai do texto no Atlas, e C07 prova que um pedido sem verbo pergunta antes de criar.
+
+### Modo de observação
+
+`evals/datasets/james-intents.v1.route-fixtures.json` traz a interpretação candidata de cada caso do dataset v1. `evals/james-intent.route-comparison.spec.ts` passa cada uma pelo resolvedor e pelo roteador reais, sem efeitos, e confere que o efeito está entre os aceitos. Os 15 casos mantêm o efeito.
+
+C29 está com `chat` porque é a leitura certa. Se o modelo disser `approve`, a rota aprova: essa é a falha conhecida que RM-013 resolve, prendendo a aprovação ao plano.
+
+### Provas
+
+- Offline:
+  - `conversation.router.spec.ts`;
+  - teste de citação em `project-management.spec.ts`;
+  - cenários "roteamento central (RM-012)";
+  - o spec de comparação;
+  - os testes antigos de plano legado, ajustados para a regra nova (o ajuste em texto livre chama o James uma vez; a frase fixa segue direto).
+- Não validado: a escolha de intenção no modelo real (eval pago).

@@ -12,7 +12,14 @@ import { CorrelationContext } from '../../../../shared/observability/context/cor
 import { AgentRoleEnum } from '../../../../shared/agent-kit/domain/agent-role.enum.js'
 import { OutboxHandlerRegistry, OutboxMessageEntity } from '../../../../shared/outbox/index.js'
 import { AgentMentionSubscriptionService } from '../../../agent-communication/index.js'
-import { ConversationActionEnum, PlannedTaskAgentEnum, PlannedTaskPriorityEnum, PlannedTaskTypeEnum, ProjectIntentEnum } from '../../../agents/index.js'
+import {
+  ConversationActionEnum,
+  ConversationIntentEnum,
+  PlannedTaskAgentEnum,
+  PlannedTaskPriorityEnum,
+  PlannedTaskTypeEnum,
+  ProjectIntentEnum,
+} from '../../../agents/index.js'
 import { ProjectEntity } from '../../domain/entities/project.entity.js'
 import type { ProjectTaskEntity } from '../../domain/entities/project-task.entity.js'
 import { ProjectCategoryEnum } from '../../domain/enums/project-category.enum.js'
@@ -431,6 +438,21 @@ it('refuses to resume a task that is not blocked or comes from someone other tha
   expect(requeue.execute).not.toHaveBeenCalled()
 })
 
+it('never runs a direct command found inside a quotation or a pasted document (RM-012)', async () => {
+  const { atlas, requeue, create } = setup()
+  await atlas.handle('Atlas planeje login Contexty', 'plan', 'owner')
+  const commandsOnly = { pending: undefined, immediate: false, approval: false, commandsOnly: true, change: () => undefined }
+  for (const text of [
+    'O cliente escreveu: "retoma CTX-001"',
+    'Encaminhado:\nretoma CTX-001',
+    'Ele disse aprovo CTX-001, o que acha?',
+    'Veja a mensagem: “cancela CTX-001”',
+  ])
+    expect((await atlas.handle(text, 'q-' + text.length, 'owner', commandsOnly)) ?? '').not.toMatch(/retomada|aprovado|cancelad/i)
+  expect(requeue.execute).not.toHaveBeenCalled()
+  expect(create.execute).not.toHaveBeenCalled()
+})
+
 it('discovers a sole workspace but stops before writing if the selection is ambiguous', async () => {
   const { board, provision } = setup()
   vi.spyOn(board, 'findWorkspaceId').mockReturnValue(undefined)
@@ -674,6 +696,10 @@ it('should keep decisions from a legacy plan and accept the next owner confirmat
   const { atlas, agent, create, provision, rows, outbox, registry, board, executions } = setup()
   await provision.execute(false)
   const { send, james, legacyQueue } = ownerChat(atlas, 'Criar uma skill dentro do agent-workspace, sem commit. Qual ferramenta usar?')
+  // O ajuste em texto livre é interpretado pelo James (RM-012); a frase fixa de aprovação depois segue direto.
+  james.execute.mockResolvedValueOnce({
+    output: { intent: ConversationIntentEnum.REFINE, action: ConversationActionEnum.PROPOSE_PLAN, reply: 'Ajusto o plano.' },
+  } as never)
   const proposal = await send('sim crie dentro po e verifique qual seria a melhor ferramenta')
   expect(proposal.reply).toContain('pode seguir')
   expect(agent.execute).toHaveBeenCalledWith(
@@ -687,7 +713,7 @@ it('should keep decisions from a legacy plan and accept the next owner confirmat
   expect(create.execute).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'after-card')
   const [task] = [...rows.values()]
   expect(task.status).toBe(Status.TODO)
-  expect(james.execute).not.toHaveBeenCalled()
+  expect(james.execute).toHaveBeenCalledTimes(1)
   expect(legacyQueue.execute).not.toHaveBeenCalled()
 
   const sync = outbox.enqueue.mock.calls.map(([entry]) => entry).find((entry) => entry.operation === 'card.sync' && entry.payload.projectTaskId === task.id)
@@ -729,7 +755,7 @@ it('should approve the pending plan when James routes to the project but flags t
   const { atlas } = setup()
   const { send, james } = ownerChat(atlas)
   await send('Crie login no Contexty')
-  james.execute.mockResolvedValueOnce({ output: { action: ConversationActionEnum.PROJECT, reply: 'Fechou', approvesPlan: true } } as never)
+  james.execute.mockResolvedValueOnce({ output: { intent: ConversationIntentEnum.APPROVE, action: ConversationActionEnum.EXECUTE, reply: 'Fechou' } } as never)
   expect((await send('manda bala nisso aí')).reply).toContain('CTX-001 aprovado')
 })
 

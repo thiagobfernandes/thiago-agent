@@ -48,7 +48,7 @@ function routeIntent(context: ResolutionContextType): Partial<ConversationDecisi
     case Intent.REFINE:
       return routeRefine(context)
     case Intent.APPROVE:
-      return context.hasPendingPlan ? { action: Action.EXECUTE, approvesPlan: true } : routeTargeted(context, NOTHING_TO_APPROVE_REPLY)
+      return context.hasPendingPlan ? { action: Action.EXECUTE } : routeTargeted(context, NOTHING_TO_APPROVE_REPLY)
     case Intent.CANCEL:
       return context.hasPendingPlan && !context.demandCode ? { action: Action.DISCARD_PLAN } : routeTargeted(context, MISSING_TARGET_REPLY)
     case Intent.RESUME:
@@ -84,14 +84,13 @@ function baseDecision({ intentOutput, projectSlug, demandCode }: ResolutionConte
     action: Action.REPLY,
     projectSlug,
     demandCode,
-    approvesPlan: false,
     // Nota só existe em ajuste ou aprovação; numa pergunta o plano fica intacto.
     note: intentOutput.intent === Intent.REFINE || intentOutput.intent === Intent.APPROVE ? intentOutput.note?.trim() || undefined : undefined,
   }
 }
 
 function clarify(intentOutput: ConversationIntentOutputType, reply: string): ResolvedConversationDecisionType {
-  return { intent: intentOutput.intent, action: Action.REPLY, reply, approvesPlan: false }
+  return { intent: intentOutput.intent, action: Action.REPLY, reply }
 }
 
 function normalizeDemandCode(demandCode: string | undefined): string | undefined {

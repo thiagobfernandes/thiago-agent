@@ -1,5 +1,6 @@
 import type { HookInput } from '@anthropic-ai/claude-agent-sdk'
 import { ExecutionRestrictionRegistry } from '../../src/shared/agent-kit/application/execution-restriction.registry.js'
+import { ConversationIntentEnum } from '../../src/modules/agents/index.js'
 import { AgentAccountEnum } from '../../src/shared/agent-kit/domain/agent-account.enum.js'
 import { Operation, type ExecutionPolicy } from '../../src/shared/agent-kit/domain/operation-policy.js'
 import { buildOperationAccessHooks } from '../../src/shared/agent-kit/infrastructure/operation-access.hook.js'
@@ -139,6 +140,59 @@ describe('estado real para o James (RM-010)', () => {
     await scenario.send('Agora sobre o Caderno: como está?', james.reply('Nada por lá.'))
     expect(statusOf(scenario)).not.toContain(code)
     expect(scenario.jamesContexts.at(-1)).toBeUndefined()
+  })
+})
+
+describe('roteamento central (RM-012)', () => {
+  it('ideia não chama o planejador, mesmo citando um projeto da lista', async () => {
+    const scenario = createNousScenario()
+    await scenario.send(
+      'Tô pensando em um filtro de distância na Orbita, o que acha?',
+      james.intent({ intent: ConversationIntentEnum.IDEA, projectSlug: 'orbita' }),
+    )
+    expect(scenario.snapshot()).toMatchObject({ demands: 0, plannerCalls: 0, jobs: 0 })
+  })
+
+  it('pergunta com plano pendente não cancela nem aprova', async () => {
+    const { scenario, code } = await withPendingPlan()
+    await scenario.send('E se o filtro vier vazio?', james.intent({ intent: ConversationIntentEnum.QUESTION, projectSlug: 'orbita', demandCode: code }))
+    expect(scenario.pending()?.code).toBe(code)
+    expect(scenario.demands()[0].status).toBe('awaiting_approval')
+    expect(scenario.snapshot()).toMatchObject({ demands: 1, approvals: 0, jobs: 0 })
+  })
+
+  it('aprovação que cita outro código bloqueia e explica, sem aprovar nada', async () => {
+    const { scenario, code } = await withPendingPlan()
+    const reply = await scenario.send('pode seguir com a ORB-009', james.intent({ intent: ConversationIntentEnum.APPROVE, demandCode: 'ORB-009' }))
+    expect(reply.reply).toContain('Você citou ORB-009, mas o plano em discussão é ' + code)
+    expect(scenario.snapshot()).toMatchObject({ approvals: 0, jobs: 0 })
+    expect(scenario.pending()?.code).toBe(code)
+  })
+
+  it('desistir em texto livre descarta a demanda pendente pelo comando do Atlas, não só a conversa', async () => {
+    const { scenario } = await withPendingPlan()
+    const reply = await scenario.send('esquece isso, não quero mais', james.intent({ intent: ConversationIntentEnum.CANCEL }))
+    expect(reply.reply).toContain('Descartei a proposta')
+    expect(scenario.pending()).toBeUndefined()
+    expect(scenario.demands()[0].status).toBe('canceled')
+    expect(scenario.snapshot()).toMatchObject({ approvals: 0, jobs: 0 })
+  })
+
+  it('retomar em texto livre vira "retoma CÓDIGO" e o Atlas confere o estado', async () => {
+    const { scenario, code } = await withPendingPlan()
+    const reply = await scenario.send(`pode dar uma retomada na ${code} quando der`, james.intent({ intent: ConversationIntentEnum.RESUME, demandCode: code }))
+    expect(reply.reply).toContain('não está bloqueada')
+    expect(scenario.snapshot()).toMatchObject({ approvals: 0, jobs: 0 })
+  })
+
+  it('cada mensagem percorre um único caminho com efeito: o James é chamado uma vez e o planejador no máximo uma', async () => {
+    const scenario = createNousScenario()
+    await scenario.send(PLAN_REQUEST, james.plan('orbita'))
+    expect(scenario.jamesInputs).toHaveLength(1)
+    expect(scenario.plannerCalls).toHaveLength(1)
+    await scenario.send('Antes de aprovar, me explica como vai testar.', james.intent({ intent: ConversationIntentEnum.QUESTION }))
+    expect(scenario.jamesInputs).toHaveLength(2)
+    expect(scenario.plannerCalls).toHaveLength(1)
   })
 })
 

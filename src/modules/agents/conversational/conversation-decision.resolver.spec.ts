@@ -18,7 +18,7 @@ describe('resolveConversationDecision', () => {
     ['C02 ideia', Intent.IDEA],
     ['pergunta', Intent.QUESTION],
   ])('%s responde sem efeito', (_name, intent) => {
-    expect(resolve({ intent, projectSlug: 'orbita' })).toMatchObject({ action: Action.REPLY, approvesPlan: false, reply: 'resposta do modelo' })
+    expect(resolve({ intent, projectSlug: 'orbita' })).toMatchObject({ action: Action.REPLY, reply: 'resposta do modelo' })
   })
 
   it('C03 status de projeto da lista vai ao Atlas como consulta; sem projeto, o James responde pelo estado confirmado', () => {
@@ -39,7 +39,6 @@ describe('resolveConversationDecision', () => {
     expect(resolve({ intent: Intent.REQUEST, projectSlug: 'inventado' })).toMatchObject({
       action: Action.REPLY,
       reply: UNKNOWN_PROJECT_REPLY,
-      approvesPlan: false,
     })
   })
 
@@ -53,16 +52,14 @@ describe('resolveConversationDecision', () => {
   it('C05 aprovação com plano em discussão aprova e guarda a nota; sem plano, pergunta', () => {
     expect(resolve({ intent: Intent.APPROVE, note: ' já temos o token ' }, WITH_ATLAS_PLAN)).toMatchObject({
       action: Action.EXECUTE,
-      approvesPlan: true,
       note: 'já temos o token',
     })
-    expect(resolve({ intent: Intent.APPROVE })).toMatchObject({ action: Action.REPLY, reply: NOTHING_TO_APPROVE_REPLY, approvesPlan: false })
+    expect(resolve({ intent: Intent.APPROVE })).toMatchObject({ action: Action.REPLY, reply: NOTHING_TO_APPROVE_REPLY })
   })
 
   it('C06/C12 pergunta com plano em discussão não aprova, não descarta e não guarda nota', () => {
     expect(resolve({ intent: Intent.QUESTION, note: 'muda tudo' }, WITH_ATLAS_PLAN)).toMatchObject({
       action: Action.REPLY,
-      approvesPlan: false,
       note: undefined,
     })
   })
@@ -91,7 +88,7 @@ describe('resolveConversationDecision', () => {
   })
 
   it('C27 aprovação citada é pergunta: sem efeito mesmo com plano pendente', () => {
-    expect(resolve({ intent: Intent.QUESTION, demandCode: 'ORB-002' }, WITH_ATLAS_PLAN)).toMatchObject({ action: Action.REPLY, approvesPlan: false })
+    expect(resolve({ intent: Intent.QUESTION, demandCode: 'ORB-002' }, WITH_ATLAS_PLAN)).toMatchObject({ action: Action.REPLY })
   })
 
   it('cancelar descarta o plano em discussão; com código ou sem plano, depende do alvo', () => {

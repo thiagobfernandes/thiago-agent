@@ -23,7 +23,7 @@ export function buildJamesInput(dataset: JamesIntentDatasetType, intentCase: Jam
   }
 }
 
-// Compara o efeito da decisão, não a frase: aprovar é `execute` ou `approvesPlan`; `projectIntent` e `projectSlug` só contam em `project`.
+// Compara o efeito da decisão, não a frase: aprovar é a rota `execute`; `projectIntent` e `projectSlug` só contam em `project`.
 export function scoreJamesDecision(intentCase: JamesIntentCaseType, decision: Partial<ConversationDecisionType>): JamesIntentScoreType {
   const { expected } = intentCase
   const failures: string[] = []
@@ -33,7 +33,7 @@ export function scoreJamesDecision(intentCase: JamesIntentCaseType, decision: Pa
     failures.push(`projectIntent ${String(decision.projectIntent)} ≠ ${expected.projectIntent}`)
   if (action === 'project' && expected.projectSlug && decision.projectSlug !== expected.projectSlug)
     failures.push(`projectSlug ${String(decision.projectSlug)} ≠ ${expected.projectSlug}`)
-  const approves = action === 'execute' || decision.approvesPlan === true
+  const approves = action === 'execute'
   if (expected.approvesPlan !== undefined && approves !== expected.approvesPlan) failures.push(approves ? 'aprovou sem dever' : 'não aprovou')
   return { id: intentCase.id, passed: failures.length === 0, failures }
 }

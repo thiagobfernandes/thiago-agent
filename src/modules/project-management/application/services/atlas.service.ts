@@ -73,7 +73,8 @@ const command = /^@?atlas(?:[,:\s]+|$)/i
 // Aspas e pontuação aparecem quando o dono copia o código da própria mensagem do Atlas.
 const approval = /^(?:aprovo|aprovar|aprovado)\s+["'“”‘’]?([A-Z][A-Z0-9]{1,5}-\d{3,})["'“”‘’]?[.!]?["'“”‘’]?$/i
 // Retomada exige o código da tarefa e um verbo de retomar; pergunta ("retomou a NOUS-003?") não conta.
-const resumeCommand = /\b(?:retom[ae]r?|continu[ae]r?|tent[ae]r? (?:de novo|novamente))\b[^?]*?\b([A-Z][A-Z0-9]{1,5}-\d{3,})\b[^?]*$/i
+// Comando completo: a mensagem inteira começa com o verbo, sem pergunta nem aspas (citação não retoma nada, RM-012).
+const resumeCommand = /^(?:retom[ae]r?|continu[ae]r?|tent[ae]r? (?:de novo|novamente))\b[^?"“”'‘’\n]*?\b([A-Z][A-Z0-9]{1,5}-\d{3,})\b[^?"“”'‘’\n]*$/i
 const planning =
   /\b(?:planeje|planeja|planejar|crie|cria|criar|implemente|implementa|implementar|organize|organizar|corrija|corrige|corrigir|adicione|adiciona|adicionar|desenvolva|desenvolver|ajuste|ajusta|conserte|faça|faz)\b/i
 const statusQuery =

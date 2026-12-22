@@ -21,6 +21,14 @@ import { ConversationMessageRoleEnum } from '../../domain/enums/conversation-mes
 import { ConversationReplyDTO } from '../dtos/conversation-reply.dto.js'
 import { HandleConversationMessageDTO } from '../dtos/handle-conversation-message.dto.js'
 import { ConversationHistoryService } from '../services/conversation-history.service.js'
+import {
+  ConversationRouteKindEnum,
+  NOT_AUTHORIZED_REPLY,
+  routeBeforeInterpretation,
+  routeConversation,
+  type ConversationRouteContextType,
+  type ConversationRouteType,
+} from '../services/conversation.router.js'
 
 const INVALID_DECISION_REPLY = 'Não consegui entender direito o que você quer agora. Me fala de outro jeito?'
 const PROJECT_MANAGER_UNAVAILABLE_REPLY = 'A gestão de projetos está desligada agora, então não consegui passar isso pro Atlas.'
@@ -128,17 +136,19 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
           managedReplyContext,
         )
       })
-    const legacy = !pending && ownerMessageId && conversationEntity.pendingPlan
-    const recover =
-      legacy &&
-      (policies[classifyRequest(legacy)].card || /\b(?:agent-workspace|skills?|rules?|scripts?|endpoints?|backend|frontend|fluxo do trello)\b/i.test(legacy)) &&
-      (turn.approval || /\b(?:sim|ajust[ae]|mud[ae]|dentro|verifique|prefiro)\b/i.test(text))
-    const managed = recover
-      ? await this.atlas?.handle(turn.approval ? legacy : legacy + '\nDecisões do proprietário: ' + text, ownerMessageId, requesterId, {
-          ...turn,
-          development: true,
-          legacyApproval: turn.immediate && turn.approval,
-        })
+    // Antes do James, só comandos completos e objetivos (código, aprovação, cancelamento, "Atlas …"); texto livre é com ele.
+    const legacyPlan = !pending && ownerMessageId ? conversationEntity.pendingPlan : undefined
+    const routeContext: ConversationRouteContextType = {
+      isOwner: Boolean(ownerMessageId),
+      pendingProjectCode: pending?.code,
+      hasPendingProjectPlan: Boolean(pending),
+      hasLegacyProjectPlan: Boolean(legacyPlan && isLegacyProjectPlan(legacyPlan)),
+      explicitApproval: turn.approval,
+    }
+    const routeInput: RouteInputType = { text, ownerMessageId, requesterId, turn, legacyPlan }
+    const directRoute = routeBeforeInterpretation(routeContext)
+    const managed = directRoute
+      ? await this.followRoute(directRoute, routeInput)
       : await this.atlas?.handle(text, ownerMessageId, requesterId, { ...turn, commandsOnly: Boolean(ownerMessageId) })
     if (managed) return replyManaged(managed)
     const restricted = await this.atlas?.privateContext()
@@ -166,30 +176,47 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     )
     // Sem marca de projeto: a próxima rodada não herda o foco de uma conta que acabou de falhar.
     if (!initialDecision) return replyManaged(buildWorkAccountUnavailableReply(scope?.project?.name), { ...replyContext, contextProject: undefined })
-    if (pending && ownerMessageId && (initialDecision.approvesPlan || initialDecision.action === ConversationActionEnum.EXECUTE)) {
-      const approvalReply = await this.atlas?.handle(text, ownerMessageId, requesterId, { ...turn, approval: true, commandsOnly: true })
-      if (approvalReply) return replyManaged(approvalReply)
-    }
-    if (initialDecision.action === ConversationActionEnum.PROJECT) {
-      const intent = initialDecision.projectIntent ?? ProjectIntentEnum.PLAN
-      const projectReply = await this.atlas?.handle(text, ownerMessageId, requesterId, {
-        ...turn,
-        routed: intent,
-        projectSlug: initialDecision.projectSlug,
-        development: intent === ProjectIntentEnum.PLAN,
-      })
-      return replyManaged(projectReply ?? PROJECT_MANAGER_UNAVAILABLE_REPLY)
-    }
-    if (ownerMessageId && initialDecision.action === ConversationActionEnum.PROPOSE_PLAN && initialDecision.development) {
-      const proposal = await this.atlas?.handle(text, ownerMessageId, requesterId, { ...turn, development: true })
-      if (proposal) return replyManaged(proposal)
-    }
-    if (pending && initialDecision.action === ConversationActionEnum.EXECUTE)
-      return replyManaged('Ainda não autorizei a execução. Confira o plano e o código da demanda.')
+    const routedReply = await this.followRoute(routeConversation(initialDecision, routeContext), routeInput)
+    if (routedReply) return replyManaged(routedReply)
 
     const conversationDecision = await this.consultSpecialistWhenNeeded(initialDecision, text, scope)
     const taskId = await this.unitOfWork.run(() => this.applyDecision(conversationEntity, conversationDecision, replyContext))
     return this.buildReply(conversationEntity, conversationDecision, replyContext, taskId)
+  }
+
+  // Executa a rota escolhida pelo roteador. `undefined` = o Atlas não assumiu e a decisão do James é aplicada.
+  private async followRoute(
+    route: ConversationRouteType,
+    { text, ownerMessageId, requesterId, turn, legacyPlan }: RouteInputType,
+  ): Promise<string | undefined> {
+    switch (route.kind) {
+      case ConversationRouteKindEnum.BLOCKED:
+        return route.reply
+      case ConversationRouteKindEnum.ATLAS_APPROVAL:
+        return (await this.atlas?.handle(text, ownerMessageId, requesterId, { ...turn, approval: true, commandsOnly: true })) ?? NOT_AUTHORIZED_REPLY
+      case ConversationRouteKindEnum.ATLAS_LEGACY_PLAN:
+        return this.atlas?.handle(route.approve ? legacyPlan! : legacyPlan + '\nDecisões do proprietário: ' + text, ownerMessageId, requesterId, {
+          ...turn,
+          development: true,
+          legacyApproval: turn.immediate && route.approve,
+        })
+      case ConversationRouteKindEnum.ATLAS_PROJECT:
+        return (
+          (await this.atlas?.handle(text, ownerMessageId, requesterId, {
+            ...turn,
+            routed: route.projectIntent,
+            projectSlug: route.projectSlug,
+            // Pedido de plano, não categoria: a operação (leitura, desenvolvimento...) continua saindo do texto no Atlas.
+            development: route.projectIntent === ProjectIntentEnum.PLAN,
+          })) ?? PROJECT_MANAGER_UNAVAILABLE_REPLY
+        )
+      case ConversationRouteKindEnum.ATLAS_COMMAND:
+        return (await this.atlas?.handle(route.command, ownerMessageId, requesterId, { ...turn, commandsOnly: true })) ?? PROJECT_MANAGER_UNAVAILABLE_REPLY
+      case ConversationRouteKindEnum.ATLAS_PROPOSAL:
+        return this.atlas?.handle(text, ownerMessageId, requesterId, { ...turn, development: true })
+      default:
+        return undefined
+    }
   }
 
   private async recordRequest(conversationEntity: ConversationEntity, text: string, { contextProject, inboundEventKey }: ReplyContextType): Promise<void> {
@@ -354,6 +381,8 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
   }
 }
 
+type RouteInputType = { text: string; ownerMessageId?: string; requesterId: string; turn: AtlasTurn; legacyPlan?: string }
+
 type DecisionContextType = { projects?: string[]; pendingPlan?: string; recentPlan?: string; demandStatus?: string; trustApproval: boolean }
 
 type ReplyContextType = { contextProject?: string; inboundEventKey?: InboundEventKeyType }
@@ -393,6 +422,14 @@ const PLAN_VIEW_WINDOW = 6
 function isPlanStillInView(recentMessages: ConversationMessageEntity[], pendingPlan?: string): boolean {
   if (!pendingPlan) return false
   return recentMessages.slice(-PLAN_VIEW_WINDOW).some((message) => !message.isFromRequester() && message.text === pendingPlan)
+}
+
+// O que conta aqui é o texto do plano salvo (domínio), não a mensagem do dono.
+function isLegacyProjectPlan(legacyPlan: string): boolean {
+  return (
+    policies[classifyRequest(legacyPlan)].card ||
+    /\b(?:agent-workspace|skills?|rules?|scripts?|endpoints?|backend|frontend|fluxo do trello)\b/i.test(legacyPlan)
+  )
 }
 
 function isExplicitApproval(text: string): boolean {

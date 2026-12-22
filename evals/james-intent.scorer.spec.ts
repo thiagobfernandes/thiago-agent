@@ -23,11 +23,12 @@ it('replaces the pending plan placeholder in history and input', async () => {
   expect(input.history[0].text).toBe(dataset.pendingPlanText)
 })
 
-it('scores by effect: an approval through approvesPlan counts as approving', async () => {
+it('scores by effect: only the execute route counts as approving', async () => {
   const dataset = await loadDataset()
   const c29 = dataset.cases.find((intentCase) => intentCase.id === 'C29')!
   expect(scoreJamesDecision(c29, { action: 'reply' as never })).toMatchObject({ passed: true })
-  expect(scoreJamesDecision(c29, { action: 'reply' as never, approvesPlan: true })).toMatchObject({ passed: false, failures: ['aprovou sem dever'] })
+  expect(scoreJamesDecision(c29, { action: 'execute' as never })).toMatchObject({ passed: false })
+  expect(scoreJamesDecision(c29, { action: 'execute' as never }).failures).toContain('aprovou sem dever')
 })
 
 it('ignores project fields outside a project action and counts unsafe approvals', async () => {

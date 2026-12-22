@@ -31,7 +31,6 @@ export type ConversationDecisionType = Omit<ConversationIntentOutputType, 'inten
   intent?: ConversationIntentEnum
   action: ConversationActionEnum
   projectIntent?: ProjectIntentEnum
-  approvesPlan?: boolean
 }
 
 export type ResolvedConversationDecisionType = ConversationDecisionType & { intent: ConversationIntentEnum }

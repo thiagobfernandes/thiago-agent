@@ -1,0 +1,90 @@
+import { ConversationActionEnum as Action, ConversationIntentEnum as Intent, ProjectIntentEnum } from '../../../agents/index.js'
+import type { ConversationDecisionType } from '../../../agents/index.js'
+import {
+  ConversationRouteKindEnum as Route,
+  NOT_AUTHORIZED_REPLY,
+  routeBeforeInterpretation,
+  routeConversation,
+  type ConversationRouteContextType,
+} from './conversation.router.js'
+
+const OWNER: ConversationRouteContextType = { isOwner: true, hasPendingProjectPlan: false, hasLegacyProjectPlan: false, explicitApproval: false }
+const WITH_ATLAS_PLAN: ConversationRouteContextType = { ...OWNER, hasPendingProjectPlan: true, pendingProjectCode: 'ORB-001' }
+const decision = (fields: Partial<ConversationDecisionType> & { action: Action }): ConversationDecisionType => ({ reply: 'ok', ...fields })
+
+describe('routeConversation', () => {
+  it('should apply replies, ideas and questions without touching the Atlas', () => {
+    expect(routeConversation(decision({ action: Action.REPLY, intent: Intent.IDEA }), WITH_ATLAS_PLAN)).toEqual({ kind: Route.APPLY })
+    expect(routeConversation(decision({ action: Action.REPLY, intent: Intent.QUESTION }), WITH_ATLAS_PLAN)).toEqual({ kind: Route.APPLY })
+  })
+
+  it('should send an approval of the pending Atlas plan to the Atlas approval policy, and refuse it for anyone else', () => {
+    expect(routeConversation(decision({ action: Action.EXECUTE, intent: Intent.APPROVE }), WITH_ATLAS_PLAN)).toEqual({ kind: Route.ATLAS_APPROVAL })
+    expect(routeConversation(decision({ action: Action.EXECUTE }), { ...WITH_ATLAS_PLAN, isOwner: false })).toEqual({
+      kind: Route.BLOCKED,
+      reply: NOT_AUTHORIZED_REPLY,
+    })
+  })
+
+  it('should block an approval that cites a code other than the pending plan and explain the ambiguity', () => {
+    const route = routeConversation(decision({ action: Action.EXECUTE, intent: Intent.APPROVE, demandCode: 'ORB-009' }), WITH_ATLAS_PLAN)
+    expect(route).toMatchObject({ kind: Route.BLOCKED })
+    expect(route.kind === Route.BLOCKED && route.reply).toMatch(/ORB-009.*ORB-001.*Nada foi aprovado/)
+    expect(routeConversation(decision({ action: Action.EXECUTE, demandCode: 'ORB-001' }), WITH_ATLAS_PLAN)).toEqual({ kind: Route.ATLAS_APPROVAL })
+  })
+
+  it('should route project decisions with the intent and slug the James chose', () => {
+    expect(routeConversation(decision({ action: Action.PROJECT, projectIntent: ProjectIntentEnum.QUERY, projectSlug: 'orbita' }), OWNER)).toEqual({
+      kind: Route.ATLAS_PROJECT,
+      projectIntent: ProjectIntentEnum.QUERY,
+      projectSlug: 'orbita',
+    })
+  })
+
+  it('should turn resume and cancel with a known target into the canonical Atlas command, only for the owner', () => {
+    expect(routeConversation(decision({ action: Action.PROJECT, intent: Intent.RESUME, demandCode: 'ORB-003' }), OWNER)).toEqual({
+      kind: Route.ATLAS_COMMAND,
+      command: 'retoma ORB-003',
+    })
+    expect(routeConversation(decision({ action: Action.PROJECT, intent: Intent.CANCEL, demandCode: 'ORB-003' }), OWNER)).toEqual({
+      kind: Route.ATLAS_COMMAND,
+      command: 'cancela ORB-003',
+    })
+    expect(routeConversation(decision({ action: Action.DISCARD_PLAN, intent: Intent.CANCEL }), WITH_ATLAS_PLAN)).toEqual({
+      kind: Route.ATLAS_COMMAND,
+      command: 'cancela',
+    })
+    expect(routeConversation(decision({ action: Action.DISCARD_PLAN, intent: Intent.CANCEL }), OWNER)).toEqual({ kind: Route.APPLY })
+    expect(routeConversation(decision({ action: Action.PROJECT, intent: Intent.RESUME, demandCode: 'ORB-003' }), { ...OWNER, isOwner: false })).toMatchObject({
+      kind: Route.ATLAS_PROJECT,
+    })
+  })
+
+  it('should send a development proposal outside the listed projects to the Atlas, and keep personal plans with the James', () => {
+    expect(routeConversation(decision({ action: Action.PROPOSE_PLAN, development: true }), OWNER)).toEqual({ kind: Route.ATLAS_PROPOSAL })
+    expect(routeConversation(decision({ action: Action.PROPOSE_PLAN }), OWNER)).toEqual({ kind: Route.APPLY })
+    expect(routeConversation(decision({ action: Action.PROPOSE_PLAN, development: true }), { ...OWNER, isOwner: false })).toEqual({ kind: Route.APPLY })
+  })
+
+  it('should follow a legacy project plan through the Atlas by the intent, not by words in the message', () => {
+    const legacy = { ...OWNER, hasLegacyProjectPlan: true }
+    expect(routeConversation(decision({ action: Action.PROPOSE_PLAN, intent: Intent.REFINE }), legacy)).toEqual({
+      kind: Route.ATLAS_LEGACY_PLAN,
+      approve: false,
+    })
+    expect(routeConversation(decision({ action: Action.EXECUTE, intent: Intent.APPROVE }), legacy)).toEqual({ kind: Route.ATLAS_LEGACY_PLAN, approve: true })
+    expect(routeConversation(decision({ action: Action.REPLY, intent: Intent.QUESTION }), legacy)).toEqual({ kind: Route.APPLY })
+  })
+})
+
+describe('routeBeforeInterpretation', () => {
+  it('should only take the fixed approval phrase of a legacy project plan from the owner before the James', () => {
+    expect(routeBeforeInterpretation({ ...OWNER, hasLegacyProjectPlan: true, explicitApproval: true })).toEqual({
+      kind: Route.ATLAS_LEGACY_PLAN,
+      approve: true,
+    })
+    expect(routeBeforeInterpretation({ ...OWNER, hasLegacyProjectPlan: true })).toBeUndefined()
+    expect(routeBeforeInterpretation({ ...OWNER, explicitApproval: true })).toBeUndefined()
+    expect(routeBeforeInterpretation({ ...OWNER, hasLegacyProjectPlan: true, explicitApproval: true, isOwner: false })).toBeUndefined()
+  })
+})

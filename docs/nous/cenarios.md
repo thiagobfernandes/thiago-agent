@@ -18,7 +18,7 @@ Suíte offline dos cenários do anexo A do roadmap. Roda no `npm test`, sem rede
 - `it.fails` → expectativa correta **ainda não atendida**. O teste descreve o certo; quando a tarefa indicada corrigir, ele passa a "falhar" e precisa virar `it`. Não conta como sucesso.
 - `it.todo` → fluxo que ainda não existe para testar.
 
-Resultado na branch `feat/roadmap-evolucao` depois de RM-011: **70 cenários passam · 1 falha conhecida · 4 pendentes** (o contrato de intenção é provado nos testes de unidade listados abaixo) (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
+Resultado na branch `feat/roadmap-evolucao` depois de RM-012: **76 cenários passam · 1 falha conhecida · 4 pendentes** (o contrato de intenção e o roteador também têm provas de unidade, listadas abaixo) (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
 
 ## Cobertura por cenário
 
@@ -69,6 +69,9 @@ Resultado na branch `feat/roadmap-evolucao` depois de RM-011: **70 cenários pas
 | C30 rodada pessoal não recebe o estado de demandas profissionais | atendido (RM-010) | — |
 | Saída da fase 2: percurso 1 do anexo C, etapas 1 a 6, com contagens | atendido (RM-010) | — |
 | C01-C06, C12-C15, C27 no contrato de intenção: cada intenção do anexo B vira a rota certa; projeto desconhecido, código inválido e alvo ausente viram pergunta sem efeito; saída inválida não grava nada (`conversation-decision.resolver.spec.ts` e `handle-conversation-message.use-case.spec.ts`, agente real com runtime simulado) | atendido (RM-011) | — |
+| Roteamento central: ideia com projeto não chama o planejador; pergunta com plano pendente não cancela nem aprova; aprovação com outro código bloqueia e explica; desistência e retomada em texto livre viram o comando canônico do Atlas; uma chamada do James e no máximo uma do planejador por mensagem | atendido (RM-012) | — |
+| Comando direto dentro de citação ou documento colado não dispara (retoma, aprovo, cancela) | atendido (RM-012) | — |
+| Modo de observação: interpretação candidata de cada caso do dataset v1 passa pelo resolvedor e pelo roteador sem efeitos e mantém o efeito aceito (`evals/james-intent.route-comparison.spec.ts`) | atendido (RM-012) | — |
 | C04 filtro de distância: plano específico e testável com repositórios, fora do escopo, complexidade com motivo e custo desconhecido; revisão 1 no WhatsApp | atendido (RM-009) | — |
 | C24 repositório estranho: uma correção do modelo e depois recusa com a causa, sem demanda; correção que resolve vira o plano; checklist vazio e critério genérico recusados | atendido (RM-009) | — |
 | WhatsApp e cartão mostram o mesmo número de revisão; pedido de leitura continua só leitura com o plano local | atendido (RM-009) | — |

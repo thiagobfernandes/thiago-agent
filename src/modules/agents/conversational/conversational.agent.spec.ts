@@ -35,7 +35,7 @@ describe('ConversationalAgent', () => {
       workspacePath: undefined,
       sessionId: undefined,
     })
-    expect(result.output).toMatchObject({ intent: ConversationIntentEnum.APPROVE, action: ConversationActionEnum.EXECUTE, approvesPlan: true })
+    expect(result.output).toMatchObject({ intent: ConversationIntentEnum.APPROVE, action: ConversationActionEnum.EXECUTE })
   })
 
   it('should mark the start of the conversation and the absence of a plan when there is no history', async () => {
