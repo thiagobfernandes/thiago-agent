@@ -18,18 +18,29 @@ import { TaskActivityTypeEnum } from '../../domain/enums/task-activity-type.enum
 import { ProjectBoardPort } from '../../domain/ports/project-board.port.js'
 import { ProjectRepositoryPort } from '../../domain/ports/project.repository.port.js'
 import { ProjectTaskRepositoryPort } from '../../domain/ports/project-task.repository.port.js'
+import type { PlanRevisionType } from '../../domain/types/plan-revision.type.js'
 import { ProjectManagementEnvironmentSchema } from '../../infrastructure/project-management-environment.schema.js'
 import type { RecordProjectExecutionStepDTO } from '../dtos/record-project-execution-step.dto.js'
-import { buildApprovalMessages, buildStageMessages } from './project-execution-message.builder.js'
+import { buildApprovalMessages, buildStageMessages, isCardWorthy } from './project-execution-message.builder.js'
 import { describeTask } from './project-plan.builder.js'
 import { buildStepComment } from './project-step-comment.builder.js'
 import { ProjectTaskTrackerService } from './project-task-tracker.service.js'
+import { describeTaskStatus } from './task-status-label.builder.js'
 
 export class CardPendingError extends Error {
   constructor(readonly movementPending = false) {
     super('Aguardando confirmação do cartão no Trello')
   }
 }
+
+// Cancelada pelo dono: a execução para antes da próxima etapa e não repete nem retenta.
+export class ExecutionCanceledError extends Error {
+  constructor(readonly taskCode: string) {
+    super('Execução cancelada pelo proprietário')
+  }
+}
+
+export const CANCELED_EXECUTION_REASON = 'Cancelada pelo proprietário'
 
 const transitions: Partial<Record<Stage, Status>> = {
   [Stage.PLANNED]: Status.IN_DEVELOPMENT,
@@ -39,6 +50,18 @@ const transitions: Partial<Record<Stage, Status>> = {
   [Stage.REVIEW_APPROVED]: Status.DOCUMENTATION,
   [Stage.FAILED]: Status.BLOCKED,
   [Stage.COMPLETED]: Status.DONE,
+}
+
+// Mensagem de aprovação: id do evento no canal e quando foi enviada (relógio do WhatsApp, em segundos).
+export type ApprovalEventType = { eventId?: string; sentAt?: Date }
+
+// Folga para o relógio do WhatsApp e o do servidor não recusarem uma aprovação legítima enviada logo depois do plano.
+const APPROVAL_CLOCK_TOLERANCE_MS = 2_000
+
+// Aprovação enviada antes de a revisão atual ser exibida se referia a outra versão do plano (C22).
+function isApprovalOlderThan(sentAt: Date | undefined, planRevision: PlanRevisionType | undefined): boolean {
+  if (!sentAt || !planRevision) return false
+  return sentAt.getTime() < planRevision.shownAt.getTime() - APPROVAL_CLOCK_TOLERANCE_MS
 }
 
 @Injectable()
@@ -62,7 +85,8 @@ export class ProjectExecutionService {
       const demand = await this.tasks.lockDemand(blocked.demandId)
       const task = demand.find((demandTask) => demandTask.id === blocked.id)
       if (!task || task.projectId !== blocked.projectId) return 'Não encontrei ' + blocked.code + ' neste projeto.'
-      if (task.status !== Status.BLOCKED) return task.code + ' não está bloqueada (estado atual: ' + task.status + ').'
+      const notResumable = await this.describeNotResumable(task)
+      if (notResumable) return notResumable
       const project = await this.projects.findOneById(task.projectId)
       if (!project.isActive || (!project.workspacePath && (!task.operation || policies[task.operation.category].technical)))
         return 'O projeto de ' + task.code + ' não está ativo ou não tem diretório autorizado. A tarefa continua bloqueada.'
@@ -97,7 +121,7 @@ export class ProjectExecutionService {
     }
   }
 
-  async approve(root: ProjectTaskEntity, requesterId: string, explicitCode?: string) {
+  async approve(root: ProjectTaskEntity, requesterId: string, explicitCode?: string, approvalEvent?: ApprovalEventType) {
     return this.unit.run(async () => {
       const demand = await this.tasks.lockDemand(root.id)
       if (
@@ -114,8 +138,12 @@ export class ProjectExecutionService {
       if (!project.isActive || (!project.workspacePath && demand.some((t) => !t.operation || policies[t.operation.category].technical)))
         return 'Configure o diretório autorizado do projeto antes de aprovar.'
       if (demand.some((t) => !t.assignedAgent || !project.availableAgents.includes(t.assignedAgent))) return 'Há um agente indisponível neste plano.'
+      const planRevision = await this.tracker.findLatestPlanRevision(root.id)
+      if (isApprovalOlderThan(approvalEvent?.sentAt, planRevision))
+        return 'O plano ' + root.code + ' mudou depois da sua mensagem de aprovação. Confira a versão atual e aprove de novo.'
       for (const task of demand) TaskManager.authorize(project, task, requesterId)
       await this.tracker.transition(demand, { actor: 'owner', targetStatus: Status.TODO, summary: 'Plano aprovado pelo proprietário no WhatsApp' })
+      if (planRevision) await this.tracker.approvePlanRevision(planRevision, approvalEvent?.eventId, explicitCode === root.code ? 'code' : 'implicit')
       for (const task of demand) await this.tracker.recordActivity(task, TaskActivityTypeEnum.APPROVED, 'owner', 'Aprovação explícita de ' + root.code)
       await this.tracker.enqueueCardComment(root, root.code + ' · Pedido original do proprietário:\n\n' + root.description, 'owner-request')
       await this.scheduleReady(project, demand, requesterId)
@@ -146,10 +174,46 @@ export class ProjectExecutionService {
     }
   }
 
+  // Só bloqueada sem pedido de cancelamento é retomável. Concluída e cancelada não reabrem: trabalho novo vira plano novo.
+  private async describeNotResumable(task: ProjectTaskEntity): Promise<string | undefined> {
+    if (task.status === Status.DONE) return task.code + ' já foi concluída. Não há o que retomar; se precisa de algo novo, me pede um plano.'
+    if (task.status === Status.CANCELED) return task.code + ' foi cancelada. Retomar não reabre; se ainda precisa, me pede um plano novo.'
+    if (await this.tracker.hasCancelRequest(task)) return task.code + ' está parando a seu pedido. Não retomo uma tarefa com cancelamento pedido.'
+    if (task.status !== Status.BLOCKED) return task.code + ' não está parada (agora está ' + describeTaskStatus(task.status) + ').'
+    return undefined
+  }
+
+  // Chamado antes de começar e depois de cada etapa: cancelada, ou com parada pedida, não segue para a próxima etapa.
+  async validateNotCanceled(executionTaskId: string): Promise<void> {
+    const task = await this.tasks.findOneByExecutionTaskId(executionTaskId)
+    if (!task || task.executionTaskIds.at(-1) !== executionTaskId) return
+    if (task.status === Status.CANCELED || (!task.isClosed && (await this.tracker.hasCancelRequest(task)))) throw new ExecutionCanceledError(task.code)
+  }
+
+  // A execução parou no fim de uma etapa por pedido do dono: a tarefa passa a cancelada (via bloqueada, a transição permitida).
+  async finishCancellation(executionTaskId: string): Promise<void> {
+    const linked = await this.tasks.findOneByExecutionTaskId(executionTaskId)
+    if (!linked) return
+    await this.unit.run(async () => {
+      const demand = await this.tasks.lockDemand(linked.demandId)
+      const task = demand.find((demandTask) => demandTask.id === linked.id)
+      if (!task || task.isClosed) return
+      for (const targetStatus of [Status.BLOCKED, Status.CANCELED])
+        await this.tracker.transition([task], {
+          actor: 'owner',
+          targetStatus,
+          summary: 'Execução parada a pedido do proprietário',
+          blockedReason: CANCELED_EXECUTION_REASON,
+          withoutComment: true,
+        })
+    })
+  }
+
   // Antes de QUEUED → RUNNING, inclusive para jobs antigos ou reentregues.
   async confirmCard(executionId: string, justMoved = false) {
     const task = await this.tasks.findOneByExecutionTaskId(executionId)
     if (!task) return undefined
+    if (task.status === Status.CANCELED && task.executionTaskIds.at(-1) === executionId) throw new ExecutionCanceledError(task.code)
     const project = await this.projects.findOneById(task.projectId)
     const ref = task.externalReferences.trello
     const integration = project.integrations.trello
@@ -169,7 +233,10 @@ export class ProjectExecutionService {
         if (!saved || saved.status !== Status.TODO || saved.executionTaskIds.at(-1) !== executionId) throw Error('Execução legada requer reconciliação')
         if (!saved.operation) {
           if (!(await this.tracker.legacyApproval(saved))) throw Error('Falta evidência da aprovação original')
-          const op = TaskManager.identify(project, describeTask(saved, demand), undefined, true)
+          // Plano antigo sem operação gravada: só segue se o texto disser o que fazer. Sem isso, bloqueia para reavaliar.
+          const legacyRequest = describeTask(saved, demand)
+          if (!TaskManager.classify(legacyRequest)) throw Error('Operação legada sem tipo reconhecido: reavalie o plano')
+          const op = TaskManager.identify(project, legacyRequest)
           if (op.specific || op.fetch) throw Error('Operação legada requer aprovação específica')
           saved.setOperation(op)
           TaskManager.authorize(project, saved, 'legacy-owner')
@@ -248,7 +315,14 @@ export class ProjectExecutionService {
       const project = await this.projects.findOneById(current.projectId)
       const target = step.stage === Stage.DEVELOPED && !step.goesToReview ? undefined : transitions[step.stage]
       if (target && !current.canMoveTo(target)) return
-      const stepKey = [step.executionTaskId, step.stage, step.reviewRound ?? 0, ...(step.attempt ? ['attempt' + step.attempt] : [])].join(':')
+      // Cada transferência é um evento próprio: duas dúvidas na mesma rodada não colidem, e o replay da mesma não publica de novo.
+      const stepKey = [
+        step.executionTaskId,
+        step.stage,
+        step.reviewRound ?? 0,
+        ...(step.attempt ? ['attempt' + step.attempt] : []),
+        ...(step.handoff ? ['handoff:' + step.handoff.id] : []),
+      ].join(':')
       if ((step.reviewRound !== undefined || step.stage !== Stage.DEVELOPED) && !(await this.tracker.claimStep(current, stepKey))) return false
       if (step.stage === Stage.COMPLETED || step.stage === Stage.FAILED || step.stage === Stage.BLOCKED || step.stage === Stage.DEVELOPED)
         await this.tracker.recordActivity(
@@ -279,15 +353,16 @@ export class ProjectExecutionService {
           blockedReason: reason,
           withoutComment: true,
         })
-      await this.tracker.enqueueCardComment(current, buildStepComment(current.code, step), stepKey)
+      const sensitive = TaskManager.sensitive(project)
+      if (isCardWorthy(step, sensitive)) await this.tracker.enqueueCardComment(current, buildStepComment(current.code, step), stepKey)
       await this.tracker.sendMessages(
         {
           projectEntity: project,
           rootTaskEntity: current,
           executionId: step.executionTaskId,
-          dedupePrefix: [step.executionTaskId, step.stage, step.reviewRound ?? 0].join(':'),
+          dedupePrefix: [step.executionTaskId, step.stage, step.reviewRound ?? 0, ...(step.handoff ? [step.handoff.id] : [])].join(':'),
         },
-        buildStageMessages(step),
+        buildStageMessages(step, { sensitive }),
       )
       if (target === Status.DONE && requesterId) await this.scheduleReady(project, demand, requesterId)
       return true

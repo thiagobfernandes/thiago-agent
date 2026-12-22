@@ -13,12 +13,14 @@ import { createEnvironment } from '../../../../shared/infrastructure/configurati
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
 import { LogEventEnum } from '../../../../shared/observability/logger/log-event.enum.js'
 import { AgentMentionSubscriptionService, AgentMessageRepositoryPort } from '../../../agent-communication/index.js'
-import { ProjectIntentEnum, ProjectManagerAgent, ProjectManagerModeEnum as Mode } from '../../../agents/index.js'
+import { ProjectIntentEnum, ProjectManagerAgent, ProjectManagerModeEnum as Mode, type PlannedTaskType } from '../../../agents/index.js'
 import type { BoardCardType } from '../../domain/types/project-board.type.js'
 import type { ProjectEntity } from '../../domain/entities/project.entity.js'
-import type { ProjectTaskEntity } from '../../domain/entities/project-task.entity.js'
+import type { OperationalRecord, ProjectTaskEntity } from '../../domain/entities/project-task.entity.js'
+import { PlanRevisionReasonEnum } from '../../domain/enums/plan-revision-reason.enum.js'
 import { ProjectCategoryEnum } from '../../domain/enums/project-category.enum.js'
 import { ProjectTaskStatusEnum as Status } from '../../domain/enums/project-task-status.enum.js'
+import type { PlanRevisionDetailsType, PlanRevisionType } from '../../domain/types/plan-revision.type.js'
 import { TaskActivityTypeEnum } from '../../domain/enums/task-activity-type.enum.js'
 import { ProjectBoardPort } from '../../domain/ports/project-board.port.js'
 import { ProjectRepositoryPort } from '../../domain/ports/project.repository.port.js'
@@ -26,11 +28,18 @@ import { ProjectTaskRepositoryPort } from '../../domain/ports/project-task.repos
 import { TaskActivityRepositoryPort } from '../../domain/ports/task-activity.repository.port.js'
 import { ProjectManagementEnvironmentSchema } from '../../infrastructure/project-management-environment.schema.js'
 import { ProjectExecutionService } from './project-execution.service.js'
-import { buildPlan, describeTask, describeTaskForOwner, validatePlan } from './project-plan.builder.js'
+import { buildPlan, describeOperationForOwner, describeTask, describeTaskForOwner, validatePlan } from './project-plan.builder.js'
+import { buildConversationScope, type ConversationFocusType, type ConversationScopeType } from './conversation-scope.builder.js'
 import { findMentionedProjects, toProjectSnapshot, toTaskSnapshots } from './project-snapshot.builder.js'
 import { ProjectTaskTrackerService } from './project-task-tracker.service.js'
 import { kanbanReport } from './kanban-report.builder.js'
 import { trelloTools } from './trello-tools.js'
+import { describeTaskStatus } from './task-status-label.builder.js'
+import { describeCardSync } from './card-sync-status.builder.js'
+import { classifyDemandMessage, findWithdrawnRepositories, isNewObjective } from './demand-message.classifier.js'
+import { findEffectiveRepositories, findPlanContractViolations, type PlanContractType } from './plan-contract.validator.js'
+import { DemandMessageIntentEnum as Intent } from '../../domain/enums/demand-message-intent.enum.js'
+import { ExecutionRestrictionRegistry } from '../../../../shared/agent-kit/application/execution-restriction.registry.js'
 
 type PendingPlan = { request: string; projectId?: string; code?: string; rootId?: string }
 
@@ -46,6 +55,10 @@ export type AtlasTurn = {
   // Antes do James: só comandos objetivos (código, aprovação, cancelamento, "Atlas …"). Texto livre fica com ele.
   commandsOnly?: boolean
   previous?: string[]
+  // Informação dita junto do aceite ("sim, já temos o token"): vira nota da demanda se não tiver segredo.
+  approvalNote?: string
+  // Quando a mensagem foi enviada no canal: aprovação anterior à revisão exibida não vale para ela (C22).
+  sentAt?: Date
   change: (pending?: PendingPlan) => void
 }
 
@@ -63,7 +76,8 @@ const command = /^@?atlas(?:[,:\s]+|$)/i
 // Aspas e pontuação aparecem quando o dono copia o código da própria mensagem do Atlas.
 const approval = /^(?:aprovo|aprovar|aprovado)\s+["'“”‘’]?([A-Z][A-Z0-9]{1,5}-\d{3,})["'“”‘’]?[.!]?["'“”‘’]?$/i
 // Retomada exige o código da tarefa e um verbo de retomar; pergunta ("retomou a NOUS-003?") não conta.
-const resumeCommand = /\b(?:retom[ae]r?|continu[ae]r?|tent[ae]r? (?:de novo|novamente))\b[^?]*?\b([A-Z][A-Z0-9]{1,5}-\d{3,})\b[^?]*$/i
+// Comando completo: a mensagem inteira começa com o verbo, sem pergunta nem aspas (citação não retoma nada, RM-012).
+const resumeCommand = /^(?:retom[ae]r?|continu[ae]r?|tent[ae]r? (?:de novo|novamente))\b[^?"“”'‘’\n]*?\b([A-Z][A-Z0-9]{1,5}-\d{3,})\b[^?"“”'‘’\n]*$/i
 const planning =
   /\b(?:planeje|planeja|planejar|crie|cria|criar|implemente|implementa|implementar|organize|organizar|corrija|corrige|corrigir|adicione|adiciona|adicionar|desenvolva|desenvolver|ajuste|ajusta|conserte|faça|faz)\b/i
 const statusQuery =
@@ -108,9 +122,11 @@ export class AtlasService implements OnModuleInit {
       return response
     })
   }
-  async projectNames(): Promise<string[]> {
+  // Só os projetos que a rodada pode ver: o protegido em foco, ou os não protegidos numa rodada pessoal.
+  async projectNames(scope?: ConversationScopeType): Promise<string[]> {
     if (!this.enabled) return []
-    const projects = await this.projects.findAllActive()
+    const visible = (project: ProjectEntity) => (scope?.project ? project.slug === scope.project.slug : !scope || !TaskManager.sensitive(project))
+    const projects = (await this.projects.findAllActive()).filter(visible)
     return projects.map(
       (project) =>
         project.slug +
@@ -122,6 +138,74 @@ export class AtlasService implements OnModuleInit {
         (project.repositories.length ? ' — repositórios: ' + project.repositories.join(', ') : '') +
         (project.slug === this.config.PROJECT_ASSISTANT_SLUG ? ' — é você mesmo: o próprio assistente, seus agentes, skills e canais' : ''),
     )
+  }
+
+  // Último plano exibido a este solicitante, mesmo depois de aprovado ou fechado o planejamento (C15). Só o que o
+  // escopo da rodada pode ver.
+  async recentPlan(requesterId: string, scope?: ConversationScopeType): Promise<string | undefined> {
+    if (!this.enabled) return undefined
+    const [planRevision] = await this.tracker.findRecentPlanRevisions(requesterId)
+    if (!planRevision || (scope && !scope.isVisible(planRevision.planText, scope.project?.slug))) return undefined
+    const root = await this.tasks.findOneById(planRevision.demandId).catch(() => undefined)
+    return buildRecentPlanText(planRevision, root)
+  }
+
+  // Estado confirmado das demandas que a rodada pode ver, para o James responder sem depender do histórico (que corta em 20
+  // mensagens) nem do texto de respostas anteriores. Código citado e foco primeiro; o resto por atualização recente.
+  async demandStatus(requesterId: string, text: string, scope?: ConversationScopeType): Promise<string | undefined> {
+    if (!this.enabled) return undefined
+    const visible = (project: ProjectEntity) => (scope?.project ? project.slug === scope.project.slug : !scope || !TaskManager.sensitive(project))
+    const projects = (await this.projects.findAllActive()).filter(visible)
+    if (!projects.length) return undefined
+    const roots = (await Promise.all(projects.map((project) => this.tasks.findManyByProject(project.id)))).flat().filter((task) => task.isDemandRoot)
+    const [focusRevision] = await this.tracker.findRecentPlanRevisions(requesterId)
+    const selected = selectRelevantDemands(roots, text.toUpperCase().match(DEMAND_CODE) ?? [], focusRevision?.demandId)
+    if (!selected.length) return 'Nenhuma demanda registrada nos projetos visíveis nesta conversa.'
+    const lines = await Promise.all(
+      selected.map((root) =>
+        this.describeDemandStatus(
+          root,
+          projects.find((project) => project.id === root.projectId)!,
+        ),
+      ),
+    )
+    return redactSecretText(lines.join('\n'))
+  }
+
+  private async describeDemandStatus(root: ProjectTaskEntity, project: ProjectEntity): Promise<string> {
+    const [planRevision, activity, delivery] = await Promise.all([
+      this.tracker.findLatestPlanRevision(root.id),
+      this.tracker.findLatestActivity(root),
+      this.tracker.findLatestCardSync(root),
+    ])
+    return [
+      root.code + ' · ' + root.title,
+      'estado: ' + describeTaskStatus(root.status),
+      ...(planRevision ? ['revisão ' + planRevision.revision + (planRevision.approvedAt ? ' aprovada' : ' não aprovada')] : []),
+      ...(activity ? ['último evento: ' + activity.toProps().summary + ' (' + activity.toProps().createdAt.toISOString().slice(0, 16) + ')'] : []),
+      ...(root.blockedReason ? ['bloqueio: ' + root.blockedReason] : []),
+      'próxima ação: ' + EXPECTED_ACTIONS[root.status].replace('CODE', root.code),
+      'Trello: ' + describeCardSync({ project, task: root, boardEnabled: this.board.isEnabled(), delivery }),
+    ].join(' · ')
+  }
+
+  async conversationScope(text: string, focus: ConversationFocusType = {}): Promise<ConversationScopeType> {
+    return buildConversationScope(text, await this.resolver.knownProjects(), focus)
+  }
+
+  private async isAwaitingApproval(rootId: string): Promise<boolean> {
+    return (await this.tasks.findOneById(rootId)).status === Status.AWAITING_APPROVAL
+  }
+
+  // Demandas deste solicitante esperando aprovação, pela última revisão exibida de cada uma.
+  private async findAwaitingPlans(requesterId: string): Promise<AwaitingPlanType[]> {
+    const planRevisions = await this.tracker.findRecentPlanRevisions(requesterId)
+    const demandIds = [...new Set(planRevisions.map((planRevision) => planRevision.demandId))]
+    const roots = await Promise.all(demandIds.map((demandId) => this.tasks.findOneById(demandId).catch(() => undefined)))
+    const projects = await this.projects.findAllActive()
+    return roots
+      .filter((root): root is ProjectTaskEntity => root?.status === Status.AWAITING_APPROVAL)
+      .map((root) => ({ code: root.code, projectName: projects.find((project) => project.id === root.projectId)?.name ?? root.code }))
   }
 
   async privateContext() {
@@ -173,7 +257,8 @@ export class AtlasService implements OnModuleInit {
     return lines.join('\n')
   }
 
-  // Só demanda parada: o que está em desenvolvimento, revisão ou documentação termina antes, para não deixar efeito pela metade.
+  // Parada e na fila: cancela na hora (o worker recusa ao começar). Em andamento: pede parada cooperativa; a etapa atual termina,
+  // nenhuma nova começa e nada é desfeito sozinho. Excluir o que já foi feito é outra decisão, com autorização própria.
   private async cancelDemand(code: string): Promise<string> {
     const project = (await this.projects.findAllActive()).find((activeProject) => activeProject.taskPrefix.toUpperCase() === code.split('-')[0])
     if (!project) return code + ': não achei projeto ativo com esse código.'
@@ -184,14 +269,15 @@ export class AtlasService implements OnModuleInit {
       const demand = await this.tasks.lockDemand(root.id)
       const open = demand.filter((task) => !task.isClosed)
       if (!open.length) return code + ': já estava encerrada.'
-      if (open.some((task) => !CANCELABLE_STATUSES.includes(task.status) || (task.status === Status.TODO && task.executionTaskIds.length)))
-        return code + ': está em execução agora. Espere terminar ou bloquear para cancelar.'
-      for (const task of open) {
+      const running = open.filter((task) => !CANCELABLE_STATUSES.includes(task.status))
+      for (const task of open.filter((openTask) => CANCELABLE_STATUSES.includes(openTask.status))) {
         task.moveTo(Status.CANCELED)
-        await this.tasks.save(task)
+        await this.tracker.saveAndSync(task)
         await this.tracker.recordActivity(task, TaskActivityTypeEnum.STATUS_CHANGED, 'project_manager', 'Demanda cancelada pelo proprietário')
       }
-      return code + ': cancelada.'
+      if (!running.length) return code + ': cancelada.'
+      for (const task of running) if (!(await this.tracker.hasCancelRequest(task))) await this.tracker.requestCancel(task)
+      return buildCooperativeCancelReply(code, running)
     })
   }
 
@@ -241,6 +327,10 @@ export class AtlasService implements OnModuleInit {
     if (resumeCode && !directCode) return this.resume(resumeCode)
     if (cancelCodes.length) return this.cancelDemands(cancelCodes)
     if (shortcut && !pending.code) return 'Ainda falta definir o plano. Nenhuma execução foi liberada.'
+    if (shortcut) {
+      const awaitingPlans = await this.findAwaitingPlans(requesterId)
+      if (awaitingPlans.length > 1) return buildChooseAwaitingPlanReply(awaitingPlans)
+    }
     const code = directCode ?? (shortcut ? pending.code : undefined)
     if (!explicit && !routed && !code && !historyCode && !pending && !turn?.development) return
     const cancel = Boolean(pending) && cancelPlan.test(request)
@@ -288,9 +378,11 @@ export class AtlasService implements OnModuleInit {
       (turn?.development || operational || (planning.test(request) && !asksQuestion))
     const isDevelopment = plan && (operational || explicit || turn?.development || software.test(request) || internalScope.test(request))
     let matches = named
+    const ownerText = request
     const resume =
       !explicit &&
       !code &&
+      !isNewObjective(request) &&
       !historyCode &&
       pending &&
       !asksQuestion &&
@@ -337,52 +429,184 @@ export class AtlasService implements OnModuleInit {
           return 'Cartão fora do Backlog autorizado. Nenhuma execução liberada.'
       }
       if (shortcut && (root.id !== pending.rootId || project.id !== pending.projectId)) return 'O plano em discussão mudou. Confira o código antes de aprovar.'
-      const result = await this.executions.approve(root, requesterId, directCode)
-      if (pending?.rootId === root.id) turn?.change()
+      const result = await this.executions.approve(root, requesterId, directCode, { eventId: ownerMessageId, sentAt: turn?.sentAt })
+      const approved = !(await this.isAwaitingApproval(root.id))
+      if (approved && turn?.approvalNote) await this.recordApprovalNote(root, turn.approvalNote)
+      // Aprovação recusada (versão mudou, código exigido...) deixa o plano pendente como estava.
+      if (pending?.rootId === root.id && approved) turn?.change()
       return result
     }
+    const target = await this.findTargetDemand(project, all, ownerText, pending, requesterId)
+    if (typeof target === 'string') return target
+    const intent = target && classifyDemandMessage(ownerText, target.explicit)
+    if (target && intent && intent !== Intent.NEW_REQUEST)
+      return this.handleDemandMessage({ project, root: target.root, intent, text: ownerText, ownerMessageId, requesterId, turn })
     if (!plan && !resume && statusQuery.test(request) && !/trello/i.test(request)) return this.report(project, request)
     if (!plan && !resume && pending && !explicit) return
-    const referenced = !resume && plan ? await this.findReferencedDemand(project, request) : undefined
-    if (referenced) return this.continueDemand(project, referenced, request, ownerMessageId, requesterId, turn)
     return this.ask(project, request, ownerMessageId, requesterId, Boolean(plan || resume), undefined, undefined, turn, resume ? pending.rootId : undefined)
   }
-  // Projeto profissional planeja na conta de trabalho. Se ela não responder (sem configuração, limite), o plano local segura a demanda.
-  private async planOnWorkAccount<Output>(project: ProjectEntity, runPlanner: () => Promise<Output>, localOutput: () => Output): Promise<Output> {
+  // Nota informativa não muda o escopo aprovado; com credencial, não é guardada (o redator já tirou o valor do texto).
+  private async recordApprovalNote(root: ProjectTaskEntity, note: string): Promise<void> {
+    if (redactSecretText(note) !== note) return
+    await this.tracker.recordActivity(root, TaskActivityTypeEnum.NOTE_ADDED, 'owner', 'Nota da aprovação: ' + note)
+  }
+
+  // Projeto profissional planeja só na conta de trabalho. Se ela não responder, não há plano: um plano local genérico seria
+  // publicado como se estivesse pronto para aprovação (C19). O pedido fica guardado e a causa vai para o dono.
+  private async planOnWorkAccount<Output>(project: ProjectEntity, runPlanner: () => Promise<Output>): Promise<PlanningResultType<Output>> {
     try {
-      return await CorrelationContext.run({ planningProject: { slug: project.slug, professional: true } }, runPlanner)
+      return { output: await CorrelationContext.run({ contextProject: { slug: project.slug, professional: true } }, runPlanner) }
     } catch (error) {
-      this.logger.warn({ event: LogEventEnum.PROJECT_PLANNING_FALLBACK, message: 'professional planning fell back to the local plan', error })
-      return localOutput()
+      const cause = describePlanningFailure(error)
+      this.logger.warn({ event: LogEventEnum.PROJECT_PLANNING_UNAVAILABLE, message: 'professional planning unavailable', cause, error })
+      return { cause }
     }
   }
 
-  // Mensagem que cita uma demanda que ainda não terminou é sobre ela, não um pedido novo.
-  private async findReferencedDemand(project: ProjectEntity, request: string): Promise<ProjectTaskEntity | undefined> {
-    const codes = [...new Set(request.match(DEMAND_CODE) ?? [])].filter((code) => code.startsWith(project.taskPrefix.toUpperCase() + '-'))
-    if (codes.length !== 1) return undefined
-    const [[root]] = await this.tasks.findMany({ filter: { projectId: project.id, code: codes[0] } })
-    return root?.isDemandRoot && root.projectId === project.id && !root.isClosed ? root : undefined
+  private buildInvalidPlanReply(project: ProjectEntity, request: string, violations: string[], turn?: AtlasTurn, replaces?: string): string {
+    // Só a contagem: as causas citam títulos de tarefas, que são conteúdo do projeto.
+    this.logger.warn({ event: LogEventEnum.PROJECT_PLAN_REJECTED, message: 'plan rejected by the backend validation', violations: violations.length })
+    if (!replaces) turn?.change({ request, projectId: project.id })
+    return (
+      'O plano do ' +
+      project.name +
+      ' não passou na validação: ' +
+      violations.join('; ') +
+      '. Nada foi criado nem aprovado; me manda mais detalhes ou “planeje de novo”.'
+    )
   }
 
-  private async continueDemand(
+  private buildPlanningUnavailableReply(project: ProjectEntity, request: string, cause: string, turn?: AtlasTurn, replaces?: string): string {
+    if (!replaces) turn?.change({ request, projectId: project.id })
+    return (
+      'Não consegui planejar no ' +
+      project.name +
+      ' pela conta de trabalho: ' +
+      cause +
+      '. Nada foi criado nem aprovado e o pedido ficou guardado; quando a conta voltar, me manda “planeje de novo”.'
+    )
+  }
+
+  // Alvo de uma mensagem sobre demanda, nesta ordem: código citado, plano pendente da conversa e, sem plano, a última revisão
+  // exibida a este solicitante se a demanda continua aberta. Código de outro projeto que o da rodada pede esclarecimento.
+  private async findTargetDemand(
     project: ProjectEntity,
-    root: ProjectTaskEntity,
-    request: string,
-    ownerMessageId: string,
+    all: ProjectEntity[],
+    text: string,
+    pending: PendingPlan | undefined,
     requesterId: string,
-    turn?: AtlasTurn,
-  ): Promise<string> {
-    if (root.status === Status.AWAITING_APPROVAL && !root.externalReferences.trello) {
-      const demand = await this.tasks.findManyByDemand(root.id)
-      const original = demand.map((task) => describeTask(task, demand)).join('\n\n')
-      return this.ask(project, original + '\nComplemento do proprietário: ' + request, ownerMessageId, requesterId, true, undefined, undefined, turn, root.id)
+  ): Promise<DemandTargetType | string | undefined> {
+    const codes = [...new Set(text.toUpperCase().match(DEMAND_CODE) ?? [])]
+    const ownCodes = codes.filter((code) => code.startsWith(project.taskPrefix.toUpperCase() + '-'))
+    const foreign = codes.find((code) => !ownCodes.includes(code) && all.some((other) => code.startsWith(other.taskPrefix.toUpperCase() + '-')))
+    if (foreign && !ownCodes.length) return buildCodeConflictReply(foreign, project.name)
+    if (ownCodes.length > 1) return undefined
+    if (ownCodes.length === 1) {
+      const [[root]] = await this.tasks.findMany({ filter: { projectId: project.id, code: ownCodes[0] } })
+      return root?.isDemandRoot && root.projectId === project.id ? { root, explicit: true } : undefined
     }
-    if (root.status === Status.BLOCKED)
-      return (
-        root.code + ' está parada. Se quiser que eu continue de onde parou, manda “retoma ' + root.code + '”; se não precisa mais, “cancela ' + root.code + '”.'
+    if (pending?.rootId && pending.projectId === project.id) {
+      const root = await this.tasks.findOneById(pending.rootId).catch(() => undefined)
+      return root && { root, explicit: false }
+    }
+    const [planRevision] = await this.tracker.findRecentPlanRevisions(requesterId)
+    if (planRevision?.projectId !== project.id) return undefined
+    const root = await this.tasks.findOneById(planRevision.demandId).catch(() => undefined)
+    return root && !root.isClosed ? { root, explicit: false } : undefined
+  }
+
+  private async handleDemandMessage(demandMessage: DemandMessageType): Promise<string> {
+    const { root, intent } = demandMessage
+    if (intent === Intent.QUESTION) return this.describeDemand(root)
+    if (intent === Intent.NOTE) return this.noteDemand(root, demandMessage.text)
+    if (root.isClosed) return root.code + ' já terminou (' + describeTaskStatus(root.status) + '). Mudar algo agora é demanda nova: me manda como pedido novo.'
+    if (root.status === Status.AWAITING_APPROVAL) return this.reviseAwaitingDemand(demandMessage)
+    if (intent === Intent.WITHDRAWAL) return this.withdrawDuringExecution(demandMessage.project, root, demandMessage.text)
+    return this.recordChangeForLater(root, demandMessage.text)
+  }
+
+  // Pergunta sobre a demanda é só leitura: estado, revisão e tarefas, sem chamar o planejador.
+  private async describeDemand(root: ProjectTaskEntity): Promise<string> {
+    const demand = await this.tasks.findManyByDemand(root.id)
+    const planRevision = await this.tracker.findLatestPlanRevision(root.id)
+    return redactSecretText(
+      [
+        root.code + ' · ' + describeTaskStatus(root.status) + (planRevision ? ' · revisão ' + planRevision.revision : ''),
+        ...demand.map((task) => describeTaskForOwner(task, demand)),
+        ...(root.resultSummary ? ['Resultado — ' + root.resultSummary] : []),
+        ...(root.status === Status.BLOCKED
+          ? ['Está parada: manda “retoma ' + root.code + '” para continuar ou “cancela ' + root.code + '” se não precisa mais.']
+          : []),
+        ...(root.status === Status.AWAITING_APPROVAL ? [buildApprovalHint(root.code, !root.operation?.specific)] : []),
+      ].join('\n\n'),
+    )
+  }
+
+  // Nota informativa entra na demanda sem mudar o plano. Credencial não é guardada.
+  private async noteDemand(root: ProjectTaskEntity, text: string): Promise<string> {
+    if (redactSecretText(text) !== text) return 'Isso parece credencial, então não guardei na ' + root.code + '. O plano continua como estava.'
+    await this.tracker.recordActivity(root, TaskActivityTypeEnum.NOTE_ADDED, 'owner', text.slice(0, NOTE_LIMIT))
+    return 'Anotei na ' + root.code + '. O plano e a aprovação continuam como estavam.'
+  }
+
+  // Antes da aprovação, ajuste (inclusive retirar um repositório) é uma revisão nova da mesma demanda.
+  private async reviseAwaitingDemand({ project, root, text, ownerMessageId, requesterId, turn }: DemandMessageType): Promise<string> {
+    const pendingRequest = turn?.pending?.rootId === root.id ? turn.pending.request : undefined
+    const demand = await this.tasks.findManyByDemand(root.id)
+    const original = pendingRequest ?? demand.map((task) => describeTask(task, demand)).join('\n\n')
+    return this.ask(project, original + '\nComplemento do proprietário: ' + text, ownerMessageId, requesterId, true, undefined, undefined, turn, root.id)
+  }
+
+  // Durante a execução, a revisão aprovada continua; o que o dono retirou fica proibido já no próximo efeito (C23).
+  private async withdrawDuringExecution(project: ProjectEntity, root: ProjectTaskEntity, text: string): Promise<string> {
+    const repositories = findWithdrawnRepositories(text, project.repositories, project.slug)
+    if (!repositories.length) return 'Não identifiquei qual repositório tirar da ' + root.code + '. Me diz qual: ' + project.repositories.join(', ') + '.'
+    const demand = await this.unit.run(async () => {
+      const locked = await this.tasks.lockDemand(root.id)
+      for (const task of locked) {
+        task.withdrawRepositories(repositories)
+        await this.tasks.save(task)
+      }
+      await this.tracker.recordActivity(
+        root,
+        TaskActivityTypeEnum.RESTRICTION_ADDED,
+        'owner',
+        'Proprietário retirou ' + repositories.join(', ') + ' durante a execução',
       )
-    return root.code + ' ainda está em andamento, então não abri outra demanda. Quando ela terminar, me fala o que mais precisa que eu monto o próximo plano.'
+      return locked
+    })
+    for (const executionTaskId of demand.flatMap((task) => task.executionTaskIds.slice(-1)))
+      ExecutionRestrictionRegistry.withdraw(executionTaskId, repositories)
+    return (
+      root.code +
+      ' segue na revisão aprovada, mas a partir de agora nada muda em ' +
+      repositories.join(', ') +
+      '. Se o escopo precisar mudar de vez, isso vira uma revisão quando a execução parar.'
+    )
+  }
+
+  private async recordChangeForLater(root: ProjectTaskEntity, text: string): Promise<string> {
+    await this.tracker.recordActivity(root, TaskActivityTypeEnum.CHANGE_REQUESTED, 'owner', redactSecretText(text).slice(0, NOTE_LIMIT))
+    if (root.status === Status.BLOCKED)
+      return root.code + ' está parada. Anotei o ajuste; manda “retoma ' + root.code + '” para continuar ou “cancela ' + root.code + '” se não precisa mais.'
+    return root.code + ' está em execução na revisão aprovada, então não mudo o escopo no meio. Anotei o ajuste: ele vira uma revisão quando a execução parar.'
+  }
+
+  // Revisão na mesma demanda: a tarefa principal fica (id, código e cartão) com o conteúdo novo; as outras tarefas da versão
+  // anterior são canceladas e as da nova versão ganham números novos. Só enquanto a demanda espera aprovação.
+  private async buildRevisedDemand(project: ProjectEntity, rootId: string, proposals: PlannedTaskType[]): Promise<ProjectTaskEntity[] | undefined> {
+    const prior = await this.tasks.lockDemand(rootId)
+    const root = prior.find((task) => task.id === rootId)
+    if (!root || root.status !== Status.AWAITING_APPROVAL || prior.some((task) => task.projectId !== project.id)) return undefined
+    const extraNumbers = proposals.length > 1 ? await this.projects.reserveTaskNumbers(project.id, proposals.length - 1) : []
+    const [revisedRoot, ...children] = buildPlan(project, proposals, [Number(root.code.split('-').at(-1)), ...extraNumbers], 'project_manager', root.id)
+    root.revise(revisedRoot)
+    for (const task of prior.filter((candidate) => candidate.id !== root.id && candidate.status === Status.AWAITING_APPROVAL)) {
+      task.supersede()
+      await this.tasks.save(task)
+      await this.tracker.recordActivity(task, TaskActivityTypeEnum.STATUS_CHANGED, 'project_manager', 'Substituída pela revisão do plano de ' + root.code)
+    }
+    return [root, ...children]
   }
 
   private async discardPending(rootId: string, projectId: string) {
@@ -439,8 +663,7 @@ export class AtlasService implements OnModuleInit {
     replaces?: string,
   ) {
     const tasks = await this.tasks.findManyByProject(project.id)
-    const development = Boolean(turn?.development || software.test(request) || internalScope.test(request))
-    const record = TaskManager.identify(project, request, card?.id, development)
+    const record = TaskManager.identify(project, request, card?.id, card ? Operation.Development : undefined)
     const duplicate = (items: typeof tasks) => {
       const found = plan && !replaces && TaskManager.duplicate(items, record)
       if (!found) return
@@ -457,6 +680,11 @@ export class AtlasService implements OnModuleInit {
     }
     const prior = duplicate(tasks)
     if (prior) return prior
+    // Sem saber se é análise ou mudança, nenhuma demanda nasce: o pedido fica pendente e a resposta dele completa.
+    if (plan && !card && !TaskManager.classify(request)) {
+      if (!replaces) turn?.change({ request, projectId: project.id })
+      return buildUnclearOperationReply(project.name)
+    }
     if (record.sensitive && !plan) return this.report(project, request)
     const reuse = turn?.legacyApproval && !record.specific && !card && !ownerDeliveryKey
     const professional = isProfessional(project)
@@ -468,12 +696,12 @@ export class AtlasService implements OnModuleInit {
       reply: '',
       complexity: undefined,
     })
-    const runPlanner = async () =>
+    const runPlanner = async (correction?: string) =>
       (
         await this.agent.execute(
           {
             mode: plan ? Mode.PLAN : Mode.ANSWER,
-            request,
+            request: correction ? request + '\n\nCorreção pedida pelo sistema (o plano anterior foi recusado): ' + correction : request,
             projects: [toProjectSnapshot(project)],
             tasks: toTaskSnapshots(tasks.slice(-40)),
             recentActivities: [],
@@ -482,33 +710,45 @@ export class AtlasService implements OnModuleInit {
           { account: professional ? AgentAccountEnum.WORK : AgentAccountEnum.PERSONAL },
         )
       ).output
-    const output =
-      (record.sensitive && !professional) || reuse || record.cardOnly || record.category === Operation.Audit
-        ? localOutput()
+    const modelPlanned = !((record.sensitive && !professional) || reuse || record.cardOnly || record.category === Operation.Audit)
+    const requestPlan = async (correction?: string): Promise<PlanningResultType<Awaited<ReturnType<typeof runPlanner>>>> =>
+      !modelPlanned
+        ? { output: localOutput() }
         : professional
-          ? await this.planOnWorkAccount(project, runPlanner, localOutput)
-          : await runPlanner()
-    if (ownerDeliveryKey && output.questions?.length) {
-      await this.outbox.enqueue({
-        target: 'owner',
-        operation: 'message',
-        idempotencyKey: ownerDeliveryKey,
-        payload: { text: redactSecretText([project.name, ...output.questions].join('\n')) },
-      })
-      return 'O Atlas precisa de esclarecimentos do proprietário antes de planejar.'
+          ? await this.planOnWorkAccount(project, () => runPlanner(correction))
+          : { output: await runPlanner(correction) }
+    let correction: string | undefined
+    let output: Awaited<ReturnType<typeof runPlanner>>
+    let proposals: PlannedTaskType[]
+    // Saída inválida do modelo ganha uma correção (cada chamada tem o teto de orçamento do runtime); depois, erro controlado.
+    for (let attempt = 0; ; attempt++) {
+      const planning = await requestPlan(correction)
+      if (!planning.output) return this.buildPlanningUnavailableReply(project, request, planning.cause, turn, replaces)
+      output = planning.output
+      if (ownerDeliveryKey && output.questions?.length) {
+        await this.outbox.enqueue({
+          target: 'owner',
+          operation: 'message',
+          idempotencyKey: ownerDeliveryKey,
+          payload: { text: redactSecretText([project.name, ...output.questions.slice(0, MAX_PLAN_QUESTIONS)].join('\n')) },
+        })
+        return 'O Atlas precisa de esclarecimentos do proprietário antes de planejar.'
+      }
+      const questions = output.questions?.slice(0, MAX_PLAN_QUESTIONS)
+      // Dúvida sobre um complemento não derruba o plano que já está esperando aprovação: ele continua pendente como estava.
+      if (plan && questions?.length && !replaces)
+        turn?.change({ request: [request, 'Dúvidas pendentes', ...questions.map(redactSecretText)].join('\n'), projectId: project.id })
+      if (!plan || questions?.length) return redactSecretText(questions?.join('\n') || output.reply)
+      proposals = (output.tasks ?? []).map((task, index) => (card && index === 0 ? { ...task, dueAt: card.due } : task))
+      if (redactSecretText(JSON.stringify(proposals)) !== JSON.stringify(proposals))
+        return 'O plano contém dados sensíveis. Remova as credenciais da demanda antes de planejar.'
+      const violations = findPlanViolations(project, record, proposals, output)
+      if (!violations.length) break
+      if (!modelPlanned || attempt >= MAX_PLAN_CORRECTIONS) return this.buildInvalidPlanReply(project, request, violations, turn, replaces)
+      correction = violations.join('; ')
     }
-    if (plan && output.questions?.length) {
-      if (replaces && !(await this.unit.run(() => this.discardPending(replaces, project.id))))
-        return 'O plano anterior já mudou. Confira o andamento antes de revisar.'
-      turn?.change({ request: [request, 'Dúvidas pendentes', ...output.questions.map(redactSecretText)].join('\n'), projectId: project.id })
-    }
-    if (!plan || output.questions?.length) return redactSecretText(output.questions?.join('\n') || output.reply)
-    const proposals = (output.tasks ?? []).map((task, index) => (card && index === 0 ? { ...task, dueAt: card.due } : task))
-    if (redactSecretText(JSON.stringify(proposals)) !== JSON.stringify(proposals))
-      return 'O plano contém dados sensíveis. Remova as credenciais da demanda antes de planejar.'
     record.complexity = output.complexity
-    if (output.projectSlug !== project.slug || !validatePlan(project, proposals))
-      return 'O plano tem dependências, critérios ou responsáveis inválidos. Preciso revisar antes de pedir aprovação.'
+    const planContract: PlanContractType = output
     return this.unit.run(async () => {
       await this.projects.lockProject(project.id)
       const concurrent = duplicate(await this.tasks.findManyByProject(project.id))
@@ -519,17 +759,39 @@ export class AtlasService implements OnModuleInit {
       if (!(await this.activities.recordEvent('plan:' + key, project.id, 'plan', key, new Date()))) return 'Já recebi essa demanda.'
       if (card && !(await this.activities.recordEvent('trello-adopt:' + card.id, project.id, 'trello-adopt', card.id, new Date())))
         return 'Cartão já recebido pelo Atlas.'
-      if (replaces && !(await this.discardPending(replaces, project.id))) return 'O plano anterior já mudou. Confira o andamento antes de revisar.'
-      const demand = buildPlan(project, proposals, await this.projects.reserveTaskNumbers(project.id, proposals.length), 'project_manager')
+      const demand = replaces
+        ? await this.buildRevisedDemand(project, replaces, proposals)
+        : buildPlan(project, proposals, await this.projects.reserveTaskNumbers(project.id, proposals.length), 'project_manager')
+      if (!demand) return 'O plano anterior já mudou. Confira o andamento antes de revisar.'
       if (card && project.integrations.trello)
         demand[0].linkExternalReferences({ trello: { boardId: project.integrations.trello.boardId, cardId: card.id, listId: card.listId, adopted: true } })
       record.specific ||= demand.some((t) => TaskManager.identify(project, describeTask(t, demand)).specific)
       for (const task of demand) {
         task.setOperation({ ...record })
         await this.tasks.save(task)
-        await this.tracker.recordActivity(task, TaskActivityTypeEnum.CREATED, 'project_manager', 'Plano aguardando aprovação')
+        await this.tracker.recordActivity(
+          task,
+          TaskActivityTypeEnum.CREATED,
+          'project_manager',
+          task.id === replaces ? 'Plano revisado pelo complemento do proprietário' : 'Plano aguardando aprovação',
+        )
+      }
+      const repositories = findEffectiveRepositories(project, record, planContract)
+      const revisionNumber = ((await this.tracker.findLatestPlanRevision(demand[0].id))?.revision ?? 0) + 1
+      const revisionBase = {
+        demandId: demand[0].id,
+        projectId: project.id,
+        requesterId,
+        author: AgentRoleEnum.PROJECT_MANAGER,
+        operation: record.category,
+        repositories,
+        acceptanceCriteria: demand.flatMap((task) => task.acceptanceCriteria),
+        details: buildPlanRevisionDetails(planContract),
+        shownAt: new Date(),
       }
       if (reuse && !record.specific) {
+        const legacyPlanText = redactSecretText(demand.map((task) => describeTaskForOwner(task, demand)).join('\n\n'))
+        await this.tracker.recordPlanRevision({ ...revisionBase, reason: PlanRevisionReasonEnum.LEGACY_APPROVAL, planText: legacyPlanText })
         const result = await this.executions.approve(demand[0], requesterId)
         turn?.change()
         return result
@@ -537,13 +799,16 @@ export class AtlasService implements OnModuleInit {
       turn?.change({ request, projectId: project.id, code: demand[0].code, rootId: demand[0].id })
       const reply = redactSecretText(
         [
-          'Plano pro ' + project.name + ':',
+          'Plano pro ' + project.name + ' · revisão ' + revisionNumber + ':',
+          describeOperationForOwner(record.category),
+          ...buildPlanDecisionLines(planContract, repositories, this.config.PROJECT_TASK_BUDGET_USD),
           ...(card ? ['Vem do cartão ' + card.id + ' do Trello.'] : []),
           ...demand.map((t) => describeTaskForOwner(t, demand)),
-          ...(output.risks?.length ? ['Riscos: ' + output.risks.join('; ')] : []),
+          ...(planContract.risks?.length ? ['Riscos: ' + planContract.risks.join('; ')] : []),
           buildApprovalHint(demand[0].code, Boolean(turn) && !record.specific),
         ].join('\n\n'),
       )
+      await this.tracker.recordPlanRevision({ ...revisionBase, reason: buildRevisionReason(card, replaces), planText: reply })
       if (ownerDeliveryKey) {
         await this.outbox.enqueue({ target: 'owner', operation: 'message', idempotencyKey: ownerDeliveryKey, payload: { text: reply } })
         return (
@@ -608,14 +873,152 @@ export class AtlasService implements OnModuleInit {
       ...selected
         .filter((t) => code || !t.isClosed || t.updatedAt >= since)
         .slice(-30)
-        .map((t) => [t.code, t.title, t.status, t.assignedAgent, t.dueAt, t.blockedReason].filter(Boolean).join(' · ')),
+        .map((t) => [t.code, t.title, describeTaskStatus(t.status), agent ? t.assignedAgent : '', t.dueAt, t.blockedReason].filter(Boolean).join(' · ')),
     ]
     return redactSecretText(summary.join('\n')).slice(0, 3500)
   }
 }
 
+type AwaitingPlanType = { code: string; projectName: string }
+
+type DemandTargetType = { root: ProjectTaskEntity; explicit: boolean }
+
+const DEMAND_STATUS_LIMIT = 8
+
+const EXPECTED_ACTIONS: Record<Status, string> = {
+  [Status.BACKLOG]: 'planejar quando o dono pedir',
+  [Status.PLANNING]: 'terminar o plano',
+  [Status.AWAITING_APPROVAL]: 'o dono aprovar com “aprovo CODE” ou pedir ajuste',
+  [Status.TODO]: 'entrar na fila depois da confirmação do cartão',
+  [Status.IN_DEVELOPMENT]: 'nenhuma do dono; em execução',
+  [Status.IN_REVIEW]: 'nenhuma do dono; em revisão',
+  [Status.DOCUMENTATION]: 'nenhuma do dono; documentando',
+  [Status.BLOCKED]: 'o dono decidir: “retoma CODE” ou “cancela CODE”',
+  [Status.DONE]: 'nenhuma; concluída',
+  [Status.CANCELED]: 'nenhuma; cancelada',
+}
+
+// Código citado e foco (última revisão exibida) primeiro; depois as abertas mais recentes. Fechadas só se citadas ou em foco.
+function selectRelevantDemands(roots: ProjectTaskEntity[], citedCodes: string[], focusDemandId?: string): ProjectTaskEntity[] {
+  const isPinned = (root: ProjectTaskEntity) => citedCodes.includes(root.code) || root.id === focusDemandId
+  const pinned = roots.filter(isPinned)
+  const open = roots.filter((root) => !isPinned(root) && !root.isClosed).sort((left, right) => right.updatedAt.getTime() - left.updatedAt.getTime())
+  return [...pinned, ...open].slice(0, DEMAND_STATUS_LIMIT)
+}
+
+const MAX_PLAN_CORRECTIONS = 1
+const MAX_PLAN_QUESTIONS = 2
+
+const COMPLEXITY_NAMES = { low: 'baixa', medium: 'média', high: 'alta' } as const
+
+function findPlanViolations(
+  project: ProjectEntity,
+  record: OperationalRecord,
+  proposals: PlannedTaskType[],
+  output: PlanContractType & { projectSlug?: string },
+): string[] {
+  return [
+    ...(output.projectSlug === project.slug ? [] : ['plano para outro projeto']),
+    ...(validatePlan(project, proposals) ? [] : ['tarefas, dependências, responsáveis ou prazos inválidos']),
+    ...findPlanContractViolations(project, record, proposals, output),
+  ]
+}
+
+// O essencial para o dono decidir no WhatsApp; passos e critérios completos vão para o cartão.
+function buildPlanDecisionLines(planContract: PlanContractType, repositories: string[], taskBudgetUsd: number): string[] {
+  const cost = typeof planContract.estimatedCostUsd === 'number' ? 'US$ ' + planContract.estimatedCostUsd.toFixed(2) : 'desconhecido'
+  return [
+    'Repositórios: ' + repositories.join(', '),
+    ...(planContract.outOfScope?.length ? ['Fora do escopo: ' + planContract.outOfScope.join('; ')] : []),
+    ...(planContract.assumptions?.length ? ['A confirmar: ' + planContract.assumptions.join('; ')] : []),
+    ...(planContract.complexity
+      ? ['Complexidade: ' + COMPLEXITY_NAMES[planContract.complexity] + (planContract.complexityReason ? ' (' + planContract.complexityReason + ')' : '')]
+      : []),
+    'Custo estimado: ' + cost + (taskBudgetUsd ? ' · teto por tarefa US$ ' + taskBudgetUsd.toFixed(2) : ''),
+  ]
+}
+
+function buildPlanRevisionDetails(planContract: PlanContractType): PlanRevisionDetailsType {
+  return {
+    outOfScope: planContract.outOfScope ?? [],
+    assumptions: planContract.assumptions ?? [],
+    risks: planContract.risks ?? [],
+    complexity: planContract.complexity,
+    complexityReason: planContract.complexityReason,
+    estimatedCostUsd: planContract.estimatedCostUsd ?? null,
+  }
+}
+
+type PlanningResultType<Output> = { output: Output; cause?: undefined } | { output?: undefined; cause: string }
+
+// Causa verificável para o dono, sem repetir a mensagem do erro (pode trazer caminho, conta ou trecho de prompt).
+function describePlanningFailure(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error)
+  if (/limit|quota|cota|rate|429|budget|or[cç]amento|usage/i.test(text)) return 'a conta atingiu o limite de uso'
+  if (/config|diret[oó]rio|directory|not found|n[aã]o encontr|credential|auth|login|401|403/i.test(text)) return 'a conta não está configurada ou autenticada'
+  if (/timeout|timed out|tempo esgotado|ETIMEDOUT|ECONN/i.test(text)) return 'a conta não respondeu a tempo'
+  return 'a conta não respondeu'
+}
+
+type DemandMessageType = {
+  project: ProjectEntity
+  root: ProjectTaskEntity
+  intent: Intent
+  text: string
+  ownerMessageId: string
+  requesterId: string
+  turn?: AtlasTurn
+}
+
+const NOTE_LIMIT = 500
+
+function buildCodeConflictReply(code: string, projectName: string): string {
+  return 'O código ' + code + ' não é do ' + projectName + '. Me diz se a mensagem é sobre ' + code + ' ou sobre o ' + projectName + '.'
+}
+
+function buildChooseAwaitingPlanReply(awaitingPlans: AwaitingPlanType[]): string {
+  const options = awaitingPlans.map((awaitingPlan) => awaitingPlan.code + ' (' + awaitingPlan.projectName + ')').join(', ')
+  return 'Tem mais de um plano esperando aprovação: ' + options + '. Qual deles? Me manda “aprovo” e o código. Nada foi aprovado ainda.'
+}
+
+function buildRevisionReason(card: unknown, replaces?: string): PlanRevisionReasonEnum {
+  // Revisão de uma demanda existente é sempre complemento do dono; card_import só na primeira versão.
+  if (card) return PlanRevisionReasonEnum.CARD_IMPORT
+  return replaces ? PlanRevisionReasonEnum.OWNER_COMPLEMENT : PlanRevisionReasonEnum.NEW_REQUEST
+}
+
+function buildRecentPlanText(planRevision: PlanRevisionType, root?: ProjectTaskEntity): string {
+  const state = 'estado: ' + (root ? describeTaskStatus(root.status) : 'desconhecido')
+  const approval = planRevision.approvedAt ? 'aprovada' : 'não aprovada'
+  return [(root?.code ?? 'Demanda') + ' · revisão ' + planRevision.revision + ' · ' + approval + ' · ' + state, planRevision.planText].join('\n')
+}
+
+function buildUnclearOperationReply(projectName: string): string {
+  return (
+    'Não ficou claro o que é pra fazer no ' +
+    projectName +
+    ': só analisar, sem alterar nada, ou mudar alguma coisa? Me diz o que verificar ou o que deve mudar.'
+  )
+}
+
 function buildApprovalHint(code: string, shortApproval: boolean): string {
   return shortApproval ? 'Se estiver certo, é só falar “pode seguir”.' : 'Essa precisa de autorização explícita: envie “aprovo ' + code + '”.'
+}
+
+const CONFIRMED_EFFECTS: Partial<Record<Status, string>> = {
+  [Status.IN_DEVELOPMENT]: 'o desenvolvimento estava em andamento',
+  [Status.IN_REVIEW]: 'o código já foi escrito e estava em revisão',
+  [Status.DOCUMENTATION]: 'o código já foi revisado; faltava a documentação',
+}
+
+function buildCooperativeCancelReply(code: string, running: ProjectTaskEntity[]): string {
+  const effects = running.map((task) => task.code + ': ' + (CONFIRMED_EFFECTS[task.status] ?? task.status)).join('; ')
+  return (
+    code +
+    ': pedi para parar. A etapa em andamento termina e nenhuma nova começa. Até agora: ' +
+    effects +
+    '. Nada é desfeito sozinho: o que já foi alterado fica para você decidir.'
+  )
 }
 
 const CANCELABLE_STATUSES: readonly Status[] = [Status.BACKLOG, Status.PLANNING, Status.AWAITING_APPROVAL, Status.TODO, Status.BLOCKED]

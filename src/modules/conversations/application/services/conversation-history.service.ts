@@ -4,6 +4,7 @@ import { ConversationMessageEntity, CreateConversationMessagePropsType } from '.
 import { ConversationChannelEnum } from '../../domain/enums/conversation-channel.enum.js'
 import { ConversationRepositoryPort } from '../../domain/ports/conversation.repository.port.js'
 import { ConversationMessageRepositoryPort } from '../../domain/ports/conversation-message.repository.port.js'
+import type { ConversationSummaryMarkerType } from '../../domain/types/conversation-summary.type.js'
 
 export const MAX_HISTORY_MESSAGES = 20
 
@@ -35,8 +36,25 @@ export class ConversationHistoryService {
     return conversationMessageEntities.reverse()
   }
 
+  // Mensagens depois da marca do último resumo, mais antigas primeiro. `>=` no horário e corte pelo id evitam perder a
+  // mensagem gravada no mesmo milissegundo da marca.
+  async findMessagesAfter(conversationId: string, marker: ConversationSummaryMarkerType | undefined, limit: number): Promise<ConversationMessageEntity[]> {
+    const [conversationMessageEntities] = await this.conversationMessageRepository.findMany({
+      filter: { conversationId, createdAt: marker ? { from: marker.toMessageAt } : undefined },
+      order: { createdAt: 'ASC' },
+      page: 1,
+      pageSize: limit + 1,
+    })
+    const markerIndex = marker ? conversationMessageEntities.findIndex((conversationMessageEntity) => conversationMessageEntity.id === marker.toMessageId) : -1
+    return conversationMessageEntities.slice(markerIndex + 1, markerIndex + 1 + limit)
+  }
+
   async saveConversation(conversationEntity: ConversationEntity): Promise<ConversationEntity> {
     return this.conversationRepository.save(conversationEntity)
+  }
+
+  async findMessageById(conversationMessageId: string): Promise<ConversationMessageEntity> {
+    return this.conversationMessageRepository.findOneById(conversationMessageId)
   }
 
   async appendMessage(createConversationMessageProps: CreateConversationMessagePropsType): Promise<ConversationMessageEntity> {

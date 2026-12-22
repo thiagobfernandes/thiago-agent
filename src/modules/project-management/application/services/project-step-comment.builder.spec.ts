@@ -3,7 +3,7 @@ import { buildStepComment } from './project-step-comment.builder.js'
 
 describe('buildStepComment', () => {
   it('should describe the review round, every issue and the cost when the reviewer asks for changes', () => {
-    const comment = buildStepComment('KRO-001', {
+    const comment = buildStepComment('ORB-001', {
       executionTaskId: 'e1',
       stage: Stage.CHANGES_REQUESTED,
       reviewRound: 2,
@@ -11,7 +11,7 @@ describe('buildStepComment', () => {
       totalCostUsd: 1.234,
     })
 
-    expect(comment).toContain('**[KRO-001] 🔍 Reviewer pediu correções** · rodada 2')
+    expect(comment).toContain('**[ORB-001] 🔍 Reviewer pediu correções** · rodada 2')
     expect(comment).toContain('**Pontos levantados**\n- src/app.ts: falta validar o token\n- src/app.spec.ts: teste de erro ausente')
     expect(comment).toContain('US$ 1.23')
   })

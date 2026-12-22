@@ -21,6 +21,10 @@ export class OutboxService {
     await this.unitOfWork.afterCommit(() => this.triggerSafely())
   }
 
+  async findLatestDelivery(keyPrefix: string): Promise<OutboxMessageEntity | undefined> {
+    return this.outboxRepository.findLatestByKeyPrefix(keyPrefix)
+  }
+
   // Sem Redis a entrega não se perde: a varredura periódica pega a linha pendente depois.
   private async triggerSafely(): Promise<void> {
     try {

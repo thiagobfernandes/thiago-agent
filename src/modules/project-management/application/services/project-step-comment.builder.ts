@@ -24,12 +24,19 @@ export function buildStepComment(taskCode: string, step: RecordProjectExecutionS
   const sections = [
     `**[${taskCode}] ${STAGE_HEADINGS[step.stage]}**${buildRoundSuffix(step)}`,
     buildTextSection('Motivo', step.failureReason),
-    buildTextSection(step.stage === Stage.BLOCKED ? 'Perguntas em aberto' : 'Resumo', step.resultSummary),
+    ...buildHandoffSections(step),
+    step.handoff ? '' : buildTextSection(step.stage === Stage.BLOCKED ? 'Perguntas em aberto' : 'Resumo', step.resultSummary),
     buildListSection(step.stage === Stage.PLANNED ? 'Passos' : 'Pontos levantados', step.details),
     buildListSection('Arquivos alterados', step.changedFiles),
     buildCostLine(step.totalCostUsd),
   ]
   return redactSecretText(sections.filter(Boolean).join('\n\n')).slice(0, COMMENT_LIMIT)
+}
+
+// Decisão técnica no cartão: a pergunta e a decisão registradas, não o resumo do plano.
+function buildHandoffSections(step: RecordProjectExecutionStepDTO): string[] {
+  if (!step.handoff) return []
+  return [buildTextSection('Pergunta', step.handoff.question), buildTextSection('Decisão', step.handoff.answer)]
 }
 
 function buildRoundSuffix(step: RecordProjectExecutionStepDTO): string {

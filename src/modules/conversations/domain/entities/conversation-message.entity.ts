@@ -8,10 +8,12 @@ export type ConversationMessagePropsType = {
   role: ConversationMessageRoleEnum
   text: string
   taskId?: string
+  // Slug do projeto protegido em cuja rodada a mensagem foi trocada. Sem valor = rodada pessoal ou mensagem anterior à marcação.
+  contextProject?: string
   createdAt: Date
 }
 
-export type CreateConversationMessagePropsType = Pick<ConversationMessagePropsType, 'conversationId' | 'role' | 'text' | 'taskId'>
+export type CreateConversationMessagePropsType = Pick<ConversationMessagePropsType, 'conversationId' | 'role' | 'text' | 'taskId' | 'contextProject'>
 
 export class ConversationMessageEntity extends BaseEntity<ConversationMessagePropsType> {
   private constructor(conversationMessageProps: ConversationMessagePropsType) {
@@ -40,6 +42,10 @@ export class ConversationMessageEntity extends BaseEntity<ConversationMessagePro
 
   get taskId(): string | undefined {
     return this.props.taskId
+  }
+
+  get contextProject(): string | undefined {
+    return this.props.contextProject
   }
 
   isFromRequester(): boolean {

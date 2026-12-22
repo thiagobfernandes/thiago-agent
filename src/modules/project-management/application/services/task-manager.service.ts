@@ -8,6 +8,9 @@ import type { OperationalRecord, ProjectTaskEntity } from '../../domain/entities
 import { ProjectCategoryEnum } from '../../domain/enums/project-category.enum.js'
 
 const ANALYSIS_REQUEST = /\b(?:verifiqu|verific|confir|analis|olh[ae]|vej[ae]|investig|levant|cheq|chec|avali|entend|diagnostiq|mapei|explor)\w*\b/
+// Verbos que pedem mudança. "Planeje" entra: planejar uma funcionalidade é planejar a alteração, e nada roda antes da aprovação.
+const CHANGE_REQUEST =
+  /\b(?:planej|implement|cri[ae]|fa[cç]a\b|fazer|faz isso|adicion|acrescent|ajust|mud[ae]|troqu|troc[ae]|remov|inclu[ai]|atualiz|refator|corrij|corrig|consert|desenvolv|mont[ae]|constru|migr|escrev|configur|instal)\w*/
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
@@ -16,15 +19,21 @@ export class TaskManager {
     return project.category === ProjectCategoryEnum.PROFESSIONAL || project.settings.confidential === true
   }
 
-  // Pedido de análise que a regex não reconhece vira auditoria (só leitura), a não ser que o James tenha dito que é desenvolvimento:
-  // cair sempre na operação mais permissiva liberava escrita para "verifique os próximos passos".
-  static identify(project: ProjectEntity, request: string, cardId?: string, development = false): OperationalRecord {
+  // Sem categoria reconhecida devolve undefined: quem chama pergunta ou bloqueia. Antes caía em desenvolvimento,
+  // a operação mais permissiva, e "verifique os próximos passos" ganhava escrita. Pedido de mudança vence o de análise.
+  static classify(request: string): Operation | undefined {
     const classified = classifyRequest(request)
-    const category = policies[classified].card
-      ? classified
-      : !development && ANALYSIS_REQUEST.test(normalizeForMatch(request))
-        ? Operation.Audit
-        : Operation.Development
+    if (policies[classified].card) return classified
+    const normalized = normalizeForMatch(request)
+    if (CHANGE_REQUEST.test(normalized)) return Operation.Development
+    if (ANALYSIS_REQUEST.test(normalized)) return Operation.Audit
+    return undefined
+  }
+
+  // Sem categoria, só leitura (o menor privilégio). Quem tem outra evidência diz qual: a importação explícita de um cartão
+  // do Backlog pelo dono é pedido de trabalho, e o plano mostra que vai alterar código antes da aprovação.
+  static identify(project: ProjectEntity, request: string, cardId?: string, fallback: Operation = Operation.Audit): OperationalRecord {
+    const category = this.classify(request) ?? fallback
     const named = project.repositories.filter((repo) => containsWord(normalizeForMatch(request), normalizeForMatch(repo)))
     const auditRepositories = category === Operation.Audit ? (named.length ? named : project.repositories) : []
     const cardOnly =
@@ -65,7 +74,7 @@ export class TaskManager {
       objective: request.trim(),
       description: request,
       type:
-        record.category === Operation.Audit
+        policies[record.category]?.access === 'read'
           ? PlannedTaskTypeEnum.RESEARCH
           : record.category === Operation.Documentation
             ? PlannedTaskTypeEnum.DOCUMENTATION
@@ -121,7 +130,7 @@ export class TaskManager {
   }
 
   static authorize(project: ProjectEntity, task: ProjectTaskEntity, owner: string) {
-    const op = task.operation ?? this.identify(project, [task.title, task.description].join('\n'), undefined, true)
+    const op = task.operation ?? this.identify(project, [task.title, task.description].join('\n'))
     if (!owner.trim() || task.projectId !== project.id || !project.isActive || !task.assignedAgent || !project.availableAgents.includes(task.assignedAgent))
       throw Error('Aprovação fora do projeto')
     task.setOperation({
@@ -153,6 +162,7 @@ export class TaskManager {
     if (professional !== (project.account === AgentAccountEnum.WORK)) throw Error('Conta incompatível com a categoria do projeto')
     const rules = policies[op.category]
     if (!rules?.card) throw Error('Categoria fora do fluxo de execução')
+    if (op.auditRepositories?.some((repository) => !project.repositories.includes(repository))) throw Error('Repositório fora do projeto')
     return {
       operation: op.category,
       cardOnly: op.cardOnly,
@@ -162,7 +172,10 @@ export class TaskManager {
       slug: project.slug,
       repositories: project.repositories,
       auditRepositories: op.auditRepositories,
+      withdrawnRepositories: op.withdrawnRepositories,
+      // Tarefa sem complexidade do plano (anterior ao contrato do RM-009) fica no padrão conservador da operação.
       complexity: op.complexity ?? rules.complexity,
+      externalEffect: op.specific,
       fetch: op.fetch,
     }
   }

@@ -21,9 +21,7 @@ export function buildTaskProgressText(workflowStep: WorkflowStepType<TaskExecuti
 function buildPlanningProgressText(stateUpdate: Partial<TaskExecutionStateType>): string | undefined {
   const executionPlan = stateUpdate.executionPlan
   if (!executionPlan || executionPlan.blockingQuestions.length > 0 || isTechnicalAnswer(stateUpdate)) return undefined
-  return ['📋 *Plano montado*', executionPlan.summary.trim(), buildStepsText(executionPlan.steps), 'Já estou começando e te aviso a cada etapa.']
-    .filter((section) => section.length > 0)
-    .join('\n\n')
+  return ['📋 *Plano montado*', executionPlan.summary.trim(), buildStepsText(executionPlan.steps)].filter((section) => section.length > 0).join('\n\n')
 }
 
 // A resposta do Supervisor a uma dúvida do Developer é conversa interna da equipe, não um plano novo para o dono.

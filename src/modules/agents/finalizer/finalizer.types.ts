@@ -6,4 +6,5 @@ export type FinalizerInputType = {
   changedFiles: string[]
   openReviewIssues: ReviewIssueType[]
   documentationSummary: string
+  verificationNote?: string
 }

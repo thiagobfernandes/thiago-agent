@@ -253,6 +253,18 @@ describe('ClaudeAgentSdkRuntime', () => {
     vi.unstubAllEnvs()
   })
 
+  it('should send the definition maxTurns to the SDK and record the same value on the execution', async () => {
+    const agentExecutionTracker = buildTracker()
+    mockSdkStream([buildResultMessage({ subtype: 'success', result: 'ok' })])
+
+    await buildRuntime(agentExecutionTracker).run(reviewerDefinition, { prompt: 'p' })
+
+    expect(findQueryOptions().maxTurns).toBe(reviewerDefinition.maxTurns)
+    expect(agentExecutionTracker.start).toHaveBeenCalledWith(
+      expect.objectContaining({ metadata: expect.objectContaining({ maxTurns: reviewerDefinition.maxTurns }) }),
+    )
+  })
+
   it('should record the failure with metrics when the SDK returns an error result', async () => {
     const agentExecutionTracker = buildTracker()
     mockSdkStream([buildResultMessage({ subtype: 'error_max_turns', is_error: true, errors: [] })])
@@ -346,7 +358,12 @@ describe('ClaudeAgentSdkRuntime', () => {
       permissionMode: AgentPermissionModeEnum.BYPASS_PERMISSIONS,
       tools: ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash', 'WebSearch', 'WebFetch'],
     })
-    expect(findQueryOptions().hooks?.PreToolUse?.map(({ matcher }) => matcher)).toEqual(['mcp__.*', 'Bash', 'Read|Write|Edit|Glob|Grep|Bash'])
+    expect(findQueryOptions().hooks?.PreToolUse?.map(({ matcher }) => matcher)).toEqual([
+      'mcp__.*',
+      'Bash',
+      'Read|Write|Edit|Glob|Grep|Bash',
+      'Write|Edit|MultiEdit|NotebookEdit|Bash',
+    ])
     vi.unstubAllEnvs()
   })
 
@@ -535,6 +552,9 @@ describe('Codex quota fallback', () => {
     expect(close).toHaveBeenCalledOnce()
     expect(tracker.fail).toHaveBeenCalledOnce()
     expect(tracker.start.mock.calls.map(([props]) => props.provider)).toEqual(['anthropic', 'codex'])
+    expect(tracker.start.mock.calls.map(([props]) => props.metadata.fallbackReason)).toEqual([undefined, 'claude_quota_exhausted'])
+    expect(tracker.start.mock.calls[1][0].metadata.modelDecision).toEqual(tracker.start.mock.calls[0][0].metadata.modelDecision)
+    expect(tracker.start.mock.calls[0][0].metadata.modelDecision).toMatchObject({ policy: 'complexity', reason: expect.any(String) })
     expect(query).toHaveBeenCalledTimes(1)
     expect(runLocalCodex).toHaveBeenCalledWith(
       structuredReviewerDefinition,

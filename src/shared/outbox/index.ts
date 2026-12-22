@@ -5,3 +5,4 @@ export type { OutboxHandlerType } from './application/services/outbox-handler.re
 export { OutboxDispatcherService } from './application/services/outbox-dispatcher.service.js'
 export { OutboxHandlerOutcomeEnum } from './domain/outbox-handler-outcome.enum.js'
 export { OutboxMessageEntity } from './domain/outbox-message.entity.js'
+export { OutboxStatusEnum } from './domain/outbox-status.enum.js'

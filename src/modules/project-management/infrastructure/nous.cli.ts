@@ -3,6 +3,9 @@ import 'reflect-metadata'
 import { ProjectCategoryEnum } from '../domain/enums/project-category.enum.js'
 import { OperationalPolicy2026122000004 } from './persistence/migrations/2026122000004-OperationalPolicy.js'
 import { TaskFailures2026122100000 } from './persistence/migrations/2026122100000-TaskFailures.js'
+import { PlanRevisions2026122200000 } from './persistence/migrations/2026122200000-PlanRevisions.js'
+import { DemandMessageActivities2026122200001 } from './persistence/migrations/2026122200001-DemandMessageActivities.js'
+import { PlanRevisionOrmEntity } from './persistence/plan-revision.orm-entity.js'
 import { TrackProjectWorkflow2026122000003 } from './persistence/migrations/2026122000003-TrackProjectWorkflow.js'
 import { AddProjectTaskDue2026122000002 } from './persistence/migrations/2026122000002-AddProjectTaskDue.js'
 import { readFile } from 'node:fs/promises'
@@ -95,7 +98,7 @@ async function main() {
     ...options,
     type: 'postgres',
     synchronize: false,
-    entities: [ProjectOrmEntity, ProjectTaskOrmEntity, OutboxMessageOrmEntity],
+    entities: [ProjectOrmEntity, ProjectTaskOrmEntity, OutboxMessageOrmEntity, PlanRevisionOrmEntity],
     migrations: [
       CreateProjectManagement2026122000000,
       CreateDelivery2026122000001,
@@ -103,6 +106,8 @@ async function main() {
       TrackProjectWorkflow2026122000003,
       OperationalPolicy2026122000004,
       TaskFailures2026122100000,
+      PlanRevisions2026122200000,
+      DemandMessageActivities2026122200001,
     ],
   })
   try {
