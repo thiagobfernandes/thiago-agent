@@ -79,3 +79,34 @@ it('plans a professional project on the work account only for the Atlas and only
   expect(() => routePlanningAccount(Role.PROJECT_MANAGER, { slug: 'orbita-copy', professional: true }, settings)).toThrow('lista')
   expect(() => routePlanningAccount(Role.DEVELOPER, { slug: 'orbita', professional: true }, settings)).toThrow('exclusivo do Atlas')
 })
+
+describe('acesso total em tarefa de projeto (AGENT_FULL_ACCESS)', () => {
+  const personalContext = { ...context, policy: { ...policy, slug: 'nous', professional: false, confidential: false, operation: Op.Management } }
+
+  it('gives the developer every tool even when the operation grants none', () => {
+    expect(applyPolicy(def, personalContext, 't').allowedTools).toEqual([])
+
+    const tools = applyPolicy(def, personalContext, 't', true).allowedTools
+
+    expect(tools).toEqual(['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash', 'WebSearch', 'WebFetch'])
+  })
+
+  it('also applies to a professional project', () => {
+    expect(applyPolicy(def, context, 't', true).allowedTools).toContain('Bash')
+  })
+
+  it('still requires the confirmed card, the current task and an agent of the project', () => {
+    expect(() => applyPolicy(def, personalContext, 'other', true)).toThrow('cartão')
+    expect(() => applyPolicy(def, { ...personalContext, projectAgents: [] }, 't', true)).toThrow('Agente')
+    expect(() => applyPolicy(def, { ...personalContext, policy: { ...personalContext.policy, approved: false } }, 't', true)).toThrow('Agente')
+  })
+
+  it('keeps the reviewer read-only and the finalizer without tools', () => {
+    const reviewer = { ...def, role: Role.REVIEWER }
+    const finalizer = { ...def, role: Role.FINALIZER }
+    const reviewContext = { ...personalContext, projectAgents: ['reviewer', 'finalizer'] }
+
+    expect(applyPolicy(reviewer, reviewContext, 't', true).allowedTools.some((tool) => /Edit|Write|Bash/.test(tool))).toBe(false)
+    expect(applyPolicy(finalizer, reviewContext, 't', true).allowedTools).toEqual([])
+  })
+})

@@ -5,7 +5,13 @@ import { AgentToolNameEnum as Tool, WORKSPACE_READ_TOOLS } from '../../domain/ag
 import { policies, Operation } from '../../domain/operation-policy.js'
 import type { CorrelationContextType } from '../../../observability/context/correlation-context.js'
 
-export function applyPolicy<T>(definition: AgentDefinitionType<T>, scope: CorrelationContextType, taskId?: string): AgentDefinitionType<T> {
+// Acesso total (AGENT_FULL_ACCESS, decisão do dono em 22/12/2026): numa tarefa de projeto aprovada, o Developer e a
+// Documentation recebem todas as ferramentas, qualquer que seja a operação. Projeto, cartão, aprovação e agentes do projeto
+// continuam conferidos antes; os hooks de comando destrutivo e de arquivo de segredo continuam valendo no runtime.
+const FULL_ACCESS_TOOLS = [Tool.READ, Tool.GLOB, Tool.GREP, Tool.EDIT, Tool.WRITE, Tool.BASH, Tool.WEB_SEARCH, Tool.WEB_FETCH] as const
+const FULL_ACCESS_ROLES: readonly Role[] = [Role.DEVELOPER, Role.DOCUMENTATION]
+
+export function applyPolicy<T>(definition: AgentDefinitionType<T>, scope: CorrelationContextType, taskId?: string, fullAccess = false): AgentDefinitionType<T> {
   const { role, allowedTools } = definition
   const writes =
     role === Role.DOCUMENTATION || allowedTools.some((tool) => /^(Write|Edit)(\(|$)/.test(tool) || (role === Role.DEVELOPER && tool.startsWith('Bash')))
@@ -35,6 +41,7 @@ export function applyPolicy<T>(definition: AgentDefinitionType<T>, scope: Correl
   }
   if (![Role.DEVELOPER, Role.SUPERVISOR, Role.REVIEWER, Role.DOCUMENTATION, Role.FINALIZER].includes(role))
     throw Error('Etapa incompatível com tarefa de projeto')
+  if (fullAccess && FULL_ACCESS_ROLES.includes(role)) return { ...scoped, allowedTools: [...FULL_ACCESS_TOOLS], skills: definition.skills }
   if (role === Role.FINALIZER || rules.access === 'none') return { ...scoped, allowedTools: [], mcpServers: [] }
   if (rules.access === 'public') return { ...scoped, allowedTools: role === Role.DEVELOPER ? [Tool.WEB_SEARCH, Tool.WEB_FETCH] : [], mcpServers: [] }
   if (rules.access === 'read' || role === Role.SUPERVISOR || role === Role.REVIEWER)
