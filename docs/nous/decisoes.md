@@ -660,3 +660,9 @@ O teto de cada agente fica em `agent-context.footprint.spec.ts` (medido + ~10%).
 - **Também não ativar a busca textual agora.** O roadmap proíbe mudar produção com base neste estudo, e não se sabe se algum escopo real passa de 8 fatos vigentes. O estudo deixa a consulta para o dono conferir e a troca de ordenação descrita, testada e reversível. **Para revisão.**
 - **Medição.** É feita na mesma ORM e no mesmo SQL de produção (`MemoryFactTypeormRepository.record`, filtros de `findActive`), num Postgres 16 descartável. O resultado do Postgres é igual ao da versão em memória, e por isso só a versão em memória roda no `npm test`.
 
+## RM-030
+
+- **Adiar sem protótipo.** O roadmap pede protótipo "para a opção mais simples capaz de resolver o caso", mas não existe caso: nenhuma demanda recorrente com lacuna medida. Criar um protótipo sem caso seria o "agente ocioso" que a fase 8 quer evitar.
+- **Limiar para reabrir:** 5 pedidos do mesmo tipo por mês, com 30% ou mais terminando em falha, limite de turnos, revisão esgotada ou esclarecimento repetido, medido pelo `costs:report`. **Para revisão.**
+- **Comercial.** Não é preciso código novo para respeitar "pesquisa não autoriza contato". O schema da pesquisa já não tem `messages` nem `attachments`, e o envio a terceiros exige pedido explícito do dono e passa pelo autorizador do WhatsApp.
+
