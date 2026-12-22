@@ -1,6 +1,6 @@
 import { Column, Entity, Index, PrimaryColumn } from 'typeorm'
 import { PlanRevisionReasonEnum } from '../../domain/enums/plan-revision-reason.enum.js'
-import type { PlanRevisionType } from '../../domain/types/plan-revision.type.js'
+import type { PlanRevisionDetailsType, PlanRevisionType } from '../../domain/types/plan-revision.type.js'
 
 @Entity('plan_revisions')
 @Index('idx_plan_revisions_demand_id_revision', ['demandId', 'revision'], { unique: true })
@@ -39,6 +39,9 @@ export class PlanRevisionOrmEntity {
   @Column({ type: 'text', name: 'plan_text' })
   planText: string
 
+  @Column({ type: 'jsonb', name: 'details', nullable: true })
+  details: PlanRevisionDetailsType | null
+
   @Column({ type: 'uuid', name: 'supersedes_demand_id', nullable: true })
   supersedesDemandId: string | null
 
@@ -64,6 +67,7 @@ export class PlanRevisionOrmEntity {
     planRevisionOrmEntity.repositories = planRevision.repositories
     planRevisionOrmEntity.acceptanceCriteria = planRevision.acceptanceCriteria
     planRevisionOrmEntity.planText = planRevision.planText
+    planRevisionOrmEntity.details = planRevision.details ?? null
     planRevisionOrmEntity.supersedesDemandId = planRevision.supersedesDemandId ?? null
     planRevisionOrmEntity.shownAt = planRevision.shownAt
     planRevisionOrmEntity.approvedAt = planRevision.approvedAt ?? null
@@ -84,6 +88,7 @@ export class PlanRevisionOrmEntity {
       repositories: this.repositories,
       acceptanceCriteria: this.acceptanceCriteria,
       planText: this.planText,
+      details: this.details ?? undefined,
       supersedesDemandId: this.supersedesDemandId ?? undefined,
       shownAt: this.shownAt,
       approvedAt: this.approvedAt ?? undefined,

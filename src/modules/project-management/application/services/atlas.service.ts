@@ -16,11 +16,11 @@ import { AgentMentionSubscriptionService, AgentMessageRepositoryPort } from '../
 import { ProjectIntentEnum, ProjectManagerAgent, ProjectManagerModeEnum as Mode, type PlannedTaskType } from '../../../agents/index.js'
 import type { BoardCardType } from '../../domain/types/project-board.type.js'
 import type { ProjectEntity } from '../../domain/entities/project.entity.js'
-import type { ProjectTaskEntity } from '../../domain/entities/project-task.entity.js'
+import type { OperationalRecord, ProjectTaskEntity } from '../../domain/entities/project-task.entity.js'
 import { PlanRevisionReasonEnum } from '../../domain/enums/plan-revision-reason.enum.js'
 import { ProjectCategoryEnum } from '../../domain/enums/project-category.enum.js'
 import { ProjectTaskStatusEnum as Status } from '../../domain/enums/project-task-status.enum.js'
-import type { PlanRevisionType } from '../../domain/types/plan-revision.type.js'
+import type { PlanRevisionDetailsType, PlanRevisionType } from '../../domain/types/plan-revision.type.js'
 import { TaskActivityTypeEnum } from '../../domain/enums/task-activity-type.enum.js'
 import { ProjectBoardPort } from '../../domain/ports/project-board.port.js'
 import { ProjectRepositoryPort } from '../../domain/ports/project.repository.port.js'
@@ -35,6 +35,7 @@ import { ProjectTaskTrackerService } from './project-task-tracker.service.js'
 import { kanbanReport } from './kanban-report.builder.js'
 import { trelloTools } from './trello-tools.js'
 import { classifyDemandMessage, findWithdrawnRepositories, isNewObjective } from './demand-message.classifier.js'
+import { findEffectiveRepositories, findPlanContractViolations, type PlanContractType } from './plan-contract.validator.js'
 import { DemandMessageIntentEnum as Intent } from '../../domain/enums/demand-message-intent.enum.js'
 import { ExecutionRestrictionRegistry } from '../../../../shared/agent-kit/application/execution-restriction.registry.js'
 
@@ -408,6 +409,19 @@ export class AtlasService implements OnModuleInit {
     }
   }
 
+  private buildInvalidPlanReply(project: ProjectEntity, request: string, violations: string[], turn?: AtlasTurn, replaces?: string): string {
+    // Só a contagem: as causas citam títulos de tarefas, que são conteúdo do projeto.
+    this.logger.warn({ event: LogEventEnum.PROJECT_PLAN_REJECTED, message: 'plan rejected by the backend validation', violations: violations.length })
+    if (!replaces) turn?.change({ request, projectId: project.id })
+    return (
+      'O plano do ' +
+      project.name +
+      ' não passou na validação: ' +
+      violations.join('; ') +
+      '. Nada foi criado nem aprovado; me manda mais detalhes ou “planeje de novo”.'
+    )
+  }
+
   private buildPlanningUnavailableReply(project: ProjectEntity, request: string, cause: string, turn?: AtlasTurn, replaces?: string): string {
     if (!replaces) turn?.change({ request, projectId: project.id })
     return (
@@ -628,12 +642,12 @@ export class AtlasService implements OnModuleInit {
       reply: '',
       complexity: undefined,
     })
-    const runPlanner = async () =>
+    const runPlanner = async (correction?: string) =>
       (
         await this.agent.execute(
           {
             mode: plan ? Mode.PLAN : Mode.ANSWER,
-            request,
+            request: correction ? request + '\n\nCorreção pedida pelo sistema (o plano anterior foi recusado): ' + correction : request,
             projects: [toProjectSnapshot(project)],
             tasks: toTaskSnapshots(tasks.slice(-40)),
             recentActivities: [],
@@ -642,33 +656,45 @@ export class AtlasService implements OnModuleInit {
           { account: professional ? AgentAccountEnum.WORK : AgentAccountEnum.PERSONAL },
         )
       ).output
-    const planning: PlanningResultType<Awaited<ReturnType<typeof runPlanner>>> =
-      (record.sensitive && !professional) || reuse || record.cardOnly || record.category === Operation.Audit
+    const modelPlanned = !((record.sensitive && !professional) || reuse || record.cardOnly || record.category === Operation.Audit)
+    const requestPlan = async (correction?: string): Promise<PlanningResultType<Awaited<ReturnType<typeof runPlanner>>>> =>
+      !modelPlanned
         ? { output: localOutput() }
         : professional
-          ? await this.planOnWorkAccount(project, runPlanner)
-          : { output: await runPlanner() }
-    if (!planning.output) return this.buildPlanningUnavailableReply(project, request, planning.cause, turn, replaces)
-    const output = planning.output
-    if (ownerDeliveryKey && output.questions?.length) {
-      await this.outbox.enqueue({
-        target: 'owner',
-        operation: 'message',
-        idempotencyKey: ownerDeliveryKey,
-        payload: { text: redactSecretText([project.name, ...output.questions].join('\n')) },
-      })
-      return 'O Atlas precisa de esclarecimentos do proprietário antes de planejar.'
+          ? await this.planOnWorkAccount(project, () => runPlanner(correction))
+          : { output: await runPlanner(correction) }
+    let correction: string | undefined
+    let output: Awaited<ReturnType<typeof runPlanner>>
+    let proposals: PlannedTaskType[]
+    // Saída inválida do modelo ganha uma correção (cada chamada tem o teto de orçamento do runtime); depois, erro controlado.
+    for (let attempt = 0; ; attempt++) {
+      const planning = await requestPlan(correction)
+      if (!planning.output) return this.buildPlanningUnavailableReply(project, request, planning.cause, turn, replaces)
+      output = planning.output
+      if (ownerDeliveryKey && output.questions?.length) {
+        await this.outbox.enqueue({
+          target: 'owner',
+          operation: 'message',
+          idempotencyKey: ownerDeliveryKey,
+          payload: { text: redactSecretText([project.name, ...output.questions.slice(0, MAX_PLAN_QUESTIONS)].join('\n')) },
+        })
+        return 'O Atlas precisa de esclarecimentos do proprietário antes de planejar.'
+      }
+      const questions = output.questions?.slice(0, MAX_PLAN_QUESTIONS)
+      // Dúvida sobre um complemento não derruba o plano que já está esperando aprovação: ele continua pendente como estava.
+      if (plan && questions?.length && !replaces)
+        turn?.change({ request: [request, 'Dúvidas pendentes', ...questions.map(redactSecretText)].join('\n'), projectId: project.id })
+      if (!plan || questions?.length) return redactSecretText(questions?.join('\n') || output.reply)
+      proposals = (output.tasks ?? []).map((task, index) => (card && index === 0 ? { ...task, dueAt: card.due } : task))
+      if (redactSecretText(JSON.stringify(proposals)) !== JSON.stringify(proposals))
+        return 'O plano contém dados sensíveis. Remova as credenciais da demanda antes de planejar.'
+      const violations = findPlanViolations(project, record, proposals, output)
+      if (!violations.length) break
+      if (!modelPlanned || attempt >= MAX_PLAN_CORRECTIONS) return this.buildInvalidPlanReply(project, request, violations, turn, replaces)
+      correction = violations.join('; ')
     }
-    // Dúvida sobre um complemento não derruba o plano que já está esperando aprovação: ele continua pendente como estava.
-    if (plan && output.questions?.length && !replaces)
-      turn?.change({ request: [request, 'Dúvidas pendentes', ...output.questions.map(redactSecretText)].join('\n'), projectId: project.id })
-    if (!plan || output.questions?.length) return redactSecretText(output.questions?.join('\n') || output.reply)
-    const proposals = (output.tasks ?? []).map((task, index) => (card && index === 0 ? { ...task, dueAt: card.due } : task))
-    if (redactSecretText(JSON.stringify(proposals)) !== JSON.stringify(proposals))
-      return 'O plano contém dados sensíveis. Remova as credenciais da demanda antes de planejar.'
     record.complexity = output.complexity
-    if (output.projectSlug !== project.slug || !validatePlan(project, proposals))
-      return 'O plano tem dependências, critérios ou responsáveis inválidos. Preciso revisar antes de pedir aprovação.'
+    const planContract: PlanContractType = output
     return this.unit.run(async () => {
       await this.projects.lockProject(project.id)
       const concurrent = duplicate(await this.tasks.findManyByProject(project.id))
@@ -696,14 +722,17 @@ export class AtlasService implements OnModuleInit {
           task.id === replaces ? 'Plano revisado pelo complemento do proprietário' : 'Plano aguardando aprovação',
         )
       }
+      const repositories = findEffectiveRepositories(project, record, planContract)
+      const revisionNumber = ((await this.tracker.findLatestPlanRevision(demand[0].id))?.revision ?? 0) + 1
       const revisionBase = {
         demandId: demand[0].id,
         projectId: project.id,
         requesterId,
         author: AgentRoleEnum.PROJECT_MANAGER,
         operation: record.category,
-        repositories: record.auditRepositories?.length ? record.auditRepositories : project.repositories,
+        repositories,
         acceptanceCriteria: demand.flatMap((task) => task.acceptanceCriteria),
+        details: buildPlanRevisionDetails(planContract),
         shownAt: new Date(),
       }
       if (reuse && !record.specific) {
@@ -716,11 +745,12 @@ export class AtlasService implements OnModuleInit {
       turn?.change({ request, projectId: project.id, code: demand[0].code, rootId: demand[0].id })
       const reply = redactSecretText(
         [
-          'Plano pro ' + project.name + ':',
+          'Plano pro ' + project.name + ' · revisão ' + revisionNumber + ':',
           describeOperationForOwner(record.category),
+          ...buildPlanDecisionLines(planContract, repositories, this.config.PROJECT_TASK_BUDGET_USD),
           ...(card ? ['Vem do cartão ' + card.id + ' do Trello.'] : []),
           ...demand.map((t) => describeTaskForOwner(t, demand)),
-          ...(output.risks?.length ? ['Riscos: ' + output.risks.join('; ')] : []),
+          ...(planContract.risks?.length ? ['Riscos: ' + planContract.risks.join('; ')] : []),
           buildApprovalHint(demand[0].code, Boolean(turn) && !record.specific),
         ].join('\n\n'),
       )
@@ -798,6 +828,49 @@ export class AtlasService implements OnModuleInit {
 type AwaitingPlanType = { code: string; projectName: string }
 
 type DemandTargetType = { root: ProjectTaskEntity; explicit: boolean }
+
+const MAX_PLAN_CORRECTIONS = 1
+const MAX_PLAN_QUESTIONS = 2
+
+const COMPLEXITY_NAMES = { low: 'baixa', medium: 'média', high: 'alta' } as const
+
+function findPlanViolations(
+  project: ProjectEntity,
+  record: OperationalRecord,
+  proposals: PlannedTaskType[],
+  output: PlanContractType & { projectSlug?: string },
+): string[] {
+  return [
+    ...(output.projectSlug === project.slug ? [] : ['plano para outro projeto']),
+    ...(validatePlan(project, proposals) ? [] : ['tarefas, dependências, responsáveis ou prazos inválidos']),
+    ...findPlanContractViolations(project, record, proposals, output),
+  ]
+}
+
+// O essencial para o dono decidir no WhatsApp; passos e critérios completos vão para o cartão.
+function buildPlanDecisionLines(planContract: PlanContractType, repositories: string[], taskBudgetUsd: number): string[] {
+  const cost = typeof planContract.estimatedCostUsd === 'number' ? 'US$ ' + planContract.estimatedCostUsd.toFixed(2) : 'desconhecido'
+  return [
+    'Repositórios: ' + repositories.join(', '),
+    ...(planContract.outOfScope?.length ? ['Fora do escopo: ' + planContract.outOfScope.join('; ')] : []),
+    ...(planContract.assumptions?.length ? ['A confirmar: ' + planContract.assumptions.join('; ')] : []),
+    ...(planContract.complexity
+      ? ['Complexidade: ' + COMPLEXITY_NAMES[planContract.complexity] + (planContract.complexityReason ? ' (' + planContract.complexityReason + ')' : '')]
+      : []),
+    'Custo estimado: ' + cost + (taskBudgetUsd ? ' · teto por tarefa US$ ' + taskBudgetUsd.toFixed(2) : ''),
+  ]
+}
+
+function buildPlanRevisionDetails(planContract: PlanContractType): PlanRevisionDetailsType {
+  return {
+    outOfScope: planContract.outOfScope ?? [],
+    assumptions: planContract.assumptions ?? [],
+    risks: planContract.risks ?? [],
+    complexity: planContract.complexity,
+    complexityReason: planContract.complexityReason,
+    estimatedCostUsd: planContract.estimatedCostUsd ?? null,
+  }
+}
 
 type PlanningResultType<Output> = { output: Output; cause?: undefined } | { output?: undefined; cause: string }
 

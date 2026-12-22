@@ -1,5 +1,15 @@
 import { PlanRevisionReasonEnum } from '../enums/plan-revision-reason.enum.js'
 
+// Campos do plano que valem para a demanda inteira, guardados com a revisão para o cartão mostrar a mesma versão.
+export type PlanRevisionDetailsType = {
+  outOfScope: string[]
+  assumptions: string[]
+  risks: string[]
+  complexity?: 'low' | 'medium' | 'high'
+  complexityReason?: string
+  estimatedCostUsd: number | null
+}
+
 // Revisão de plano exibida ao solicitante. Append-only: nada é apagado, só a aprovação é marcada.
 export type PlanRevisionType = {
   id: string
@@ -14,6 +24,7 @@ export type PlanRevisionType = {
   repositories: string[]
   acceptanceCriteria: string[]
   planText: string
+  details?: PlanRevisionDetailsType
   // Demanda anterior que esta revisão substituiu (complemento que abriu outro código).
   supersedesDemandId?: string
   shownAt: Date

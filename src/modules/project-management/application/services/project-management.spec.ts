@@ -152,7 +152,7 @@ function setup() {
   atlas.onModuleInit()
   const events = new TrelloEventService(mock(unit), mock(projects), mock(tasks), mock(activities), mock(outbox))
   const registry = new OutboxHandlerRegistry()
-  new TrelloCardOutboxHandler(registry, board, mock(projects), mock(tasks), mock(outbox), mock(activities)).onModuleInit()
+  new TrelloCardOutboxHandler(registry, board, mock(projects), mock(tasks), mock(outbox), mock(activities), planRevisions).onModuleInit()
   return {
     atlas,
     board,

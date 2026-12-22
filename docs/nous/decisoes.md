@@ -195,3 +195,39 @@ Pedido "Implemente um filtro de distância no relatório da orbita-api" com a co
 
 - Offline: C19 em `test/scenarios` (bloqueio, causa sem vazar o erro, retomada na conta de trabalho), teste do Atlas reescrito ("blocks with the cause when it is unavailable"), C04/C07/C11 seguem passando.
 - Não validado: conta de trabalho real indisponível (Claude/Codex) e o consumo da conta de trabalho por plano.
+
+## RM-009
+
+### Contrato
+
+O Atlas devolve, além das tarefas, campos da demanda inteira (todos opcionais, para saídas antigas continuarem válidas): `repositories`, `outOfScope`, `assumptions`, `complexityReason` e `estimatedCostUsd` (`null` = desconhecido). Passos são o `checklist` de cada tarefa e verificações são os `acceptanceCriteria`. O backend completa conta, projeto, código, revisão, autor e orçamento; o modelo não concede nada por esses campos.
+
+### Validação (`findPlanContractViolations`)
+
+| Regra | Causa mostrada |
+|---|---|
+| Repositório que não é do projeto (ou, numa auditoria, que não foi pedido) | `repositório fora do escopo autorizado: X` |
+| Operação de leitura (auditoria, revisão) com tarefa feature, bug, refactoring, infrastructure, technical_debt, improvement ou testing | `tarefa de escrita numa operação só de leitura: título` |
+| Documentação com tarefa que não é documentation ou research | `tarefa fora da documentação: título` |
+| Tarefa sem critério com pelo menos 12 caracteres e que não seja genérico ("funcionar bem", "ok") | `tarefa sem critério de aceite verificável: título` |
+| Nenhum passo no checklist da demanda | `checklist vazio` |
+
+As regras antigas (`validatePlan`: até 6 tarefas, refs, dependências sem ciclo, prazo ISO, agente disponível) continuam e entram na mesma lista.
+
+### Escolhas
+
+| Decisão | Motivo | Revisão |
+|---|---|---|
+| Uma correção do modelo (`MAX_PLAN_CORRECTIONS = 1`) com as causas no pedido, depois recusa controlada sem demanda | "Correção limitada pelo orçamento": cada chamada já tem o teto `AGENT_MAX_BUDGET_USD` do runtime; uma segunda chamada no máximo dobra o custo do planejamento | — |
+| Repositórios efetivos = declarados ∩ permitidos (permitidos = os da auditoria pedida ou os do projeto); sem declaração, todos os permitidos | O backend decide o escopo; o modelo só pode estreitar | — |
+| Complexidade e autorização específica continuam separadas: a complexidade vem do plano, a autorização específica de `requiresSpecificApproval` (deploy, push, exclusão, pagamento, envio externo) | Um envio curto pode ser simples e ainda exigir "aprovo CÓDIGO" | — |
+| Custo mostrado como desconhecido quando o modelo não estima; o teto por tarefa vem de `PROJECT_TASK_BUDGET_USD` | Política de custo configurada no sistema, sem número inventado | — |
+| No máximo 2 perguntas por rodada (o prompt pede uma) | "Uma única pergunta objetiva quando possível" | — |
+| Detalhes da demanda (`outOfScope`, `assumptions`, `risks`, complexidade, custo) em `plan_revisions.details` (jsonb, nulo nas revisões antigas) | O cartão mostra a mesma revisão que o WhatsApp sem colunas novas em `project_tasks`. A coluna entrou na migração `2026122200000`, que ainda não foi aplicada em lugar nenhum | **para revisão** antes do deploy |
+| Plano local de operação de leitura (revisão incluída) sai como `research` | Senão o próprio plano local seria recusado pela regra de leitura | — |
+
+### Provas
+
+- Offline: `plan-contract.validator.spec.ts`, cenários "plano estruturado (RM-009)" em `test/scenarios` (C04, C24 com correção que falha e que resolve, checklist vazio, mesma revisão no WhatsApp e no cartão, leitura que continua leitura).
+- SQL real: `plan-revision.typeorm.repository.integration.spec.ts` com `details` contra Postgres 16 descartável.
+- Não validado: o modelo real preenchendo os campos novos e respondendo à correção (eval pago).

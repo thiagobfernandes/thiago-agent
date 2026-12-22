@@ -18,7 +18,7 @@ Suíte offline dos cenários do anexo A do roadmap. Roda no `npm test`, sem rede
 - `it.fails` → expectativa correta **ainda não atendida**. O teste descreve o certo; quando a tarefa indicada corrigir, ele passa a "falhar" e precisa virar `it`. Não conta como sucesso.
 - `it.todo` → fluxo que ainda não existe para testar.
 
-Resultado na branch `feat/roadmap-evolucao` depois de RM-008: **57 cenários passam · 1 falha conhecida · 7 pendentes** (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
+Resultado na branch `feat/roadmap-evolucao` depois de RM-009: **63 cenários passam · 1 falha conhecida · 6 pendentes** (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
 
 ## Cobertura por cenário
 
@@ -62,7 +62,9 @@ Resultado na branch `feat/roadmap-evolucao` depois de RM-008: **57 cenários pas
 | C22 aprovação enviada antes de a revisão atual ser exibida (horário do WhatsApp): recusada, plano continua pendente; a nova aprovação libera | atendido (RM-006) | — |
 | Duas alterações simultâneas no mesmo projeto preservam as duas revisões; registro antigo sem revisão aprova como antes e não ganha resumo inventado; último plano profissional não chega a rodada pessoal | atendido (RM-006) | — |
 | C06, C25 | pendente | RM-010 |
-| C24 | pendente | RM-009 |
+| C04 filtro de distância: plano específico e testável com repositórios, fora do escopo, complexidade com motivo e custo desconhecido; revisão 1 no WhatsApp | atendido (RM-009) | — |
+| C24 repositório estranho: uma correção do modelo e depois recusa com a causa, sem demanda; correção que resolve vira o plano; checklist vazio e critério genérico recusados | atendido (RM-009) | — |
+| WhatsApp e cartão mostram o mesmo número de revisão; pedido de leitura continua só leitura com o plano local | atendido (RM-009) | — |
 | C31 | pendente | RM-014 |
 | C32 | pendente | RM-015 |
 | C08 | pendente | RM-027 |

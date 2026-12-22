@@ -217,11 +217,13 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
   const plannedTasks = options.plannedTasks ?? [buildPlannedTask()]
   const plannerCalls: PlannerCallType[] = []
   let plannerError: Error | undefined
+  // Saídas do planejador na ordem das chamadas; vazio = o plano padrão.
+  const plannerOutputs: Record<string, unknown>[] = []
   const planner = {
     execute: async (input: { request: string; projects: { slug: string }[] }, options?: { account?: AgentAccountEnum }) => {
       plannerCalls.push({ request: input.request, account: options?.account, contextProject: CorrelationContext.get().contextProject })
       if (plannerError) throw plannerError
-      return { output: { projectSlug: input.projects[0].slug, tasks: plannedTasks } }
+      return { output: { projectSlug: input.projects[0].slug, tasks: plannedTasks, ...plannerOutputs.shift() } }
     },
   }
   const gateway = new McpGateway(asPort({ read: async () => [] }))
@@ -346,6 +348,9 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
     },
     recoverPlanner: () => {
       plannerError = undefined
+    },
+    planNext: (...outputs: Record<string, unknown>[]) => {
+      plannerOutputs.push(...outputs)
     },
     snapshot,
     demands,

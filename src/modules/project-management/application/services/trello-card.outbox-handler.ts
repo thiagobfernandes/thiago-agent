@@ -10,6 +10,7 @@ import { ProjectBoardPort } from '../../domain/ports/project-board.port.js'
 import { ProjectRepositoryPort } from '../../domain/ports/project.repository.port.js'
 import { TaskActivityRepositoryPort } from '../../domain/ports/task-activity.repository.port.js'
 import { ProjectTaskRepositoryPort } from '../../domain/ports/project-task.repository.port.js'
+import { PlanRevisionRepositoryPort } from '../../domain/ports/plan-revision.repository.port.js'
 import { TrelloProjectIntegrationType } from '../../domain/types/project-integrations.type.js'
 import { buildCardDescription, buildCardLabelKeys, buildCardName } from './project-card.builder.js'
 import { TRELLO_CARD_COMMENT_OPERATION, TRELLO_CARD_SYNC_OPERATION } from './project-task-tracker.service.js'
@@ -28,6 +29,7 @@ export class TrelloCardOutboxHandler implements OnModuleInit {
     private readonly projectTaskRepository: ProjectTaskRepositoryPort,
     private readonly outbox: OutboxService,
     private readonly activities: TaskActivityRepositoryPort,
+    private readonly planRevisions: PlanRevisionRepositoryPort,
   ) {}
 
   onModuleInit(): void {
@@ -194,6 +196,8 @@ export class TrelloCardOutboxHandler implements OnModuleInit {
       cardContext.projectTaskEntity.dependsOnTaskIds.map((dependsOnTaskId) => this.projectTaskRepository.findOneById(dependsOnTaskId)),
     )
     if (dependencyTasks.some((t) => t.projectId !== cardContext.projectEntity.id)) throw new Error('Dependência de outro projeto')
+    const task = cardContext.projectTaskEntity
+    const planRevision = task.isDemandRoot ? await this.planRevisions.findLatestByDemand(task.id) : undefined
     return {
       due: cardContext.projectTaskEntity.dueAt,
       name: buildCardName(cardContext.projectTaskEntity),
@@ -201,6 +205,7 @@ export class TrelloCardOutboxHandler implements OnModuleInit {
         buildCardDescription(
           cardContext.projectTaskEntity,
           dependencyTasks.map((dependencyTask) => dependencyTask.code),
+          planRevision,
         ) +
         '\n\nNOUS-ID ' +
         cardContext.projectTaskEntity.id,

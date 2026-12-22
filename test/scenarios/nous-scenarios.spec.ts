@@ -6,7 +6,8 @@ import { buildOperationAccessHooks } from '../../src/shared/agent-kit/infrastruc
 import { CorrelationContext } from '../../src/shared/observability/context/correlation-context.js'
 import { TaskManager } from '../../src/modules/project-management/application/services/task-manager.service.js'
 import { ProjectExecutionStageEnum } from '../../src/modules/project-management/domain/enums/project-execution-stage.enum.js'
-import { ISOLATION_MARKERS, createNousScenario, james, type NousScenarioType } from './nous-scenario.harness.js'
+import { buildCardDescription } from '../../src/modules/project-management/application/services/project-card.builder.js'
+import { ISOLATION_MARKERS, buildPlannedTask, createNousScenario, james, type NousScenarioType } from './nous-scenario.harness.js'
 
 // Catálogo do anexo A do roadmap. Cada cenário mede efeitos (demandas, aprovações, jobs, chamadas ao planejador),
 // não a frase exata. `it.fails` = comportamento correto ainda não atendido: o teste descreve a expectativa certa
@@ -170,8 +171,6 @@ describe('roteamento e demanda', () => {
     expect(scenario.snapshot()).toMatchObject({ demands: 1, approvals: 0, plannerCalls: 2 })
     expect(scenario.plannerCalls.every((plannerCall) => plannerCall.account === AgentAccountEnum.WORK)).toBe(true)
   })
-
-  it.todo('C24 plano com repositório estranho ou escrita em leitura é rejeitado (RM-009)')
 })
 
 describe('autorização', () => {
@@ -427,6 +426,82 @@ describe('referências e complementos (RM-007)', () => {
     expect(reply.reply).toContain(code + ' está em execução na revisão aprovada')
     expect(scenario.activities().some((activity) => activity.toProps().type === 'change_requested')).toBe(true)
     expect(scenario.snapshot()).toMatchObject({ demands: 1, plannerCalls: 1, jobs: 1 })
+  })
+})
+
+describe('plano estruturado (RM-009)', () => {
+  const VALID_CONTRACT = {
+    repositories: ['orbita-api'],
+    outOfScope: ['front-end', 'deploy'],
+    assumptions: ['Confirmar a unidade de distância'],
+    complexity: 'medium',
+    complexityReason: 'Validação de entrada, consulta e testes de regressão',
+    estimatedCostUsd: null,
+  }
+
+  it('C04 filtro de distância vira plano específico e testável, com escopo, exclusões, complexidade e custo desconhecido', async () => {
+    const scenario = createNousScenario()
+    scenario.planNext(VALID_CONTRACT)
+    const reply = await scenario.send(PLAN_REQUEST, james.plan('orbita'))
+    expect(reply.reply).toContain('Plano pro Orbita · revisão 1:')
+    expect(reply.reply).toContain('Repositórios: orbita-api')
+    expect(reply.reply).toContain('Fora do escopo: front-end; deploy')
+    expect(reply.reply).toContain('Complexidade: média (Validação de entrada')
+    expect(reply.reply).toContain('Custo estimado: desconhecido')
+    expect(reply.reply).toContain('Sem parâmetros, a fixture devolve os mesmos registros')
+    const [planRevision] = scenario.planRevisions()
+    expect(planRevision).toMatchObject({ repositories: ['orbita-api'], details: { outOfScope: ['front-end', 'deploy'], estimatedCostUsd: null } })
+    expect(scenario.snapshot()).toMatchObject({ demands: 1, jobs: 0 })
+  })
+
+  it('C24 repositório estranho: uma correção, depois recusa com a causa e nenhuma demanda', async () => {
+    const scenario = createNousScenario()
+    scenario.planNext({ repositories: ['repo-estranho'] }, { repositories: ['repo-estranho'] })
+    const reply = await scenario.send(PLAN_REQUEST, james.plan('orbita'))
+    expect(reply.reply).toContain('não passou na validação: repositório fora do escopo autorizado: repo-estranho')
+    expect(reply.reply).toContain('Nada foi criado nem aprovado')
+    expect(scenario.plannerCalls).toHaveLength(2)
+    expect(scenario.plannerCalls[1].request).toContain('Correção pedida pelo sistema')
+    expect(scenario.snapshot()).toMatchObject({ demands: 0, approvals: 0, jobs: 0 })
+    expect(scenario.pending()).toMatchObject({ request: expect.stringContaining('filtro de distância') })
+  })
+
+  it('C24 a correção que resolve o problema vira o plano exibido', async () => {
+    const scenario = createNousScenario()
+    scenario.planNext({ repositories: ['repo-estranho'] }, VALID_CONTRACT)
+    const reply = await scenario.send(PLAN_REQUEST, james.plan('orbita'))
+    expect(reply.reply).toContain('Plano pro Orbita · revisão 1:')
+    expect(scenario.snapshot()).toMatchObject({ demands: 1, plannerCalls: 2 })
+  })
+
+  it('C24 checklist vazio e critério genérico impedem a aprovação', async () => {
+    const scenario = createNousScenario()
+    const vague = [buildPlannedTask({ checklist: [], acceptanceCriteria: ['funcionar bem'] })]
+    scenario.planNext({ tasks: vague }, { tasks: vague })
+    const reply = await scenario.send(PLAN_REQUEST, james.plan('orbita'))
+    expect(reply.reply).toContain('tarefa sem critério de aceite verificável')
+    expect(reply.reply).toContain('checklist vazio')
+    expect(scenario.snapshot().demands).toBe(0)
+  })
+
+  it('o WhatsApp e o cartão mostram o mesmo número de revisão', async () => {
+    const { scenario, code } = await withPendingPlan()
+    scenario.planNext(VALID_CONTRACT)
+    const revised = await scenario.send('ajusta: só a API', james.plan('orbita'))
+    expect(revised.reply).toContain('revisão 2')
+    const root = scenario.demands().find((demand) => demand.code === code)!
+    const latest = scenario.planRevisions().at(-1)!
+    expect(buildCardDescription(root, [], latest)).toContain('**Revisão do plano**\n2')
+    expect(buildCardDescription(root, [], latest)).toContain('- front-end')
+  })
+
+  it('pedido de leitura conserva permissão de leitura mesmo com o plano local', async () => {
+    const scenario = createNousScenario()
+    await scenario.send('Confira a orbita-api e veja os próximos passos', james.plan('orbita'))
+    const [demand] = scenario.demands()
+    expect(demand.operation?.category).toBe(Operation.Audit)
+    expect(demand.type).toBe('research')
+    expect(scenario.plannerCalls).toHaveLength(0)
   })
 })
 

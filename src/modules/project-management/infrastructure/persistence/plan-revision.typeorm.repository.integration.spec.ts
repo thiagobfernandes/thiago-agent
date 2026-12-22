@@ -20,6 +20,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('PlanRevisionTypeormRepository (
     repositories: ['orbita-api'],
     acceptanceCriteria: ['filtro funciona'],
     planText: 'Plano ORB-1',
+    details: { outOfScope: ['front-end'], assumptions: [], risks: [], complexity: 'medium', estimatedCostUsd: null },
     shownAt,
   })
 
@@ -36,7 +37,12 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('PlanRevisionTypeormRepository (
     await planRevisionRepository.append(buildRevision(demandId, 'chat-1'))
     const second = await planRevisionRepository.append({ ...buildRevision(demandId, 'chat-1'), reason: PlanRevisionReasonEnum.OWNER_COMPLEMENT })
     expect(second.revision).toBe(2)
-    expect(await planRevisionRepository.findLatestByDemand(demandId)).toMatchObject({ revision: 2, reason: 'owner_complement', repositories: ['orbita-api'] })
+    expect(await planRevisionRepository.findLatestByDemand(demandId)).toMatchObject({
+      revision: 2,
+      reason: 'owner_complement',
+      repositories: ['orbita-api'],
+      details: { outOfScope: ['front-end'], estimatedCostUsd: null },
+    })
   })
 
   it('should refuse a duplicated revision number for the same demand', async () => {

@@ -74,7 +74,7 @@ export class TaskManager {
       objective: request.trim(),
       description: request,
       type:
-        record.category === Operation.Audit
+        policies[record.category]?.access === 'read'
           ? PlannedTaskTypeEnum.RESEARCH
           : record.category === Operation.Documentation
             ? PlannedTaskTypeEnum.DOCUMENTATION
