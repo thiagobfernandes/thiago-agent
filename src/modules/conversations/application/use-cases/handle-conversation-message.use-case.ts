@@ -1,13 +1,26 @@
 import { redactSecretText } from '../../../../shared/application/secret-text.redactor.js'
 import { classifyRequest, policies } from '../../../../shared/agent-kit/domain/operation-policy.js'
-import { AtlasService, type AtlasTurn } from '../../../project-management/index.js'
-import { Injectable } from '@nestjs/common'
+import { isInvalidStructuredOutput } from '../../../../shared/agent-kit/domain/agent-output.error.js'
+import { AtlasService, type AtlasTurn, type ConversationScopeType } from '../../../project-management/index.js'
+import { Injectable, Logger } from '@nestjs/common'
+import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
+import { LogEventEnum } from '../../../../shared/observability/logger/log-event.enum.js'
 import { UnitOfWorkPort } from '../../../../shared/application/ports/unit-of-work.port.js'
+import type { InboundEventKeyType } from '../../domain/types/inbound-event.type.js'
+import { InboundEventService, type InboundEventDecisionType } from '../services/inbound-event.service.js'
 import { UseCasePort } from '../../../../shared/application/ports/use-case.port.js'
 import { ExceptionStatusEnum } from '../../../../shared/domain/enums/exception-status.enum.js'
 import { DomainException } from '../../../../shared/domain/exceptions/domain.exception.js'
-import { ConversationActionEnum, ConversationalAgent, MastersAdvisorAgent, ProjectIntentEnum, SpecialistEnum, StudyGuideAgent } from '../../../agents/index.js'
-import type { ConversationDecisionType, ConversationTurnType } from '../../../agents/index.js'
+import {
+  ConsultModeEnum,
+  ConversationActionEnum,
+  ConversationalAgent,
+  MastersAdvisorAgent,
+  ProjectIntentEnum,
+  SpecialistEnum,
+  StudyGuideAgent,
+} from '../../../agents/index.js'
+import type { ConversationalInputType, ConversationDecisionType, ConversationTurnType } from '../../../agents/index.js'
 import { CreateTaskUseCase, TaskOriginEnum } from '../../../tasks/index.js'
 import { ConversationEntity } from '../../domain/entities/conversation.entity.js'
 import { ConversationMessageEntity } from '../../domain/entities/conversation-message.entity.js'
@@ -16,11 +29,31 @@ import { ConversationMessageRoleEnum } from '../../domain/enums/conversation-mes
 import { ConversationReplyDTO } from '../dtos/conversation-reply.dto.js'
 import { HandleConversationMessageDTO } from '../dtos/handle-conversation-message.dto.js'
 import { ConversationHistoryService } from '../services/conversation-history.service.js'
+import { isApprovalRequestOpen } from '../services/approval-request.policy.js'
+import { DirectiveRecordOutcomeEnum, UserDirectiveService, type DirectiveScopeType } from '../services/user-directive.service.js'
+import { ConversationSummaryService, type ResolvedMemoryScopeType } from '../services/conversation-summary.service.js'
+import { buildMemoryScope, type MemoryScopeType } from '../services/memory-scope.builder.js'
+import { ProjectMemoryService } from '../services/project-memory.service.js'
+import { TechnicalDebateService } from '../services/technical-debate.service.js'
+import { buildDebateReply, DEBATE_DISABLED_REPLY, DEBATE_FAILED_REPLY, isExplicitDebateRequest } from '../services/technical-debate-reply.builder.js'
+import { extractForgetCode, MemoryControlService } from '../services/memory-control.service.js'
+import type { MemoryFactKindEnum } from '../../domain/enums/memory-fact-kind.enum.js'
+import {
+  ConversationRouteKindEnum,
+  NOT_AUTHORIZED_REPLY,
+  routeBeforeInterpretation,
+  routeConversation,
+  type ConversationRouteContextType,
+  type ConversationRouteType,
+} from '../services/conversation.router.js'
 
+const INVALID_DECISION_REPLY = 'Não consegui entender direito o que você quer agora. Me fala de outro jeito?'
 const PROJECT_MANAGER_UNAVAILABLE_REPLY = 'A gestão de projetos está desligada agora, então não consegui passar isso pro Atlas.'
 
 const RESTRICTED_CONTEXT_REPLY =
   'Contexto restrito. Para consultar o andamento, informe o projeto e peça o status. Para trabalho técnico, descreva a tarefa no projeto.'
+
+const ONE_PROTECTED_PROJECT_REPLY = 'Essa mensagem fala de mais de um projeto de trabalho. Me manda um assunto por vez, um projeto em cada mensagem.'
 
 const TASK_ORIGIN_BY_CHANNEL: Record<ConversationChannelEnum, TaskOriginEnum> = {
   [ConversationChannelEnum.WHATSAPP]: TaskOriginEnum.WHATSAPP,
@@ -28,6 +61,8 @@ const TASK_ORIGIN_BY_CHANNEL: Record<ConversationChannelEnum, TaskOriginEnum> = 
 
 @Injectable()
 export class HandleConversationMessageUseCase implements UseCasePort<HandleConversationMessageDTO, ConversationReplyDTO> {
+  private readonly logger = new Logger(HandleConversationMessageUseCase.name)
+
   constructor(
     private readonly unitOfWork: UnitOfWorkPort,
     private readonly conversationHistory: ConversationHistoryService,
@@ -35,18 +70,80 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     private readonly createTaskUseCase: CreateTaskUseCase,
     private readonly studyGuideAgent: StudyGuideAgent,
     private readonly mastersAdvisorAgent: MastersAdvisorAgent,
+    private readonly inboundEvents: InboundEventService,
     private readonly atlas?: AtlasService,
+    private readonly userDirectives?: UserDirectiveService,
+    private readonly projectMemory?: ProjectMemoryService,
+    private readonly conversationSummaries?: ConversationSummaryService,
+    private readonly memoryControl?: MemoryControlService,
+    private readonly technicalDebate?: TechnicalDebateService,
   ) {}
 
+  // Entrega repetida do mesmo evento do canal (reconexão, reinício) não decide de novo nem duplica efeitos.
   async execute(handleConversationMessageDTO: HandleConversationMessageDTO): Promise<ConversationReplyDTO> {
     this.validateRequest(handleConversationMessageDTO)
     const { channel, requesterId } = handleConversationMessageDTO
-    const text = redactSecretText(handleConversationMessageDTO.text)
     const conversationEntity = await this.conversationHistory.findOrCreateConversation(channel, requesterId)
-    const recentMessages = await this.conversationHistory.findRecentMessages(conversationEntity.id)
-    await this.conversationHistory.appendMessage({ conversationId: conversationEntity.id, role: ConversationMessageRoleEnum.REQUESTER, text })
+    const inboundEventKey = buildInboundEventKey(handleConversationMessageDTO)
+    const inboundEventDecision: InboundEventDecisionType = inboundEventKey ? await this.inboundEvents.begin(inboundEventKey) : { kind: 'process' }
+    if (inboundEventDecision.kind === 'skip') return ConversationReplyDTO.duplicate(conversationEntity)
+    if (inboundEventDecision.kind === 'replay') return this.replayReply(conversationEntity, inboundEventDecision.replyMessageId, inboundEventKey)
+    try {
+      const conversationReplyDTO = await this.handleMessage(handleConversationMessageDTO, conversationEntity, {
+        inboundEventKey,
+        requestMessageId: inboundEventDecision.requestMessageId,
+      })
+      if (handleConversationMessageDTO.ownerMessageId) this.scheduleSummary(conversationEntity.id, requesterId)
+      return conversationReplyDTO
+    } catch (error) {
+      if (inboundEventKey) await this.inboundEvents.release(inboundEventKey)
+      throw error
+    }
+  }
+
+  private async replayReply(
+    conversationEntity: ConversationEntity,
+    replyMessageId: string,
+    inboundEventKey?: InboundEventKeyType,
+  ): Promise<ConversationReplyDTO> {
+    const replyMessageEntity = await this.conversationHistory.findMessageById(replyMessageId)
+    const conversationReplyDTO = ConversationReplyDTO.fromDecision(conversationEntity, { action: ConversationActionEnum.REPLY, reply: replyMessageEntity.text })
+    conversationReplyDTO.eventId = inboundEventKey?.eventId
+    return conversationReplyDTO
+  }
+
+  private async handleMessage(
+    handleConversationMessageDTO: HandleConversationMessageDTO,
+    conversationEntity: ConversationEntity,
+    { inboundEventKey, requestMessageId }: InboundTurnType,
+  ): Promise<ConversationReplyDTO> {
+    const { requesterId } = handleConversationMessageDTO
+    const text = redactSecretText(handleConversationMessageDTO.text)
     const { ownerMessageId } = handleConversationMessageDTO
+    // Retomada: o pedido já está no histórico e não entra duas vezes nem como mensagem anterior.
+    const conversationMessages = (await this.conversationHistory.findRecentMessages(conversationEntity.id)).filter(
+      (conversationMessageEntity) => conversationMessageEntity.id !== requestMessageId,
+    )
+    // Mensagem esquecida ou de conversa sobre a memória não volta ao contexto do James.
+    const recentMessages = await this.excludeHiddenMessages(conversationMessages, ownerMessageId ? requesterId : undefined)
+    // Escopo antes de qualquer prompt: decide a conta do James e o que do histórico ele pode ver nesta rodada. O foco herdado
+    // vem de todas as mensagens: uma rodada pessoal sobre a memória (oculta) ainda tira a conversa do projeto anterior.
+    const focus = {
+      pendingProjectId: conversationEntity.pendingProject?.projectId,
+      previousContextProject: findLastReplyContextProject(conversationMessages),
+    }
+    const scope = ownerMessageId ? await this.atlas?.conversationScope(text, focus) : undefined
+    const contextProject = scope?.project?.slug
+    const replyContext: ReplyContextType = { contextProject, inboundEventKey }
+    const currentRequestMessageId = requestMessageId ?? (await this.recordRequest(conversationEntity, text, replyContext))
+    // Memória só do dono e do escopo da rodada; a conta pessoal nunca recebe o que veio de contexto de trabalho.
+    const memoryScope = ownerMessageId ? buildMemoryScope(requesterId, scope?.project) : undefined
+    const directiveScope: DirectiveScopeType | undefined = ownerMessageId
+      ? { ownerId: requesterId, professional: Boolean(scope?.project?.professional), projectSlug: scope?.project?.slug }
+      : undefined
+    const memoryControlScope = memoryScope && directiveScope ? { memoryScope, directiveScope, requestMessageId: currentRequestMessageId } : undefined
     const pending = conversationEntity.pendingProject
+    const approvalRequestOpen = isApprovalRequestOpen(recentMessages, conversationEntity.pendingPlan)
     let change: AtlasTurn['pending'] | null | undefined
     const turn: AtlasTurn = {
       pending,
@@ -55,75 +152,249 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
         .slice(-4)
         .reverse()
         .map((message) => message.text),
-      immediate: isPlanStillInView(recentMessages, conversationEntity.pendingPlan),
-      approval: isExplicitApproval(text),
+      immediate: approvalRequestOpen,
+      approval: approvalRequestOpen && isExplicitApproval(text),
+      sentAt: handleConversationMessageDTO.sentAt,
       change: (value) => {
         change = value ?? null
       },
     }
-    const replyManaged = async (reply: string) =>
+    const replyManaged = async (reply: string, managedReplyContext = replyContext) =>
       this.unitOfWork.run(async () => {
         if (change !== undefined) {
           if (change) conversationEntity.proposePlan(reply, change)
           else conversationEntity.closePlanning()
           await this.conversationHistory.saveConversation(conversationEntity)
         }
-        await this.conversationHistory.appendMessage({ conversationId: conversationEntity.id, role: ConversationMessageRoleEnum.ASSISTANT, text: reply })
-        return ConversationReplyDTO.fromDecision(conversationEntity, {
-          action: change ? ConversationActionEnum.PROPOSE_PLAN : ConversationActionEnum.REPLY,
-          reply,
-        })
+        await this.appendAssistantMessage({ conversationId: conversationEntity.id, text: reply }, managedReplyContext)
+        return this.buildReply(
+          conversationEntity,
+          { action: change ? ConversationActionEnum.PROPOSE_PLAN : ConversationActionEnum.REPLY, reply },
+          managedReplyContext,
+        )
       })
-    const legacy = !pending && ownerMessageId && conversationEntity.pendingPlan
-    const recover =
-      legacy &&
-      (policies[classifyRequest(legacy)].card || /\b(?:agent-workspace|skills?|rules?|scripts?|endpoints?|backend|frontend|fluxo do trello)\b/i.test(legacy)) &&
-      (turn.approval || /\b(?:sim|ajust[ae]|mud[ae]|dentro|verifique|prefiro)\b/i.test(text))
-    const managed = recover
-      ? await this.atlas?.handle(turn.approval ? legacy : legacy + '\nDecisões do proprietário: ' + text, ownerMessageId, requesterId, {
-          ...turn,
-          development: true,
-          legacyApproval: turn.immediate && turn.approval,
-        })
+    // Conversa sobre a memória fica fora do contexto dos agentes depois (histórico do James e resumos).
+    const replyMemoryTurn = async (reply: string) => {
+      const { conversationReplyDTO, replyMessageId } = await this.unitOfWork.run(async () => ({
+        replyMessageId: await this.appendAssistantMessage({ conversationId: conversationEntity.id, text: reply }, replyContext),
+        conversationReplyDTO: this.buildReply(conversationEntity, { action: ConversationActionEnum.REPLY, reply }, replyContext),
+      }))
+      await this.memoryControl?.hideMessages(requesterId, [currentRequestMessageId, replyMessageId])
+      return conversationReplyDTO
+    }
+    // Confirmação de exclusão, como “aprovo CÓDIGO”: comando exato do dono, antes de qualquer interpretação.
+    const forgetCode = memoryControlScope ? extractForgetCode(text) : undefined
+    if (forgetCode && memoryControlScope && this.memoryControl) return replyMemoryTurn(await this.memoryControl.forget(forgetCode, memoryControlScope))
+    // Antes do James, só comandos completos e objetivos (código, aprovação, cancelamento, "Atlas …"); texto livre é com ele.
+    const legacyPlan = !pending && ownerMessageId ? conversationEntity.pendingPlan : undefined
+    const routeContext: ConversationRouteContextType = {
+      isOwner: Boolean(ownerMessageId),
+      pendingProjectCode: pending?.code,
+      hasPendingPlan: Boolean(conversationEntity.pendingPlan),
+      hasPendingProjectPlan: Boolean(pending),
+      approvalRequestOpen,
+      hasLegacyProjectPlan: Boolean(legacyPlan && isLegacyProjectPlan(legacyPlan)),
+      explicitApproval: turn.approval,
+    }
+    const routeInput: RouteInputType = { text, ownerMessageId, requesterId, turn, legacyPlan }
+    const directRoute = routeBeforeInterpretation(routeContext)
+    const managed = directRoute
+      ? await this.followRoute(directRoute, routeInput)
       : await this.atlas?.handle(text, ownerMessageId, requesterId, { ...turn, commandsOnly: Boolean(ownerMessageId) })
     if (managed) return replyManaged(managed)
     const restricted = await this.atlas?.privateContext()
-    // Quem não é o dono não fala de projeto profissional. Para o dono, o James decide sempre (escolha dele): entende negação e
-    // contexto e diz o projeto; a execução técnica continua na conta de trabalho.
+    // Quem não é o dono não fala de projeto profissional. Para o dono, o James decide sempre a ação, mas só com o contexto do
+    // escopo da rodada (conta de trabalho para projeto profissional) e nunca com o de outro projeto protegido.
     if (!ownerMessageId && (restricted?.(text) || (conversationEntity.pendingPlan && restricted?.(conversationEntity.pendingPlan))))
       return replyManaged(RESTRICTED_CONTEXT_REPLY)
-    const safeHistory = this.buildSafeHistory(recentMessages, restricted, ownerMessageId)
-    const initialDecision = await this.decideNextStep(conversationEntity, safeHistory, text, {
-      projects: ownerMessageId ? await this.atlas?.projectNames() : undefined,
-      trustApproval: Boolean(ownerMessageId),
-    })
-    if (pending && ownerMessageId && (initialDecision.approvesPlan || initialDecision.action === ConversationActionEnum.EXECUTE)) {
-      const approvalReply = await this.atlas?.handle(text, ownerMessageId, requesterId, { ...turn, approval: true, commandsOnly: true })
-      if (approvalReply) return replyManaged(approvalReply)
-    }
-    if (initialDecision.action === ConversationActionEnum.PROJECT) {
-      const intent = initialDecision.projectIntent ?? ProjectIntentEnum.PLAN
-      const projectReply = await this.atlas?.handle(text, ownerMessageId, requesterId, {
-        ...turn,
-        routed: intent,
-        projectSlug: initialDecision.projectSlug,
-        development: intent === ProjectIntentEnum.PLAN,
-      })
-      return replyManaged(projectReply ?? PROJECT_MANAGER_UNAVAILABLE_REPLY)
-    }
-    if (ownerMessageId && initialDecision.action === ConversationActionEnum.PROPOSE_PLAN && initialDecision.development) {
-      const proposal = await this.atlas?.handle(text, ownerMessageId, requesterId, { ...turn, development: true })
-      if (proposal) return replyManaged(proposal)
-    }
-    if (pending && initialDecision.action === ConversationActionEnum.EXECUTE)
-      return replyManaged('Ainda não autorizei a execução. Confira o plano e o código da demanda.')
+    if (scope?.ambiguous) return replyManaged(ONE_PROTECTED_PROJECT_REPLY)
+    const safeHistory = scope ? filterVisibleHistory(recentMessages, scope) : this.buildSafeHistory(recentMessages, restricted, ownerMessageId)
+    const pendingPlan =
+      conversationEntity.pendingPlan && (!scope || scope.isVisible(conversationEntity.pendingPlan)) ? conversationEntity.pendingPlan : undefined
+    const projects = ownerMessageId ? await this.atlas?.projectNames(scope) : undefined
+    // Sem plano pendente, o último plano exibido continua consultável (resumir o que foi aprovado, C15).
+    const recentPlan = ownerMessageId && !pendingPlan ? await this.atlas?.recentPlan(requesterId, scope) : undefined
+    // Só o dono: o estado vem do banco e da outbox, não do histórico, e respeita o escopo da rodada.
+    const demandStatus = ownerMessageId ? await this.findDemandStatus(requesterId, text, scope) : undefined
+    // Memória só depois do estado: sem estado confiável, o resumo antigo não entra (não vira base de ação nem de status).
+    const projectMemory =
+      memoryScope && demandStatus !== DEMAND_STATUS_UNAVAILABLE ? await this.projectMemory?.buildContext(memoryScope, conversationEntity.id) : undefined
+    const directives = directiveScope ? await this.userDirectives?.buildContext(directiveScope) : undefined
+    const interpretedDecision = await this.decideInScope(scope, () =>
+      this.decideNextStep(conversationEntity, safeHistory, text, {
+        projects,
+        pendingPlan,
+        recentPlan,
+        demandStatus,
+        directives,
+        projectMemory,
+        trustApproval: Boolean(ownerMessageId),
+      }),
+    )
+    // Sem marca de projeto: a próxima rodada não herda o foco de uma conta que acabou de falhar.
+    if (!interpretedDecision) return replyManaged(buildWorkAccountUnavailableReply(scope?.project?.name), { ...replyContext, contextProject: undefined })
+    if (interpretedDecision.memoryRequest)
+      return memoryControlScope && this.memoryControl
+        ? replyMemoryTurn(await this.memoryControl.handle(interpretedDecision.memoryRequest, memoryControlScope))
+        : replyManaged(NO_MEMORY_FOR_CONTACT_REPLY)
+    const initialDecision = await this.recordPreferenceWhenDeclared(interpretedDecision, directiveScope, currentRequestMessageId)
+    await this.recordFactWhenDeclared(initialDecision, memoryScope, currentRequestMessageId)
+    const routedReply = await this.followRoute(routeConversation(initialDecision, routeContext), routeInput)
+    if (routedReply) return replyManaged(routedReply)
 
-    const conversationDecision = await this.consultSpecialistWhenNeeded(initialDecision, text)
-    const taskId = await this.unitOfWork.run(() => this.applyDecision(conversationEntity, conversationDecision))
-    return ConversationReplyDTO.fromDecision(conversationEntity, conversationDecision, taskId)
+    const conversationDecision = await this.consultSpecialistWhenNeeded(initialDecision, text, scope)
+    const taskId = await this.unitOfWork.run(() => this.applyDecision(conversationEntity, conversationDecision, replyContext))
+    return this.buildReply(conversationEntity, conversationDecision, replyContext, taskId)
   }
 
-  // Para o dono, o James vê o histórico inteiro (escolha dele). Para os demais, mensagens de projeto profissional somem.
+  // A preferência declarada passa pela validação do backend; recusa ou falha troca a confirmação do James pela explicação.
+  private async recordPreferenceWhenDeclared(
+    conversationDecision: ConversationDecisionType,
+    directiveScope: DirectiveScopeType | undefined,
+    requestMessageId: string,
+  ): Promise<ConversationDecisionType> {
+    if (!conversationDecision.preference || !directiveScope || !this.userDirectives) return conversationDecision
+    const directiveRecordOutcome = await this.userDirectives.record(directiveScope, conversationDecision.preference, 'message:' + requestMessageId)
+    const outcomeReply = DIRECTIVE_OUTCOME_REPLIES[directiveRecordOutcome]
+    return outcomeReply ? { ...conversationDecision, reply: outcomeReply } : conversationDecision
+  }
+
+  // Decisão ou fato que o próprio dono afirmou. Silencioso: a resposta do James segue sobre a mensagem.
+  private async recordFactWhenDeclared(
+    conversationDecision: ConversationDecisionType,
+    memoryScope: MemoryScopeType | undefined,
+    requestMessageId: string,
+  ): Promise<void> {
+    const memoryFact = conversationDecision.memoryFact
+    if (!memoryFact || !memoryScope || !this.projectMemory) return
+    await this.projectMemory.recordFact(memoryScope, { ...memoryFact, kind: memoryFact.kind as MemoryFactKindEnum }, 'message:' + requestMessageId)
+  }
+
+  // Falha ao ler o estado não derruba a conversa: o James é avisado de que não pode afirmar andamento.
+  private async findDemandStatus(requesterId: string, text: string, scope: ConversationScopeType | undefined): Promise<string | undefined> {
+    try {
+      return await this.atlas?.demandStatus(requesterId, text, scope)
+    } catch (error) {
+      this.logger.warn({ event: LogEventEnum.DEMAND_STATUS_UNAVAILABLE, error })
+      return DEMAND_STATUS_UNAVAILABLE
+    }
+  }
+
+  private scheduleSummary(conversationId: string, ownerId: string): void {
+    this.conversationSummaries?.schedule({ conversationId, ownerId, resolveScope: (contextProject) => this.resolveMemoryScope(ownerId, contextProject) })
+  }
+
+  // Mesmo critério de visibilidade da rodada: o trecho de um projeto protegido só com mensagens dele; o pessoal sem nenhuma.
+  private async resolveMemoryScope(ownerId: string, contextProject: string | undefined): Promise<ResolvedMemoryScopeType | undefined> {
+    if (!this.atlas) return contextProject ? undefined : { memoryScope: buildMemoryScope(ownerId), isVisible: (_text, messageProject) => !messageProject }
+    const scope = await this.atlas.conversationScope('', { previousContextProject: contextProject })
+    if (contextProject && scope.project?.slug !== contextProject) return undefined
+    return { memoryScope: buildMemoryScope(ownerId, scope.project), isVisible: scope.isVisible }
+  }
+
+  // Executa a rota escolhida pelo roteador. `undefined` = o Atlas não assumiu e a decisão do James é aplicada.
+  private async followRoute(
+    route: ConversationRouteType,
+    { text, ownerMessageId, requesterId, turn, legacyPlan }: RouteInputType,
+  ): Promise<string | undefined> {
+    switch (route.kind) {
+      case ConversationRouteKindEnum.BLOCKED:
+        return route.reply
+      case ConversationRouteKindEnum.ATLAS_APPROVAL:
+        return (
+          (await this.atlas?.handle(text, ownerMessageId, requesterId, { ...turn, approval: true, commandsOnly: true, approvalNote: route.note })) ??
+          NOT_AUTHORIZED_REPLY
+        )
+      case ConversationRouteKindEnum.ATLAS_LEGACY_PLAN:
+        return this.atlas?.handle(route.approve ? legacyPlan! : legacyPlan + '\nDecisões do proprietário: ' + text, ownerMessageId, requesterId, {
+          ...turn,
+          development: true,
+          legacyApproval: turn.immediate && route.approve,
+        })
+      case ConversationRouteKindEnum.ATLAS_PROJECT:
+        return (
+          (await this.atlas?.handle(text, ownerMessageId, requesterId, {
+            ...turn,
+            routed: route.projectIntent,
+            projectSlug: route.projectSlug,
+            // Pedido de plano, não categoria: a operação (leitura, desenvolvimento...) continua saindo do texto no Atlas.
+            development: route.projectIntent === ProjectIntentEnum.PLAN,
+          })) ?? PROJECT_MANAGER_UNAVAILABLE_REPLY
+        )
+      case ConversationRouteKindEnum.ATLAS_COMMAND:
+        return (await this.atlas?.handle(route.command, ownerMessageId, requesterId, { ...turn, commandsOnly: true })) ?? PROJECT_MANAGER_UNAVAILABLE_REPLY
+      case ConversationRouteKindEnum.ATLAS_PROPOSAL:
+        return this.atlas?.handle(text, ownerMessageId, requesterId, { ...turn, development: true })
+      default:
+        return undefined
+    }
+  }
+
+  private async excludeHiddenMessages(recentMessages: ConversationMessageEntity[], ownerId: string | undefined): Promise<ConversationMessageEntity[]> {
+    if (!ownerId || !this.memoryControl) return recentMessages
+    const hiddenIds = await this.memoryControl.findHiddenMessageIds(
+      ownerId,
+      recentMessages.map((conversationMessageEntity) => conversationMessageEntity.id),
+    )
+    return recentMessages.filter((conversationMessageEntity) => !hiddenIds.has(conversationMessageEntity.id))
+  }
+
+  private async recordRequest(conversationEntity: ConversationEntity, text: string, { contextProject, inboundEventKey }: ReplyContextType): Promise<string> {
+    const requestMessageEntity = await this.conversationHistory.appendMessage({
+      conversationId: conversationEntity.id,
+      role: ConversationMessageRoleEnum.REQUESTER,
+      text,
+      contextProject,
+    })
+    if (inboundEventKey) await this.inboundEvents.recordRequest(inboundEventKey, requestMessageEntity.id)
+    return requestMessageEntity.id
+  }
+
+  // Sempre dentro da transação da resposta: gravar a resposta e marcar o evento como respondido é um passo só.
+  private async appendAssistantMessage(
+    { conversationId, text, taskId }: { conversationId: string; text: string; taskId?: string },
+    { contextProject, inboundEventKey }: ReplyContextType,
+  ): Promise<string> {
+    const replyMessageEntity = await this.conversationHistory.appendMessage({
+      conversationId,
+      role: ConversationMessageRoleEnum.ASSISTANT,
+      text,
+      taskId,
+      contextProject,
+    })
+    if (inboundEventKey) await this.inboundEvents.recordReply(inboundEventKey, replyMessageEntity.id)
+    return replyMessageEntity.id
+  }
+
+  private buildReply(
+    conversationEntity: ConversationEntity,
+    conversationDecision: ConversationDecisionType,
+    { inboundEventKey }: ReplyContextType,
+    taskId?: string,
+  ): ConversationReplyDTO {
+    const conversationReplyDTO = ConversationReplyDTO.fromDecision(conversationEntity, conversationDecision, taskId)
+    conversationReplyDTO.eventId = inboundEventKey?.eventId
+    return conversationReplyDTO
+  }
+
+  // Projeto profissional: o James roda na conta de trabalho (routeContextProjectAccount). Se ela falhar, a rodada para aqui,
+  // sem cair na conta pessoal com o conteúdo profissional.
+  private async decideInScope(
+    scope: ConversationScopeType | undefined,
+    decide: () => Promise<ConversationDecisionType>,
+  ): Promise<ConversationDecisionType | undefined> {
+    const project = scope?.project
+    if (!project) return decide()
+    try {
+      return await CorrelationContext.run({ contextProject: { slug: project.slug, professional: project.professional } }, decide)
+    } catch (error) {
+      if (!project.professional) throw error
+      this.logger.warn({ event: LogEventEnum.CONVERSATION_WORK_ACCOUNT_UNAVAILABLE, error })
+      return undefined
+    }
+  }
+
+  // Quem não é o dono não vê mensagens de projeto profissional.
   private buildSafeHistory(
     recentMessages: ConversationMessageEntity[],
     restricted: ((text: string) => boolean) | undefined,
@@ -143,15 +414,19 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     conversationEntity: ConversationEntity,
     recentMessages: ConversationMessageEntity[],
     text: string,
-    { projects, trustApproval }: { projects?: string[]; trustApproval: boolean },
+    { projects, pendingPlan, recentPlan, demandStatus, directives, projectMemory, trustApproval }: DecisionContextType,
   ): Promise<ConversationDecisionType> {
-    const agentExecutionResult = await this.conversationalAgent.execute({
+    const decision = await this.findConversationalDecision({
       message: text,
       history: recentMessages.map((conversationMessageEntity) => mapConversationTurn(conversationMessageEntity)),
-      pendingPlan: conversationEntity.pendingPlan,
+      pendingPlan,
+      recentPlan,
+      demandStatus,
       projects,
+      pendingProjectPlan: Boolean(conversationEntity.pendingProject),
+      directives,
+      projectMemory,
     })
-    const decision = agentExecutionResult.output
     // Para o dono, a aprovação é o James quem entende ("pode seguir, e aprovo"); para os demais, só as frases fixas.
     if (decision.action === ConversationActionEnum.EXECUTE && conversationEntity.pendingPlan && !trustApproval && !isExplicitApproval(text)) {
       return {
@@ -164,27 +439,55 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     return decision
   }
 
+  // Saída fora do contrato não vira efeito: o solicitante recebe uma pergunta e nada é gravado além da conversa.
+  private async findConversationalDecision(conversationalInput: ConversationalInputType): Promise<ConversationDecisionType> {
+    try {
+      return (await this.conversationalAgent.execute(conversationalInput)).output
+    } catch (error) {
+      if (!isInvalidStructuredOutput(error)) throw error
+      this.logger.warn({ event: LogEventEnum.CONVERSATION_DECISION_INVALID, message: 'conversational output outside the contract' })
+      return { action: ConversationActionEnum.REPLY, reply: INVALID_DECISION_REPLY }
+    }
+  }
+
   // Fora da transação: o especialista pode levar um minuto pesquisando. A resposta dele é a que o solicitante recebe.
-  private async consultSpecialistWhenNeeded(conversationDecision: ConversationDecisionType, text: string): Promise<ConversationDecisionType> {
+  // Os especialistas rodam na conta pessoal: numa rodada de projeto profissional a pergunta não sai do escopo.
+  private async consultSpecialistWhenNeeded(
+    conversationDecision: ConversationDecisionType,
+    text: string,
+    scope?: ConversationScopeType,
+  ): Promise<ConversationDecisionType> {
     const { action, specialist, question } = conversationDecision
-    if (action !== ConversationActionEnum.CONSULT || !specialist) return conversationDecision
+    if (action !== ConversationActionEnum.CONSULT) return conversationDecision
+    if (scope?.project?.professional)
+      return { ...conversationDecision, action: ConversationActionEnum.REPLY, reply: buildConsultOutsideScopeReply(scope.project.name) }
+    if (conversationDecision.consultMode === ConsultModeEnum.DEBATE && isExplicitDebateRequest(text))
+      return { ...conversationDecision, action: ConversationActionEnum.REPLY, reply: await this.debateWhenEnabled(question?.trim() || text, scope) }
+    if (!specialist) return { ...conversationDecision, action: ConversationActionEnum.REPLY }
     const agentExecutionResult = await this.findSpecialistAgent(specialist).execute({ question: question?.trim() || text })
     return { ...conversationDecision, reply: agentExecutionResult.output }
+  }
+
+  // Debate a pedido (RM-027): só leitura do problema, sem tarefa, sem workspace e sem publicação. Desligado, informa o limite.
+  private async debateWhenEnabled(problem: string, scope?: ConversationScopeType): Promise<string> {
+    if (!this.technicalDebate?.isEnabled()) return DEBATE_DISABLED_REPLY
+    const technicalDebateResult = await this.technicalDebate.debate({ problem, projectName: scope?.project?.name })
+    if (!technicalDebateResult.synthesis) return DEBATE_FAILED_REPLY
+    return buildDebateReply(technicalDebateResult.synthesis, technicalDebateResult.missingPerspectives)
   }
 
   private findSpecialistAgent(specialist: SpecialistEnum): StudyGuideAgent | MastersAdvisorAgent {
     return specialist === SpecialistEnum.MASTERS_ADVISOR ? this.mastersAdvisorAgent : this.studyGuideAgent
   }
 
-  private async applyDecision(conversationEntity: ConversationEntity, conversationDecision: ConversationDecisionType): Promise<string | undefined> {
+  private async applyDecision(
+    conversationEntity: ConversationEntity,
+    conversationDecision: ConversationDecisionType,
+    replyContext: ReplyContextType,
+  ): Promise<string | undefined> {
     const taskId = await this.applyAction(conversationEntity, conversationDecision)
     await this.conversationHistory.saveConversation(conversationEntity)
-    await this.conversationHistory.appendMessage({
-      conversationId: conversationEntity.id,
-      role: ConversationMessageRoleEnum.ASSISTANT,
-      text: conversationDecision.reply,
-      taskId,
-    })
+    await this.appendAssistantMessage({ conversationId: conversationEntity.id, text: conversationDecision.reply, taskId }, replyContext)
     return taskId
   }
 
@@ -213,6 +516,54 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
   }
 }
 
+type RouteInputType = { text: string; ownerMessageId?: string; requesterId: string; turn: AtlasTurn; legacyPlan?: string }
+
+type DecisionContextType = {
+  projects?: string[]
+  pendingPlan?: string
+  recentPlan?: string
+  demandStatus?: string
+  directives?: string
+  projectMemory?: string
+  trustApproval: boolean
+}
+
+const NO_MEMORY_FOR_CONTACT_REPLY = 'Não guardo memória de conversa para este contato.'
+
+const DEMAND_STATUS_UNAVAILABLE = 'Indisponível agora: não consegui ler o estado das demandas no banco. Não afirme andamento de nenhuma demanda.'
+
+const DIRECTIVE_OUTCOME_REPLIES: Partial<Record<DirectiveRecordOutcomeEnum, string>> = {
+  [DirectiveRecordOutcomeEnum.REJECTED]:
+    'Isso eu não guardo como preferência: preferência é só sobre o jeito de eu responder e não muda permissão, aprovação nem credencial. Nada foi alterado.',
+  [DirectiveRecordOutcomeEnum.UNAVAILABLE]: 'Não consegui guardar essa preferência agora. Sigo assim nesta conversa, mas ela não ficou registrada.',
+  [DirectiveRecordOutcomeEnum.DISABLED]: 'A memória de preferências está desligada, então não guardei. Sigo assim nesta conversa.',
+}
+
+type ReplyContextType = { contextProject?: string; inboundEventKey?: InboundEventKeyType }
+
+type InboundTurnType = { inboundEventKey?: InboundEventKeyType; requestMessageId?: string }
+
+function buildInboundEventKey({ channel, requesterId, eventId }: HandleConversationMessageDTO): InboundEventKeyType | undefined {
+  return eventId ? { channel, requesterId, eventId } : undefined
+}
+
+function filterVisibleHistory(recentMessages: ConversationMessageEntity[], scope: ConversationScopeType): ConversationMessageEntity[] {
+  return recentMessages.filter((conversationMessageEntity) => scope.isVisible(conversationMessageEntity.text, conversationMessageEntity.contextProject))
+}
+
+// Projeto da última resposta do assistente: o foco que uma mensagem sem projeto citado continua.
+function findLastReplyContextProject(recentMessages: ConversationMessageEntity[]): string | undefined {
+  return recentMessages.findLast((conversationMessageEntity) => !conversationMessageEntity.isFromRequester())?.contextProject
+}
+
+function buildWorkAccountUnavailableReply(projectName = 'esse projeto'): string {
+  return 'Não consegui falar com a conta de trabalho agora, então não tratei essa mensagem sobre ' + projectName + '. Tenta de novo daqui a pouco.'
+}
+
+function buildConsultOutsideScopeReply(projectName: string): string {
+  return 'Essa dúvida de estudo eu respondo fora do assunto ' + projectName + ': me pergunta de novo sem citar o projeto.'
+}
+
 function mapConversationTurn(conversationMessageEntity: ConversationMessageEntity): ConversationTurnType {
   return { fromRequester: conversationMessageEntity.isFromRequester(), text: redactSecretText(conversationMessageEntity.text) }
 }
@@ -220,11 +571,13 @@ function mapConversationTurn(conversationMessageEntity: ConversationMessageEntit
 // A decisão do modelo sozinha não autoriza o efeito. Uma ressalva depois do aceite exige outra rodada.
 // Só a recuperação de planos legados (sem demanda no Atlas) exige o plano entre as últimas mensagens. No fluxo do Atlas, o "sim"
 // aprova a versão pendente a qualquer momento, e o Atlas recusa se ela tiver mudado.
-const PLAN_VIEW_WINDOW = 6
 
-function isPlanStillInView(recentMessages: ConversationMessageEntity[], pendingPlan?: string): boolean {
-  if (!pendingPlan) return false
-  return recentMessages.slice(-PLAN_VIEW_WINDOW).some((message) => !message.isFromRequester() && message.text === pendingPlan)
+// O que conta aqui é o texto do plano salvo (domínio), não a mensagem do dono.
+function isLegacyProjectPlan(legacyPlan: string): boolean {
+  return (
+    policies[classifyRequest(legacyPlan)].card ||
+    /\b(?:agent-workspace|skills?|rules?|scripts?|endpoints?|backend|frontend|fluxo do trello)\b/i.test(legacyPlan)
+  )
 }
 
 function isExplicitApproval(text: string): boolean {

@@ -3,13 +3,23 @@ import { ConversationEntity } from '../../../conversations/domain/entities/conve
 import { ConversationMessageRoleEnum } from '../../../conversations/domain/enums/conversation-message-role.enum.js'
 import { ConversationMessageEntity } from '../../../conversations/domain/entities/conversation-message.entity.js'
 import { ConversationOrmEntity } from '../../../conversations/infrastructure/persistence/conversation.orm-entity.js'
+import { InboundEventInMemoryRepository } from '../../../conversations/infrastructure/persistence/inbound-event.in-memory.repository.js'
+import { InboundEventService } from '../../../conversations/application/services/inbound-event.service.js'
+import { PlanRevisionInMemoryRepository } from '../../infrastructure/persistence/plan-revision.in-memory.repository.js'
 import { createHmac } from 'node:crypto'
 import { AgentAccountEnum } from '../../../../shared/agent-kit/domain/agent-account.enum.js'
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
 import { AgentRoleEnum } from '../../../../shared/agent-kit/domain/agent-role.enum.js'
 import { OutboxHandlerRegistry, OutboxMessageEntity } from '../../../../shared/outbox/index.js'
 import { AgentMentionSubscriptionService } from '../../../agent-communication/index.js'
-import { ConversationActionEnum, PlannedTaskAgentEnum, PlannedTaskPriorityEnum, PlannedTaskTypeEnum, ProjectIntentEnum } from '../../../agents/index.js'
+import {
+  ConversationActionEnum,
+  ConversationIntentEnum,
+  PlannedTaskAgentEnum,
+  PlannedTaskPriorityEnum,
+  PlannedTaskTypeEnum,
+  ProjectIntentEnum,
+} from '../../../agents/index.js'
 import { ProjectEntity } from '../../domain/entities/project.entity.js'
 import type { ProjectTaskEntity } from '../../domain/entities/project-task.entity.js'
 import { ProjectCategoryEnum } from '../../domain/enums/project-category.enum.js'
@@ -27,8 +37,8 @@ import { ProjectResolver } from './project-resolver.service.js'
 import { McpGateway } from './mcp-gateway.service.js'
 import { TaskManager } from './task-manager.service.js'
 import { ProjectTaskOrmEntity } from '../../infrastructure/persistence/project-task.orm-entity.js'
-import { AtlasService } from './atlas.service.js'
-import { ProjectExecutionService } from './project-execution.service.js'
+import { AtlasService, type AtlasTurn } from './atlas.service.js'
+import { ProjectExecutionService, ExecutionCanceledError } from './project-execution.service.js'
 
 // Simula a triagem do James, que decide em linguagem natural o que vai para o Atlas.
 const routedBy = (intent: ProjectIntentEnum, projectSlug = 'contexty') => ({
@@ -114,15 +124,23 @@ function setup() {
     }),
     save: vi.fn(),
     findManySince: async () => [],
+    findLatestByTask: async () => undefined,
+    findMany: vi.fn(async ({ filter }: { filter: { projectTaskId?: string } }) => {
+      const taskActivities = activities.save.mock.calls
+        .map(([a]) => a as TaskActivityEntity)
+        .filter((a) => !filter.projectTaskId || a.projectTaskId === filter.projectTaskId)
+      return [taskActivities, taskActivities.length]
+    }),
     findTransitions: vi.fn(async (taskId: string, after: number, through: number): Promise<TaskActivityEntity[]> =>
       activities.save.mock.calls
         .map(([a]) => a as TaskActivityEntity)
         .filter((a) => a.projectTaskId === taskId && (a.toProps().taskVersion ?? 0) > after && (a.toProps().taskVersion ?? 0) <= through),
     ),
   }
-  const outbox = { enqueue: vi.fn() }
+  const outbox = { enqueue: vi.fn(), findLatestDelivery: vi.fn(async () => undefined) }
   const messages = { execute: vi.fn(), findMany: vi.fn() }
-  const tracker = new ProjectTaskTrackerService(mock(tasks), mock(activities), mock(outbox), mock(messages))
+  const planRevisions = new PlanRevisionInMemoryRepository()
+  const tracker = new ProjectTaskTrackerService(mock(tasks), mock(activities), mock(outbox), mock(messages), planRevisions)
   const create = { execute: vi.fn(async () => ({ id: crypto.randomUUID() })) }
   const requeue = { execute: vi.fn() }
   const executions = new ProjectExecutionService(mock(unit), mock(projects), mock(tasks), tracker, mock(create), board, undefined, undefined, mock(requeue))
@@ -148,7 +166,7 @@ function setup() {
   atlas.onModuleInit()
   const events = new TrelloEventService(mock(unit), mock(projects), mock(tasks), mock(activities), mock(outbox))
   const registry = new OutboxHandlerRegistry()
-  new TrelloCardOutboxHandler(registry, board, mock(projects), mock(tasks), mock(outbox), mock(activities)).onModuleInit()
+  new TrelloCardOutboxHandler(registry, board, mock(projects), mock(tasks), mock(outbox), mock(activities), planRevisions).onModuleInit()
   return {
     atlas,
     board,
@@ -377,7 +395,13 @@ it('cancels stopped demands on an owner command and refuses one that is running'
   expect(first.status).toBe(Status.IN_DEVELOPMENT)
 
   expect(await atlas.handle('cancela CTX-001', undefined, 'outra-pessoa')).toContain('somente para o proprietário')
-  expect(await atlas.handle('cancela CTX-001', 'cancel', 'owner')).toBe('CTX-001: está em execução agora. Espere terminar ou bloquear para cancelar.')
+  const cooperative = await atlas.handle('cancela CTX-001', 'cancel', 'owner')
+  expect(cooperative).toContain('CTX-001: pedi para parar. A etapa em andamento termina e nenhuma nova começa')
+  expect(cooperative).toContain('o desenvolvimento estava em andamento')
+  expect(cooperative).toContain('Nada é desfeito sozinho')
+  expect(first.status).toBe(Status.IN_DEVELOPMENT)
+  await expect(executions.validateNotCanceled(first.executionTaskIds[0])).rejects.toBeInstanceOf(ExecutionCanceledError)
+  expect(await atlas.handle('retoma CTX-001', 'resume', 'owner')).toContain('está parando a seu pedido')
 
   await executions.record({ executionTaskId: first.executionTaskIds[0], stage: Stage.FAILED, failureReason: 'Falha' }, 'owner')
   expect(await atlas.handle('cancela CTX-001 e CTX-404', 'cancel2', 'owner')).toBe('CTX-001: cancelada.\nCTX-404: não encontrei.')
@@ -392,7 +416,7 @@ it('treats a message that cites an open demand as part of it instead of opening 
   await executions.record({ executionTaskId: first.executionTaskIds[0], stage: Stage.PLANNED })
   const before = rows.size
 
-  expect(await atlas.handle('[CTX-001] verifique os próximos passos', 'm1', 'owner', routedPlan)).toContain('CTX-001 ainda está em andamento')
+  expect(await atlas.handle('[CTX-001] verifique os próximos passos', 'm1', 'owner', routedPlan)).toContain('CTX-001 · em desenvolvimento')
 
   await executions.record({ executionTaskId: first.executionTaskIds[0], stage: Stage.FAILED, failureReason: 'Falha' }, 'owner')
   expect(await atlas.handle('tá mas cadê os detalhes da CTX-001?', 'm2', 'owner', routedPlan)).toContain('“retoma CTX-001”')
@@ -405,11 +429,14 @@ it('revises the plan still waiting for approval when a message cites it', async 
   await atlas.handle('Atlas planeje login Contexty', 'plan', 'owner')
   const [original] = [...rows.values()]
 
-  expect(await atlas.handle('CTX-001 inclui o logout também', 'm1', 'owner', routedPlan)).toContain('Plano pro Contexty')
+  const reply = await atlas.handle('CTX-001 inclui o logout também', 'm1', 'owner', routedPlan)
 
+  expect(reply).toContain('Plano pro Contexty')
+  expect(reply).toContain('CTX-001')
   expect(agent.execute).toHaveBeenCalledTimes(2)
   expect(JSON.stringify(agent.execute.mock.calls[1])).toContain('Complemento do proprietário: CTX-001 inclui o logout também')
-  expect(original.status).toBe(Status.CANCELED)
+  expect(rows.get(original.id)?.status).toBe(Status.AWAITING_APPROVAL)
+  expect(rows.get(original.id)?.version).toBeGreaterThan(original.version - 1)
 })
 
 it('refuses to resume a task that is not blocked or comes from someone other than the owner', async () => {
@@ -418,9 +445,24 @@ it('refuses to resume a task that is not blocked or comes from someone other tha
   await atlas.handle('aprovo CTX-001', 'approval', 'owner')
 
   expect(await atlas.handle('retoma CTX-001', undefined, 'outra-pessoa')).toContain('somente para o proprietário')
-  expect(await atlas.handle('retoma CTX-001', 'resume', 'owner')).toContain('não está bloqueada')
+  expect(await atlas.handle('retoma CTX-001', 'resume', 'owner')).toContain('não está parada')
   expect((await atlas.handle('retomou a CTX-001?', 'resume', 'owner')) ?? '').not.toContain('retomada')
   expect(requeue.execute).not.toHaveBeenCalled()
+})
+
+it('never runs a direct command found inside a quotation or a pasted document (RM-012)', async () => {
+  const { atlas, requeue, create } = setup()
+  await atlas.handle('Atlas planeje login Contexty', 'plan', 'owner')
+  const commandsOnly = { pending: undefined, immediate: false, approval: false, commandsOnly: true, change: () => undefined }
+  for (const text of [
+    'O cliente escreveu: "retoma CTX-001"',
+    'Encaminhado:\nretoma CTX-001',
+    'Ele disse aprovo CTX-001, o que acha?',
+    'Veja a mensagem: “cancela CTX-001”',
+  ])
+    expect((await atlas.handle(text, 'q-' + text.length, 'owner', commandsOnly)) ?? '').not.toMatch(/retomada|aprovado|cancelad/i)
+  expect(requeue.execute).not.toHaveBeenCalled()
+  expect(create.execute).not.toHaveBeenCalled()
 })
 
 it('discovers a sole workspace but stops before writing if the selection is ambiguous', async () => {
@@ -653,6 +695,7 @@ function ownerChat(atlas: AtlasService, legacy?: string) {
     mock(legacyQueue),
     mock({}),
     mock({}),
+    new InboundEventService(new InboundEventInMemoryRepository()),
     atlas,
   )
   const send = (text: string, owner = true) =>
@@ -665,6 +708,10 @@ it('should keep decisions from a legacy plan and accept the next owner confirmat
   const { atlas, agent, create, provision, rows, outbox, registry, board, executions } = setup()
   await provision.execute(false)
   const { send, james, legacyQueue } = ownerChat(atlas, 'Criar uma skill dentro do agent-workspace, sem commit. Qual ferramenta usar?')
+  // O ajuste em texto livre é interpretado pelo James (RM-012); a frase fixa de aprovação depois segue direto.
+  james.execute.mockResolvedValueOnce({
+    output: { intent: ConversationIntentEnum.REFINE, action: ConversationActionEnum.PROPOSE_PLAN, reply: 'Ajusto o plano.' },
+  } as never)
   const proposal = await send('sim crie dentro po e verifique qual seria a melhor ferramenta')
   expect(proposal.reply).toContain('pode seguir')
   expect(agent.execute).toHaveBeenCalledWith(
@@ -678,7 +725,7 @@ it('should keep decisions from a legacy plan and accept the next owner confirmat
   expect(create.execute).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'after-card')
   const [task] = [...rows.values()]
   expect(task.status).toBe(Status.TODO)
-  expect(james.execute).not.toHaveBeenCalled()
+  expect(james.execute).toHaveBeenCalledTimes(1)
   expect(legacyQueue.execute).not.toHaveBeenCalled()
 
   const sync = outbox.enqueue.mock.calls.map(([entry]) => entry).find((entry) => entry.operation === 'card.sync' && entry.payload.projectTaskId === task.id)
@@ -720,7 +767,7 @@ it('should approve the pending plan when James routes to the project but flags t
   const { atlas } = setup()
   const { send, james } = ownerChat(atlas)
   await send('Crie login no Contexty')
-  james.execute.mockResolvedValueOnce({ output: { action: ConversationActionEnum.PROJECT, reply: 'Fechou', approvesPlan: true } } as never)
+  james.execute.mockResolvedValueOnce({ output: { intent: ConversationIntentEnum.APPROVE, action: ConversationActionEnum.EXECUTE, reply: 'Fechou' } } as never)
   expect((await send('manda bala nisso aí')).reply).toContain('CTX-001 aprovado')
 })
 
@@ -738,13 +785,15 @@ it('should approve the unchanged pending plan with a short yes even when it come
 
 it('should replace a proposal without approving its earlier version on a qualified yes', async () => {
   const { atlas, create, projects } = setup()
-  vi.spyOn(projects, 'reserveTaskNumbers').mockResolvedValueOnce([1, 2]).mockResolvedValueOnce([3, 4])
+  vi.spyOn(projects, 'reserveTaskNumbers').mockResolvedValueOnce([1, 2]).mockResolvedValueOnce([3])
   const { send } = ownerChat(atlas)
   await send('Implemente login no Contexty')
-  expect((await send('sim, mas muda a porta para 3001')).reply).toContain('CTX-003')
-  expect((await send('aprovo CTX-001')).reply).toContain('não está mais')
+  // O "sim, mas" revisa a mesma demanda (RM-007): mesmo código, tarefa secundária renumerada, nada aprovado.
+  const revised = (await send('sim, mas muda a porta para 3001')).reply
+  expect(revised).toContain('CTX-001')
+  expect(revised).toContain('CTX-003')
   expect(create.execute).not.toHaveBeenCalled()
-  expect((await send('aprovo CTX-003')).reply).toContain('aprovado')
+  expect((await send('aprovo CTX-001')).reply).toContain('aprovado')
   expect(create.execute).toHaveBeenCalledTimes(1)
 })
 
@@ -753,18 +802,17 @@ it('should check the pending project and preserve adjustments that mention statu
   const pending = ProjectEntity.create({ ...project.toProps(), name: 'NOUS', slug: 'nous', taskPrefix: 'NOUS' })
   await provision.execute(false)
   vi.spyOn(projects, 'findAllActive').mockResolvedValue([project, pending])
-  vi.spyOn(projects, 'reserveTaskNumbers').mockResolvedValueOnce([1, 2]).mockResolvedValueOnce([3, 4])
+  vi.spyOn(projects, 'reserveTaskNumbers').mockResolvedValueOnce([1, 2]).mockResolvedValueOnce([3])
   agent.execute.mockResolvedValue({ output: { projectSlug: 'nous', tasks: [plan, second] } })
   const { send } = ownerChat(atlas)
   expect((await send('Crie um endpoint de saúde no NOUS')).reply).toContain('NOUS-001')
   expect((await send('O Trello está configurado?')).reply).toContain('sem quadro vinculado para NOUS')
   expect((await send('E o Trello do Contexty está configurado?')).reply).toContain('vinculados a Contexty')
-  expect((await send('sim, mas inclua o status do Redis')).reply).toContain('NOUS-003')
+  expect((await send('sim, mas inclua o status do Redis')).reply).toMatch(/NOUS-001[\s\S]*NOUS-003/)
   expect(agent.execute).toHaveBeenLastCalledWith(
     expect.objectContaining({ request: expect.stringMatching(/endpoint de saúde[\s\S]*status do Redis/) }),
     expect.anything(),
   )
-  expect((await send('aprovo NOUS-001')).reply).toContain('não está mais')
   expect(create.execute).not.toHaveBeenCalled()
 })
 
@@ -911,7 +959,7 @@ it('uses prior context, aliases, directories, remote IDs and multiple repos with
   const configured = ProjectEntity.create({
     ...project.toProps(),
     slug: 'orbita',
-    taskPrefix: 'KRO',
+    taskPrefix: 'ORB',
     name: 'Orbita',
     workspacePath: '/repos/k',
     settings: { repositories: ['k-api', 'k-front', 'k-docs'], aliases: ['Loja Ágil'] },
@@ -1001,21 +1049,26 @@ it('plans a confidential audit locally, confirms once, and shows the full owner 
   expect(await executions.confirmCard(task.executionTaskIds[0])).toBe(task.externalReferences.trello?.cardId)
 })
 
-it('plans a professional development on the work account and falls back to the local plan when it is unavailable', async () => {
-  const { atlas, agent, project } = setup()
+it('plans a professional development on the work account and blocks with the cause when it is unavailable', async () => {
+  const { atlas, agent, project, rows } = setup()
   project.redefine({ ...project.toProps(), category: ProjectCategoryEnum.PROFESSIONAL, account: AgentAccountEnum.WORK })
-  let planningProject: unknown
+  let contextProject: unknown
   agent.execute.mockImplementationOnce(async () => {
-    planningProject = CorrelationContext.get().planningProject
+    contextProject = CorrelationContext.get().contextProject
     return { output: { projectSlug: 'contexty', tasks: [plan], complexity: 'medium' } } as never
   })
 
   expect(await atlas.handle('Atlas implemente o login no Contexty', 'p1', 'owner')).toContain('Plano pro Contexty')
   expect(agent.execute).toHaveBeenCalledWith(expect.anything(), { account: AgentAccountEnum.WORK })
-  expect(planningProject).toEqual({ slug: 'contexty', professional: true })
+  expect(contextProject).toEqual({ slug: 'contexty', professional: true })
 
+  const demandsBefore = rows.size
   agent.execute.mockRejectedValueOnce(new Error('conta de trabalho sem configuração'))
-  expect(await atlas.handle('Atlas implemente o logout no Contexty', 'p2', 'owner')).toContain('implemente o logout no Contexty')
+  const reply = await atlas.handle('Atlas implemente o logout no Contexty', 'p2', 'owner')
+  expect(reply).toContain('a conta não está configurada ou autenticada')
+  expect(reply).toContain('Nada foi criado nem aprovado')
+  expect(rows.size).toBe(demandsBefore)
+  expect(agent.execute).toHaveBeenLastCalledWith(expect.anything(), { account: AgentAccountEnum.WORK })
 })
 
 it('keeps an immediately approved legacy scope without asking James or the planner again', async () => {
@@ -1033,4 +1086,129 @@ it('answers a simple status request locally without creating cards', async () =>
   expect(agent.execute).not.toHaveBeenCalled()
   expect(rows.size).toBe(0)
   expect(outbox.enqueue).not.toHaveBeenCalled()
+})
+
+it('asks whether to analyse or change when the request names no operation, and plans after the answer', async () => {
+  const { atlas, agent, rows } = setup()
+  let pending: AtlasTurn['pending']
+  const turn: AtlasTurn = { ...routedPlan, change: (value) => (pending = value) }
+  expect(await atlas.handle('o login do Contexty', 'u1', 'owner', turn)).toContain('só analisar')
+  expect(rows.size).toBe(0)
+  expect(agent.execute).not.toHaveBeenCalled()
+  expect(pending).toMatchObject({ request: 'o login do Contexty' })
+  const reply = await atlas.handle('é pra corrigir o botão de entrar', 'u2', 'owner', { ...turn, pending })
+  expect(reply).toContain('Altera o código dos repositórios.')
+  expect([...rows.values()][0].operation?.category).toBe('development')
+})
+
+it('tells the owner a read-only analysis will not change anything', async () => {
+  const { atlas, rows } = setup()
+  expect(await atlas.handle('Verifique os próximos passos do Contexty', 'v1', 'owner', routedPlan)).toContain('Só leitura')
+  expect([...rows.values()][0].operation?.category).toBe('repository_audit')
+})
+
+it('blocks a queued legacy plan whose text names no operation instead of promoting it to development', async () => {
+  const { project, rows, executions, activities } = setup()
+  const queue = (description: string, executionId: string) => {
+    const [task] = buildPlan(
+      project,
+      [{ ...plan, title: 'Login', objective: 'Entrar', description, acceptanceCriteria: ['Pronto'], checklist: [] }],
+      [rows.size + 1],
+      'atlas',
+    )
+    task.moveTo(Status.TODO)
+    task.linkExecution(executionId)
+    rows.set(task.id, task)
+    return task
+  }
+  const vague = queue('Login', 'exec-vague')
+  const clear = queue('Implemente o login', 'exec-clear')
+  Object.assign(activities, {
+    findMany: async ({ filter }: { filter: { projectTaskId: string } }) => [
+      [{ projectTaskId: filter.projectTaskId, projectId: project.id, type: TaskActivityTypeEnum.APPROVED, toProps: () => ({ actor: 'owner' }) }],
+    ],
+  })
+  await expect(executions.confirmCard('exec-vague')).rejects.toThrow('Operação legada sem tipo reconhecido')
+  expect(vague.operation).toBeUndefined()
+  await expect(executions.confirmCard('exec-clear')).rejects.not.toThrow('Operação legada')
+  expect(clear.operation?.category).toBe('development')
+})
+
+describe('decisões técnicas publicadas e trilha interna (RM-026)', () => {
+  const question = { id: 'h-indice', question: 'B-tree ou GIN?', reason: 'duas opções', evidence: ['src/a.ts:10'], effect: 'supervisor_answers' }
+  const answer = {
+    ...question,
+    outcome: 'decision',
+    answer: 'Use B-tree: as buscas são por igualdade.',
+    evidence: ['src/a.ts:12'],
+    effect: 'developer_continues',
+  }
+
+  async function approvedTask() {
+    const context = setup()
+    await context.provision.execute(false)
+    context.project.linkSlackChannel('C-CTX')
+    await context.atlas.handle('Crie login Contexty', 'plan', 'owner', routedPlan)
+    await context.atlas.handle('aprovo CTX-001', 'approval', 'owner')
+    const [task] = [...context.rows.values()]
+    const executionTaskId = task.executionTaskIds[0]
+    await context.executions.record({ executionTaskId, stage: Stage.PLANNED })
+    context.messages.execute.mockClear()
+    context.outbox.enqueue.mockClear()
+    return { ...context, executionTaskId }
+  }
+
+  const cardComments = (outbox: ReturnType<typeof setup>['outbox']) =>
+    outbox.enqueue.mock.calls.map(([entry]) => entry).filter((entry) => entry.operation === 'card.comment')
+
+  it('H05 keeps the question internal, publishes the real decision once and keeps the trail', async () => {
+    const { executions, messages, outbox, executionTaskId } = await approvedTask()
+
+    await executions.record({ executionTaskId, stage: Stage.QUESTION, resultSummary: question.question, handoff: question })
+    await executions.record({ executionTaskId, stage: Stage.ANSWER, resultSummary: 'plano', handoff: answer })
+    await executions.record({ executionTaskId, stage: Stage.ANSWER, resultSummary: 'plano', handoff: answer })
+
+    expect(messages.execute).toHaveBeenCalledTimes(2)
+    expect(messages.execute).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ type: 'QUESTION', externalChannel: undefined, internalContent: expect.stringContaining('Evidências: src/a.ts:10') }),
+    )
+    expect(messages.execute).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        type: 'TECHNICAL_DECISION',
+        content: 'Decisão técnica: Use B-tree: as buscas são por igualdade.',
+        externalChannel: 'C-CTX',
+        internalContent: expect.stringContaining('Pergunta: B-tree ou GIN?'),
+      }),
+    )
+    expect(cardComments(outbox)).toHaveLength(1)
+    expect(cardComments(outbox)[0].payload.text).toContain('Use B-tree')
+  })
+
+  it('records two different questions of the same round as separate events', async () => {
+    const { executions, messages, executionTaskId } = await approvedTask()
+    await executions.record({ executionTaskId, stage: Stage.QUESTION, handoff: question })
+    await executions.record({ executionTaskId, stage: Stage.QUESTION, handoff: { ...question, id: 'h-nome', question: 'Qual nome da migração?' } })
+    expect(messages.execute).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps decisions of a confidential project out of the channel and the card', async () => {
+    const { executions, messages, outbox, project, executionTaskId } = await approvedTask()
+    Object.assign(project.settings, { confidential: true })
+    await executions.record({ executionTaskId, stage: Stage.ANSWER, handoff: answer })
+    expect(messages.execute).toHaveBeenCalledWith(expect.objectContaining({ type: 'TECHNICAL_DECISION', externalChannel: undefined }))
+    expect(cardComments(outbox)).toHaveLength(0)
+  })
+
+  it('keeps an answer without decision internal', async () => {
+    const { executions, messages, outbox, executionTaskId } = await approvedTask()
+    await executions.record({
+      executionTaskId,
+      stage: Stage.ANSWER,
+      handoff: { ...answer, outcome: 'insufficient_evidence', answer: 'Falta o plano de consulta.' },
+    })
+    expect(messages.execute).toHaveBeenCalledWith(expect.objectContaining({ type: 'ANSWER', externalChannel: undefined }))
+    expect(cardComments(outbox)).toHaveLength(0)
+  })
 })

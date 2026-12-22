@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "note": "Dados sintéticos (RM-029). Fatos em ordem de gravação (o primeiro é o mais antigo). `replaces` grava uma versão nova do mesmo assunto, e a antiga fica substituída.",
+  "facts": [
+    { "account": "personal", "scope": "project:caderno", "subject": "caderno: licença", "statement": "MIT, código aberto no Forgejo pessoal" },
+    { "account": "personal", "scope": "project:caderno", "subject": "caderno: banco de testes", "statement": "SQLite em memória nos testes" },
+    { "account": "personal", "scope": "project:caderno", "subject": "caderno: formato de data", "statement": "Datas no relatório em DD/MM/AAAA, fuso de São Paulo" },
+    { "account": "personal", "scope": "project:caderno", "subject": "caderno: autenticação", "statement": "Login só com passkey, sem senha" },
+    { "account": "personal", "scope": "project:caderno", "subject": "caderno: estilo", "statement": "Tailwind com tema escuro como padrão" },
+    { "account": "personal", "scope": "project:caderno", "subject": "caderno: deploy", "statement": "Deploy pelo pm2 na máquina de casa" },
+    { "account": "personal", "scope": "project:caderno", "subject": "caderno: backup", "statement": "Backup diário do Postgres às 3h" },
+    { "account": "personal", "scope": "project:caderno", "subject": "caderno: exportação", "statement": "Exportar notas em Markdown, nunca em PDF" },
+    { "account": "personal", "scope": "project:caderno", "subject": "caderno: idioma", "statement": "Interface só em português" },
+    { "account": "personal", "scope": "project:caderno", "subject": "caderno: banco de testes", "statement": "Postgres descartável em container nos testes", "replaces": true },
+    { "account": "personal", "scope": "project:caderno", "subject": "caderno: busca", "statement": "Busca por título e etiqueta, sem texto completo por enquanto" },
+    { "account": "personal", "scope": "project:caderno", "subject": "caderno: fila de notificações", "statement": "RabbitMQ para as notificações, Kafka descartado pelo volume baixo" },
+    { "account": "work", "scope": "project:orbita", "subject": "orbita: fila", "statement": "Kafka para os eventos de cobrança" },
+    { "account": "work", "scope": "project:orbita", "subject": "orbita: banco", "statement": "Postgres 15 gerenciado pelo cliente" },
+    { "account": "personal", "scope": "global", "subject": "preferência: respostas", "statement": "Respostas curtas no WhatsApp" }
+  ],
+  "queries": [
+    { "id": "Q01", "kind": "direta", "account": "personal", "scope": "project:caderno", "text": "qual fila usamos nas notificações?", "expected": "caderno: fila de notificações" },
+    { "id": "Q02", "kind": "paráfrase", "account": "personal", "scope": "project:caderno", "text": "como mandamos os avisos assíncronos pro usuário?", "expected": "caderno: fila de notificações" },
+    { "id": "Q03", "kind": "substituída", "account": "personal", "scope": "project:caderno", "text": "qual banco usamos nos testes?", "expected": "caderno: banco de testes", "expectedStatement": "Postgres descartável em container nos testes" },
+    { "id": "Q04", "kind": "antiga", "account": "personal", "scope": "project:caderno", "text": "qual a licença do caderno?", "expected": "caderno: licença" },
+    { "id": "Q05", "kind": "antiga e paráfrase", "account": "personal", "scope": "project:caderno", "text": "posso deixar o projeto público?", "expected": "caderno: licença" },
+    { "id": "Q06", "kind": "antiga", "account": "personal", "scope": "project:caderno", "text": "como formatar as datas do relatório?", "expected": "caderno: formato de data" },
+    { "id": "Q07", "kind": "escopo", "account": "work", "scope": "project:orbita", "text": "qual banco o orbita usa?", "expected": "orbita: banco" }
+  ]
+}

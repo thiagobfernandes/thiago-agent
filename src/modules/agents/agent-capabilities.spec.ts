@@ -3,6 +3,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { AgentDefinitionType } from '../../shared/agent-kit/domain/agent-definition.type.js'
 import { AgentMcpServerEnum } from '../../shared/agent-kit/domain/agent-mcp-server.js'
+import { ConversationSummarizerDefinition } from './conversation-summarizer/conversation-summarizer.definition.js'
 import { ConversationalDefinition } from './conversational/conversational.definition.js'
 import { DeveloperDefinition } from './developer/developer.definition.js'
 import { DocumentationDefinition } from './documentation/documentation.definition.js'
@@ -14,10 +15,14 @@ import { ReviewerDefinition } from './reviewer/reviewer.definition.js'
 import { StudyGuideDefinition } from './study-guide/study-guide.definition.js'
 import { SupervisorDefinition } from './supervisor/supervisor.definition.js'
 
+import { buildDebateOpinionDefinition } from './debate/debate-opinion.definition.js'
+import { DebatePerspectiveEnum } from './debate/debate-perspective.enum.js'
+import { DebateSynthesisDefinition } from './debate/debate-synthesis.definition.js'
 type CapabilitiesType = Pick<AgentDefinitionType, 'name' | 'skills' | 'mcpServers' | 'allowedTools'>
 
 const definitions: CapabilitiesType[] = [
   ConversationalDefinition,
+  ConversationSummarizerDefinition,
   SupervisorDefinition,
   DeveloperDefinition,
   ReviewerDefinition,
@@ -28,6 +33,10 @@ const definitions: CapabilitiesType[] = [
   MastersAdvisorDefinition,
   ProjectManagerPlanningDefinition,
   ProjectManagerAnswerDefinition,
+  buildDebateOpinionDefinition(DebatePerspectiveEnum.ARCHITECTURE),
+  buildDebateOpinionDefinition(DebatePerspectiveEnum.IMPLEMENTATION),
+  buildDebateOpinionDefinition(DebatePerspectiveEnum.RISK),
+  DebateSynthesisDefinition,
 ]
 
 const READ_ONLY_TOOL_PATTERN = /^(?:get|list|search|query|resolve|explain|analyze|citation|execute_sql)/

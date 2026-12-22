@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { AgentRoleEnum } from '../../../../shared/agent-kit/domain/agent-role.enum.js'
+import { Operation } from '../../../../shared/agent-kit/domain/operation-policy.js'
 import type { PlannedTaskType } from '../../../agents/index.js'
 import { ProjectTaskEntity } from '../../domain/entities/project-task.entity.js'
 import type { ProjectEntity } from '../../domain/entities/project.entity.js'
@@ -29,9 +30,10 @@ export function validatePlan(project: ProjectEntity, plans: PlannedTaskType[]): 
   return resolved.size === plans.length
 }
 
-export function buildPlan(project: ProjectEntity, plans: PlannedTaskType[], numbers: number[], createdBy: string): ProjectTaskEntity[] {
+// rootId: revisão de uma demanda existente, que mantém o id da tarefa principal (e com ele o código e o cartão).
+export function buildPlan(project: ProjectEntity, plans: PlannedTaskType[], numbers: number[], createdBy: string, rootId?: string): ProjectTaskEntity[] {
   if (!validatePlan(project, plans) || plans.length !== numbers.length) throw new Error('Plano inválido')
-  const ids = new Map(plans.map((t) => [t.ref, randomUUID()]))
+  const ids = new Map(plans.map((t, index) => [t.ref, index === 0 && rootId ? rootId : randomUUID()]))
   return plans.map((plan, i) => {
     const task = ProjectTaskEntity.create({
       id: ids.get(plan.ref),
@@ -93,4 +95,19 @@ export function describeTaskForOwner(task: ProjectTaskEntity, demand: ProjectTas
   ]
     .filter(Boolean)
     .join('\n')
+}
+
+const OPERATION_DESCRIPTIONS: Partial<Record<Operation, string>> = {
+  [Operation.Audit]: 'Só leitura: analiso e te conto, sem alterar nada.',
+  [Operation.Review]: 'Só leitura: reviso e te conto, sem alterar nada.',
+  [Operation.Documentation]: 'Altera só a documentação.',
+  [Operation.Development]: 'Altera o código dos repositórios.',
+  [Operation.Infrastructure]: 'Altera infraestrutura.',
+  [Operation.Management]: 'Mexe só no quadro do projeto.',
+  [Operation.Prospecting]: 'Pesquisa pública, sem alterar repositórios.',
+}
+
+// O dono aprova sabendo se vai haver escrita: a categoria decide as ferramentas na execução.
+export function describeOperationForOwner(category: Operation): string {
+  return OPERATION_DESCRIPTIONS[category] ?? 'Só leitura.'
 }

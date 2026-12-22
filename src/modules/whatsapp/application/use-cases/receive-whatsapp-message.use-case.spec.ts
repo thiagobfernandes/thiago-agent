@@ -1,6 +1,6 @@
 import { ConversationActionEnum } from '../../../agents/index.js'
 import { ConversationChannelEnum, ConversationReplyDTO } from '../../../conversations/index.js'
-import type { HandleConversationMessageUseCase } from '../../../conversations/index.js'
+import type { ConfirmReplySentUseCase, HandleConversationMessageUseCase } from '../../../conversations/index.js'
 import type { ApplicationRestartOutputDTO, RestartApplicationUseCase } from '../../../system/index.js'
 import { WhatsAppAccessPolicyPort } from '../../domain/ports/whatsapp-access-policy.port.js'
 import { WhatsAppMessengerPort } from '../../domain/ports/whatsapp-messenger.port.js'
@@ -40,16 +40,44 @@ function buildUseCase(
       return restartOutput()
     }),
   }
+  const confirmReplySentUseCase = {
+    execute: vi.fn(async () => {
+      callOrder.push('confirm')
+    }),
+  }
   const receiveWhatsAppMessageUseCase = new ReceiveWhatsAppMessageUseCase(
     whatsAppAccessPolicy,
     whatsAppMessenger,
     handleConversationMessageUseCase as unknown as HandleConversationMessageUseCase,
     restartApplicationUseCase as unknown as RestartApplicationUseCase,
+    confirmReplySentUseCase as unknown as ConfirmReplySentUseCase,
   )
-  return { receiveWhatsAppMessageUseCase, whatsAppMessenger, handleConversationMessageUseCase, restartApplicationUseCase, callOrder }
+  return { receiveWhatsAppMessageUseCase, whatsAppMessenger, handleConversationMessageUseCase, restartApplicationUseCase, confirmReplySentUseCase, callOrder }
 }
 
 describe('ReceiveWhatsAppMessageUseCase', () => {
+  it('should send nothing when the same event was already answered', async () => {
+    const duplicateReply = Object.assign(buildConversationReply(ConversationActionEnum.REPLY, ''), { duplicate: true })
+    const { receiveWhatsAppMessageUseCase, whatsAppMessenger, restartApplicationUseCase } = buildUseCase(duplicateReply, async () => ({
+      restartScheduled: true,
+    }))
+
+    await receiveWhatsAppMessageUseCase.execute(incomingMessage)
+
+    expect(whatsAppMessenger.sendText).not.toHaveBeenCalled()
+    expect(restartApplicationUseCase.execute).not.toHaveBeenCalled()
+  })
+
+  it('should confirm the delivery of the reply right after sending it', async () => {
+    const reply = Object.assign(buildConversationReply(ConversationActionEnum.REPLY, 'Oi'), { eventId: 'm1' })
+    const { receiveWhatsAppMessageUseCase, confirmReplySentUseCase, callOrder } = buildUseCase(reply, async () => ({ restartScheduled: true }))
+
+    await receiveWhatsAppMessageUseCase.execute(incomingMessage)
+
+    expect(callOrder).toEqual(['send:Oi', 'confirm'])
+    expect(confirmReplySentUseCase.execute).toHaveBeenCalledWith({ channel: ConversationChannelEnum.WHATSAPP, requesterId: CHAT_JID, eventId: 'm1' })
+  })
+
   it.each([
     [CHAT_JID, true, true],
     ['123@lid', true, true],
@@ -67,6 +95,7 @@ describe('ReceiveWhatsAppMessageUseCase', () => {
       channel: ConversationChannelEnum.WHATSAPP,
       requesterId: chatJid,
       text: 'aprovo CTX-001',
+      eventId: incomingMessage.messageId,
       ...(authorized ? { ownerMessageId: incomingMessage.messageId } : {}),
     })
   })
@@ -83,6 +112,7 @@ describe('ReceiveWhatsAppMessageUseCase', () => {
       channel: ConversationChannelEnum.WHATSAPP,
       requesterId: CHAT_JID,
       text: 'reinicia aí',
+      eventId: 'm1',
     })
     expect(callOrder).toEqual(['send:Bora, vou compilar e reiniciar!', 'restart'])
   })

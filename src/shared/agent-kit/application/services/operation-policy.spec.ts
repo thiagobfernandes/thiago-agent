@@ -3,7 +3,7 @@ import { AgentRoleEnum as Role } from '../../domain/agent-role.enum.js'
 import { Operation as Op, policies, classifyRequest, requiresSpecificApproval, type ExecutionPolicy } from '../../domain/operation-policy.js'
 import { AgentPermissionModeEnum } from '../../domain/agent-permission-mode.enum.js'
 import { AgentToolPresets } from '../../domain/agent-tool.js'
-import { routeAccount, routePlanningAccount } from './account-router.js'
+import { routeAccount, routeContextProjectAccount } from './account-router.js'
 import { applyPolicy } from './policy-engine.js'
 
 const settings = { AGENT_WORK_PROJECTS: 'orbita,nimbus', ANTHROPIC_MODEL: 'large', AGENT_STANDARD_MODEL: 'medium', AGENT_ECONOMY_MODEL: 'small' }
@@ -43,9 +43,9 @@ it.each([
 })
 
 it('routes each stage and never infers work permissions from a name', () => {
-  expect(routeAccount(Role.SUPERVISOR, policy, settings)).toEqual({ account: Account.WORK, model: 'medium' })
-  expect(routeAccount(Role.REVIEWER, policy, settings)).toEqual({ account: Account.WORK, model: 'large' })
-  expect(routeAccount(Role.FINALIZER, { ...policy, confidential: false }, settings)).toEqual({ account: Account.PERSONAL, model: 'small' })
+  expect(routeAccount(Role.SUPERVISOR, policy, settings)).toMatchObject({ account: Account.WORK, model: 'medium' })
+  expect(routeAccount(Role.REVIEWER, policy, settings)).toMatchObject({ account: Account.WORK, model: 'large' })
+  expect(routeAccount(Role.FINALIZER, { ...policy, confidential: false }, settings)).toMatchObject({ account: Account.PERSONAL, model: 'small' })
   expect(routeAccount(Role.PROJECT_MANAGER, undefined, settings).account).toBe(Account.PERSONAL)
   expect(routeAccount(Role.DEVELOPER, { ...policy, professional: false, confidential: false }, settings).account).toBe(Account.PERSONAL)
   expect(() => routeAccount(Role.DEVELOPER, { ...policy, slug: 'orbita-copy' }, settings)).toThrow('lista')
@@ -60,7 +60,8 @@ it('moves planning and review to the support model except on high complexity', (
   expect(routeAccount(Role.REVIEWER, { ...policy, complexity: 'high' }, supportSettings).model).toBe('large')
   expect(routeAccount(Role.SUPERVISOR, { ...policy, complexity: 'high' }, supportSettings).model).toBe('large')
   expect(routeAccount(Role.REVIEWER, undefined, supportSettings).model).toBe('large')
-  expect(routeAccount(Role.DEVELOPER, policy, supportSettings).model).toBe('medium')
+  // RM-021: o Developer fica no principal; trocar o modelo dele é experimento separado (model-policy.spec.ts).
+  expect(routeAccount(Role.DEVELOPER, policy, supportSettings).model).toBe('large')
 })
 it('denies writes outside the current task and removes audit write permissions', () => {
   expect(() => applyPolicy(def, context, 'other')).toThrow('cartão')
@@ -73,9 +74,16 @@ it('denies writes outside the current task and removes audit write permissions',
   expect(requiresSpecificApproval('implemente sem deploy')).toBe(false)
 })
 
+it('runs James on the work account when the conversation is about a listed professional project', () => {
+  expect(routeContextProjectAccount(Role.CONVERSATIONAL, { slug: 'orbita', professional: true }, settings).account).toBe(Account.WORK)
+  expect(routeContextProjectAccount(Role.CONVERSATIONAL, { slug: 'pessoal', professional: false }, settings).account).toBe(Account.PERSONAL)
+  expect(() => routeContextProjectAccount(Role.CONVERSATIONAL, { slug: 'orbita-copy', professional: true }, settings)).toThrow('lista')
+  expect(() => routeContextProjectAccount(Role.FINALIZER, { slug: 'orbita', professional: true }, settings)).toThrow('exclusivo do Atlas e do James')
+})
+
 it('plans a professional project on the work account only for the Atlas and only for listed projects', () => {
-  expect(routePlanningAccount(Role.PROJECT_MANAGER, { slug: 'orbita', professional: true }, settings).account).toBe(Account.WORK)
-  expect(routePlanningAccount(Role.PROJECT_MANAGER, { slug: 'pessoal', professional: false }, settings).account).toBe(Account.PERSONAL)
-  expect(() => routePlanningAccount(Role.PROJECT_MANAGER, { slug: 'orbita-copy', professional: true }, settings)).toThrow('lista')
-  expect(() => routePlanningAccount(Role.DEVELOPER, { slug: 'orbita', professional: true }, settings)).toThrow('exclusivo do Atlas')
+  expect(routeContextProjectAccount(Role.PROJECT_MANAGER, { slug: 'orbita', professional: true }, settings).account).toBe(Account.WORK)
+  expect(routeContextProjectAccount(Role.PROJECT_MANAGER, { slug: 'pessoal', professional: false }, settings).account).toBe(Account.PERSONAL)
+  expect(() => routeContextProjectAccount(Role.PROJECT_MANAGER, { slug: 'orbita-copy', professional: true }, settings)).toThrow('lista')
+  expect(() => routeContextProjectAccount(Role.DEVELOPER, { slug: 'orbita', professional: true }, settings)).toThrow('exclusivo do Atlas')
 })

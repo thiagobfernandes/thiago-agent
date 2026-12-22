@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common'
 import { UseCasePort } from '../../../../shared/application/ports/use-case.port.js'
 import { LogEventEnum } from '../../../../shared/observability/logger/log-event.enum.js'
 import { ConversationActionEnum } from '../../../agents/index.js'
-import { ConversationChannelEnum, HandleConversationMessageUseCase } from '../../../conversations/index.js'
+import { ConfirmReplySentUseCase, ConversationChannelEnum, HandleConversationMessageUseCase } from '../../../conversations/index.js'
 import type { ConversationReplyDTO } from '../../../conversations/index.js'
 import { RestartApplicationUseCase } from '../../../system/index.js'
 import { WhatsAppAccessPolicyPort } from '../../domain/ports/whatsapp-access-policy.port.js'
@@ -22,6 +22,7 @@ export class ReceiveWhatsAppMessageUseCase implements UseCasePort<WhatsAppIncomi
     private readonly whatsAppMessenger: WhatsAppMessengerPort,
     private readonly handleConversationMessageUseCase: HandleConversationMessageUseCase,
     private readonly restartApplicationUseCase: RestartApplicationUseCase,
+    private readonly confirmReplySentUseCase: ConfirmReplySentUseCase,
   ) {}
 
   async execute(whatsAppIncomingMessage: WhatsAppIncomingMessageType): Promise<ConversationReplyDTO | undefined> {
@@ -30,7 +31,9 @@ export class ReceiveWhatsAppMessageUseCase implements UseCasePort<WhatsAppIncomi
       return undefined
     }
     const conversationReplyDTO = await this.handleConversationMessageOrNotify(whatsAppIncomingMessage)
+    if (conversationReplyDTO.duplicate) return conversationReplyDTO
     await this.whatsAppMessenger.sendText(whatsAppIncomingMessage.chatJid, conversationReplyDTO.reply)
+    await this.confirmReplySent(whatsAppIncomingMessage.chatJid, conversationReplyDTO)
     await this.restartWhenRequested(whatsAppIncomingMessage.chatJid, conversationReplyDTO)
     return conversationReplyDTO
   }
@@ -42,6 +45,8 @@ export class ReceiveWhatsAppMessageUseCase implements UseCasePort<WhatsAppIncomi
         channel: ConversationChannelEnum.WHATSAPP,
         requesterId: whatsAppIncomingMessage.chatJid,
         text: whatsAppIncomingMessage.text,
+        eventId: whatsAppIncomingMessage.messageId,
+        sentAt: whatsAppIncomingMessage.sentAt,
         ...(whatsAppIncomingMessage.senderPhone &&
         this.whatsAppAccessPolicy.isOwner(whatsAppIncomingMessage.senderPhone) &&
         /^\d+@(?:s\.whatsapp\.net|lid)$/.test(whatsAppIncomingMessage.chatJid)
@@ -51,6 +56,16 @@ export class ReceiveWhatsAppMessageUseCase implements UseCasePort<WhatsAppIncomi
     } catch (error) {
       await this.whatsAppMessenger.sendText(whatsAppIncomingMessage.chatJid, UNAVAILABLE_REPLY_TEXT)
       throw error
+    }
+  }
+
+  // Sem a confirmação, uma reentrega reenviaria a resposta (nunca decide de novo). Falhar aqui não desfaz o envio.
+  private async confirmReplySent(chatJid: string, conversationReplyDTO: ConversationReplyDTO): Promise<void> {
+    if (!conversationReplyDTO.eventId) return
+    try {
+      await this.confirmReplySentUseCase.execute({ channel: ConversationChannelEnum.WHATSAPP, requesterId: chatJid, eventId: conversationReplyDTO.eventId })
+    } catch (error) {
+      this.logger.warn({ event: LogEventEnum.CONVERSATION_REPLY_CONFIRMATION_FAILED, error })
     }
   }
 

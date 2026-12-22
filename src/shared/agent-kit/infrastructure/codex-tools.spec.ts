@@ -52,7 +52,10 @@ describe('makeCodexTools', () => {
   it('should not create the file when Write targets a protected path', async () => {
     const tools = buildTools()
 
-    await tools.get('Write')!.call({ path: '.env.local', content: 'x' }).catch(() => undefined)
+    await tools
+      .get('Write')!
+      .call({ path: '.env.local', content: 'x' })
+      .catch(() => undefined)
 
     await expect(realpath(path.join(workspaceRoot, '.env.local'))).rejects.toThrow()
   })
@@ -133,6 +136,17 @@ describe('makeCodexTools', () => {
     const tools = buildTools(ReviewerDefinition)
 
     await expect(tools.get('GitCommand')!.call({ command: 'git status' })).rejects.toThrow('git failed or this workspace is not a git repository')
+  })
+
+  it('should report RunCommand results from the exit code and mark an interrupted run as not verified', async () => {
+    mockExecFileOutput('Tests 3 passed')
+    const tools = buildTools(ReviewerDefinition)
+    expect(await tools.get('RunCommand')!.call({ command: 'npm test' })).toBe('[comando terminou com código 0]\nTests 3 passed')
+    vi.mocked(execFile).mockImplementation(((...execFileArgs: unknown[]) => {
+      const callback = execFileArgs.at(-1) as (error: Error) => void
+      callback(Object.assign(new Error('stdout maxBuffer length exceeded'), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', stdout: 'Tests 3 passed' }))
+    }) as unknown as typeof execFile)
+    await expect(tools.get('RunCommand')!.call({ command: 'npm test' })).rejects.toThrow(/^\[resultado NÃO verificado/)
   })
 
   it('should not register GitCommand when the definition declares no git rule', () => {

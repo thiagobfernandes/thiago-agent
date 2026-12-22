@@ -33,6 +33,9 @@ function extractKnowledgeIds(systemPrompt: string): string[] {
   return [...systemPrompt.matchAll(/^<knowledge id="(.+)">$/gm)].map((knowledgeMatch) => knowledgeMatch[1])
 }
 
+import { buildDebateOpinionDefinition } from '../debate/debate-opinion.definition.js'
+import { DebatePerspectiveEnum } from '../debate/debate-perspective.enum.js'
+import { DebateSynthesisDefinition } from '../debate/debate-synthesis.definition.js'
 const definitions = [
   ConversationalDefinition,
   SupervisorDefinition,
@@ -45,6 +48,10 @@ const definitions = [
   MastersAdvisorDefinition,
   ProjectManagerPlanningDefinition,
   ProjectManagerAnswerDefinition,
+  buildDebateOpinionDefinition(DebatePerspectiveEnum.ARCHITECTURE),
+  buildDebateOpinionDefinition(DebatePerspectiveEnum.IMPLEMENTATION),
+  buildDebateOpinionDefinition(DebatePerspectiveEnum.RISK),
+  DebateSynthesisDefinition,
 ].map(({ name, systemPrompt, knowledge }) => ({ name, definition: { ...FinalizerDefinition, name, systemPrompt, knowledge } }))
 
 // Usa a biblioteca real: um id errado numa definição quebra aqui, e não no meio de uma task.

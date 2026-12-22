@@ -1,12 +1,13 @@
 import { AgentAccountEnum } from '../../../../shared/agent-kit/domain/agent-account.enum.js'
 import { ExecutionTrackEnum } from '../../../agents/index.js'
 import type { DeveloperAttachmentType, DeveloperMessageType } from '../../../agents/index.js'
-import { CardPendingError } from '../../../project-management/index.js'
+import { CardPendingError, ExecutionCanceledError } from '../../../project-management/index.js'
 import type { AtlasService, ProjectExecutionService } from '../../../project-management/index.js'
 import { TaskOriginEnum, TaskStatusEnum } from '../../../tasks/index.js'
 import type { CompleteTaskUseCase, FailTaskUseCase, FindTaskByIdUseCase, StartTaskUseCase, TaskOutputDTO } from '../../../tasks/index.js'
 import type { TaskNotifierPort } from '../../domain/ports/task-notifier.port.js'
 import type { TaskExecutionStateType } from '../workflows/task-execution.state.js'
+import { TaskExecutionWorkflow as RealTaskExecutionWorkflow } from '../workflows/task-execution.workflow.js'
 import type { TaskExecutionWorkflow } from '../workflows/task-execution.workflow.js'
 import { ExecuteTaskUseCase } from './execute-task.use-case.js'
 import { AgentUsageLimitError } from '../../../../shared/agent-kit/domain/agent-usage-limit.error.js'
@@ -57,6 +58,11 @@ function buildFinalState(attachments?: DeveloperAttachmentType[], messages?: Dev
     reviewRoundLimit: undefined,
     documentationReport: undefined,
     learningRoadmapReport: undefined,
+    readingSnapshot: undefined,
+    supervisorReadings: undefined,
+    planVersion: 1,
+    technicalHandoffs: [],
+    pendingHandoffId: undefined,
     finalMessage: FINAL_MESSAGE,
     totalCostUsd: 0.5,
   }
@@ -238,9 +244,10 @@ it('should announce the verified task code after the job actually starts', async
 it('should notify only the new steps when a project task resumes after the card is confirmed', async () => {
   const projects = {
     confirmCard: vi.fn().mockResolvedValue('card'),
-    context: vi.fn().mockResolvedValue({ taskCode: 'KRO-001', trelloCardId: 'card', workspacePath: '/tmp/workspace' }),
+    context: vi.fn().mockResolvedValue({ taskCode: 'ORB-001', trelloCardId: 'card', workspacePath: '/tmp/workspace' }),
     record: vi.fn(async ({ stage }: { stage: string }) => stage !== 'planned'),
     checkTokens: vi.fn(),
+    validateNotCanceled: vi.fn(),
   }
   const { taskNotifier, taskExecutionWorkflow, startTaskUseCase, completeTaskUseCase, failTaskUseCase } = {
     ...buildExecuteTaskUseCase(undefined, undefined, projects as unknown as ProjectExecutionService),
@@ -270,8 +277,145 @@ it('should notify only the new steps when a project task resumes after the card 
 
   const texts = taskNotifier.notify.mock.calls.map(([notification]) => notification.text)
   expect(texts.some((text) => text.includes('Plano montado'))).toBe(false)
-  expect(texts).toContain('[KRO-001] Revisão ok! Vou só atualizar a documentação e já te conto o resultado.')
+  expect(texts).toContain('[ORB-001] Revisão ok! Vou só atualizar a documentação e já te conto o resultado.')
 })
+
+it('should stop before the next step when the owner canceled during the execution, without retrying or repeating the finished step (RM-014)', async () => {
+  const projects = {
+    confirmCard: vi.fn().mockResolvedValue('card'),
+    context: vi.fn().mockResolvedValue({ taskCode: 'ORB-007', trelloCardId: 'card', workspacePath: '/tmp/workspace' }),
+    record: vi.fn(async () => true),
+    checkTokens: vi.fn(),
+    validateNotCanceled: vi.fn().mockResolvedValueOnce(undefined).mockRejectedValue(new ExecutionCanceledError('ORB-007')),
+    finishCancellation: vi.fn(),
+  }
+  const { taskNotifier, taskExecutionWorkflow, startTaskUseCase, failTaskUseCase } = buildExecuteTaskUseCase(
+    undefined,
+    undefined,
+    projects as unknown as ProjectExecutionService,
+  )
+  const nodesRun: string[] = []
+  taskExecutionWorkflow.run.mockImplementation(async (...args: unknown[]) => {
+    const onStep = args[2] as (step: { nodeName: string; stateUpdate: Partial<TaskExecutionStateType> }) => Promise<void>
+    const finalState = buildFinalState()
+    const steps: [string, Partial<TaskExecutionStateType>][] = [
+      ['supervisor', { executionPlan: finalState.executionPlan }],
+      ['developer', { developerReport: finalState.developerReport }],
+      ['reviewer', { reviewVerdict: { approved: true, issues: [] }, reviewRounds: 1 }],
+    ]
+    for (const [nodeName, stateUpdate] of steps) {
+      nodesRun.push(nodeName)
+      await onStep({ nodeName, stateUpdate })
+    }
+    return finalState
+  })
+
+  const output = await executeTaskUseCase(projects, { taskNotifier, taskExecutionWorkflow, startTaskUseCase, failTaskUseCase }).execute(executeTaskDTO)
+
+  expect(nodesRun).toEqual(['supervisor', 'developer'])
+  expect(projects.finishCancellation).toHaveBeenCalledOnce()
+  expect(failTaskUseCase.execute).toHaveBeenCalledWith(expect.objectContaining({ failureReason: 'Cancelada pelo proprietário' }))
+  expect(projects.record).not.toHaveBeenCalledWith(expect.objectContaining({ stage: 'failed' }))
+  expect(output.finalMessage).toContain('ORB-007 parou, como você pediu')
+  const texts = taskNotifier.notify.mock.calls.map(([notification]) => notification.text)
+  expect(texts.at(-1)).toContain('nada foi desfeito')
+})
+
+it('C32 two internal technical questions and then a decision that depends on the owner: no new plan notice, one clear block notice (RM-015)', async () => {
+  const projects = {
+    confirmCard: vi.fn().mockResolvedValue('card'),
+    context: vi.fn().mockResolvedValue({ taskCode: 'ORB-009', trelloCardId: 'card', workspacePath: '/tmp/workspace' }),
+    record: vi.fn(async () => true),
+    checkTokens: vi.fn(),
+    validateNotCanceled: vi.fn(),
+  }
+  const { taskNotifier, taskExecutionWorkflow, startTaskUseCase, failTaskUseCase } = buildExecuteTaskUseCase(
+    undefined,
+    undefined,
+    projects as unknown as ProjectExecutionService,
+  )
+  const decisionMessage = 'Parei no meio da execução porque preciso de uma decisão sua:\n- Pode remover a coluna antiga?'
+  taskExecutionWorkflow.run.mockImplementation(async (...args: unknown[]) => {
+    const onStep = args[2] as (step: { nodeName: string; stateUpdate: Partial<TaskExecutionStateType> }) => Promise<void>
+    const plan = buildFinalState().executionPlan!
+    const question = (technicalQuestion: string) => ({ summary: 'dúvida', changedFiles: [], technicalQuestion })
+    const steps: [string, Partial<TaskExecutionStateType>][] = [
+      ['supervisor', { executionPlan: plan, questionRounds: 0 }],
+      ['developer', { developerReport: question('Qual índice usar?') }],
+      ['supervisor', { executionPlan: plan, questionRounds: 1 }],
+      ['developer', { developerReport: question('E o nome da migração?') }],
+      ['supervisor', { executionPlan: plan, questionRounds: 2 }],
+      [
+        'developer',
+        {
+          developerReport: question('Pode remover a coluna antiga?'),
+          executionPlan: { ...plan, blockingQuestions: ['Pode remover a coluna antiga?'] },
+          finalMessage: decisionMessage,
+        },
+      ],
+    ]
+    for (const [nodeName, stateUpdate] of steps) await onStep({ nodeName, stateUpdate })
+    return { ...buildFinalState(), executionPlan: { ...plan, blockingQuestions: ['Pode remover a coluna antiga?'] }, finalMessage: decisionMessage }
+  })
+
+  await executeTaskUseCase(projects, { taskNotifier, taskExecutionWorkflow, startTaskUseCase, failTaskUseCase }).execute(executeTaskDTO)
+
+  const texts = taskNotifier.notify.mock.calls.map(([notification]) => notification.text)
+  expect(texts.filter((text) => text.includes('Plano montado'))).toHaveLength(1)
+  expect(texts.filter((text) => text.includes('preciso de uma decisão sua'))).toEqual(['[ORB-009] ' + decisionMessage])
+  expect(texts).toHaveLength(2)
+  expect(projects.record).toHaveBeenCalledWith(expect.objectContaining({ stage: 'blocked', blockingQuestionsCount: 1 }))
+  expect(projects.record.mock.calls.flat().filter((step) => (step as { stage?: string }).stage === 'blocked')).toHaveLength(1)
+  expect(projects.record).not.toHaveBeenCalledWith(expect.objectContaining({ stage: 'failed' }))
+  expect(failTaskUseCase.execute).not.toHaveBeenCalled()
+})
+
+it('should not start a queued execution whose task was canceled, and should not retry it (RM-014)', async () => {
+  const projects = { confirmCard: vi.fn().mockRejectedValue(new ExecutionCanceledError('ORB-008')), finishCancellation: vi.fn(), record: vi.fn() }
+  const { taskNotifier, taskExecutionWorkflow, startTaskUseCase, failTaskUseCase } = buildExecuteTaskUseCase(
+    undefined,
+    undefined,
+    projects as unknown as ProjectExecutionService,
+  )
+  const queuedTask = Object.assign(buildTaskOutputDTO(), { status: TaskStatusEnum.QUEUED })
+  const findTask = { execute: vi.fn(async () => queuedTask) }
+  const useCase = new ExecuteTaskUseCase(
+    taskExecutionWorkflow as unknown as TaskExecutionWorkflow,
+    startTaskUseCase as unknown as StartTaskUseCase,
+    { execute: vi.fn() } as unknown as CompleteTaskUseCase,
+    failTaskUseCase as unknown as FailTaskUseCase,
+    taskNotifier,
+    projects as unknown as ProjectExecutionService,
+    undefined,
+    undefined,
+    findTask as unknown as FindTaskByIdUseCase,
+  )
+
+  const output = await useCase.execute(executeTaskDTO)
+
+  expect(startTaskUseCase.execute).not.toHaveBeenCalled()
+  expect(taskExecutionWorkflow.run).not.toHaveBeenCalled()
+  expect(projects.record).not.toHaveBeenCalled()
+  expect(failTaskUseCase.execute).toHaveBeenCalledWith(expect.objectContaining({ failureReason: 'Cancelada pelo proprietário' }))
+  expect(output.finalMessage).toContain('ORB-008 parou')
+})
+
+function executeTaskUseCase(
+  projects: unknown,
+  collaborators: Pick<ReturnType<typeof buildExecuteTaskUseCase>, 'taskNotifier' | 'taskExecutionWorkflow' | 'startTaskUseCase' | 'failTaskUseCase'>,
+): ExecuteTaskUseCase {
+  return new ExecuteTaskUseCase(
+    collaborators.taskExecutionWorkflow as unknown as TaskExecutionWorkflow,
+    collaborators.startTaskUseCase as unknown as StartTaskUseCase,
+    { execute: vi.fn(async () => buildTaskOutputDTO()) } as unknown as CompleteTaskUseCase,
+    collaborators.failTaskUseCase as unknown as FailTaskUseCase,
+    collaborators.taskNotifier,
+    projects as ProjectExecutionService,
+    undefined,
+    undefined,
+    { execute: vi.fn(async () => buildTaskOutputDTO()) } as unknown as FindTaskByIdUseCase,
+  )
+}
 
 it('should pause instead of failing and warn once with the resume time when the model hits the usage limit', async () => {
   const projects = {
@@ -279,6 +423,7 @@ it('should pause instead of failing and warn once with the resume time when the 
     context: vi.fn().mockResolvedValue({ taskCode: 'NOUS-002', trelloCardId: 'card', workspacePath: '/tmp/workspace' }),
     record: vi.fn(async () => true),
     checkTokens: vi.fn(),
+    validateNotCanceled: vi.fn(),
   }
   const { taskNotifier, taskExecutionWorkflow, startTaskUseCase, failTaskUseCase } = buildExecuteTaskUseCase(
     undefined,
@@ -319,6 +464,7 @@ function buildRecoveryScenario(failureLogOverrides: Partial<Record<'countAutomat
     context: vi.fn().mockResolvedValue({ taskCode: 'NOUS-003', trelloCardId: 'card', workspacePath: '/tmp/workspace' }),
     record: vi.fn(async () => true),
     checkTokens: vi.fn(),
+    validateNotCanceled: vi.fn(),
   }
   const { taskNotifier, taskExecutionWorkflow, startTaskUseCase, failTaskUseCase } = buildExecuteTaskUseCase(
     undefined,
@@ -405,4 +551,92 @@ it('should release unfinished steps, reopen the review and grant new review roun
   expect(journal.reopenReview).toHaveBeenCalledWith('task-1')
   expect(taskExecutionWorkflow.run).toHaveBeenCalledWith(expect.objectContaining({ reviewRoundLimit: 6 }), 'task-1', expect.any(Function))
   expect(texts()).toContain('[NOUS-003] Retomando a correção das pendências da revisão. As etapas já concluídas não rodam de novo.')
+})
+
+describe('discussão interna x decisão do dono (RM-026, C32 e H05)', () => {
+  const plan = {
+    track: ExecutionTrackEnum.DEVELOPMENT,
+    summary: 'Criar o índice da busca',
+    steps: [{ title: 'Criar o índice', detail: 'src/a.ts' }],
+    acceptanceCriteria: [],
+    affectedPaths: ['src/a.ts'],
+    blockingQuestions: [],
+  }
+  const verification = { criteria: [], commands: [{ command: 'npm test', result: 'passed', exitCode: 0 }], gaps: [] }
+
+  function buildRealRun(secondPlanAnswer: Record<string, unknown>) {
+    const queue = (outputs: unknown[]) => ({
+      execute: vi.fn(async () => ({ output: outputs.length > 1 ? outputs.shift() : outputs[0], costUsd: 0.1, executionId: 'exec', turns: 1, durationMs: 1 })),
+    })
+    const agents = {
+      supervisor: queue([plan, { ...plan, handoffAnswer: secondPlanAnswer }]),
+      developer: queue([
+        { summary: 'dúvida', changedFiles: [], handoff: { to: 'supervisor', reason: 'duas opções', question: 'B-tree ou GIN?', evidence: ['src/a.ts'] } },
+        { summary: 'índice criado', changedFiles: ['src/a.ts'], verification },
+      ]),
+      reviewer: queue([{ approved: true, issues: [] }]),
+      documentation: queue([{ summary: 'docs', updatedFiles: [] }]),
+      finalizer: queue(['Pronto: índice B-tree criado.']),
+    }
+    const workflow = new RealTaskExecutionWorkflow(
+      agents.supervisor as never,
+      agents.developer as never,
+      agents.reviewer as never,
+      agents.documentation as never,
+      agents.finalizer as never,
+      { execute: vi.fn() } as never,
+    )
+    const projects = {
+      confirmCard: vi.fn().mockResolvedValue('card'),
+      context: vi.fn().mockResolvedValue({ taskCode: 'ORB-010', trelloCardId: 'card', workspacePath: '/tmp/workspace' }),
+      record: vi.fn(async () => true),
+      checkTokens: vi.fn(),
+      validateNotCanceled: vi.fn(),
+    }
+    const collaborators = buildExecuteTaskUseCase(undefined, undefined, projects as unknown as ProjectExecutionService)
+    collaborators.taskExecutionWorkflow.run.mockImplementation((async (...args: Parameters<TaskExecutionWorkflow['run']>) => workflow.run(...args)) as never)
+    const texts = () => collaborators.taskNotifier.notify.mock.calls.map(([notification]) => notification.text)
+    return { execute: () => executeTaskUseCase(projects, collaborators).execute(executeTaskDTO), projects, texts, agents }
+  }
+
+  it('a discussion resolved inside the team makes no WhatsApp noise and records who answered what', async () => {
+    const run = buildRealRun({ outcome: 'decision', answer: 'Use B-tree.', evidence: ['src/a.ts'] })
+
+    await run.execute()
+
+    const texts = run.texts()
+    expect(texts.filter((text) => /B-tree ou GIN|decisão sua/.test(text))).toEqual([])
+    expect(texts.filter((text) => text.includes('Plano montado'))).toHaveLength(1)
+    expect(texts.at(-1)).toContain('Pronto: índice B-tree criado.')
+    expect(run.projects.record).toHaveBeenCalledWith(
+      expect.objectContaining({ stage: 'question', handoff: expect.objectContaining({ question: 'B-tree ou GIN?' }) }),
+    )
+    expect(run.projects.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        stage: 'answer',
+        handoff: expect.objectContaining({ outcome: 'decision', answer: 'Use B-tree.', effect: 'developer_continues' }),
+      }),
+    )
+  })
+
+  it('a decision that depends on the owner produces one clear request with the alternatives and their effect', async () => {
+    const run = buildRealRun({
+      outcome: 'needs_intervention',
+      answer: 'O índice GIN exige migração da tabela de buscas. Faço a migração?',
+      evidence: [],
+      alternatives: [
+        { option: 'Migrar agora', effect: 'buscas por texto ficam rápidas; a tabela fica bloqueada uns minutos' },
+        { option: 'Ficar com B-tree', effect: 'sem migração; busca por texto continua lenta' },
+      ],
+    })
+
+    await run.execute()
+
+    const decisionTexts = run.texts().filter((text) => text.includes('preciso de uma decisão sua'))
+    expect(decisionTexts).toHaveLength(1)
+    expect(decisionTexts[0]).toContain('Opções:')
+    expect(decisionTexts[0]).toContain('Ficar com B-tree: sem migração')
+    expect(run.agents.developer.execute).toHaveBeenCalledTimes(1)
+    expect(run.projects.record.mock.calls.flat().filter((step) => (step as { stage?: string }).stage === 'blocked')).toHaveLength(1)
+  })
 })

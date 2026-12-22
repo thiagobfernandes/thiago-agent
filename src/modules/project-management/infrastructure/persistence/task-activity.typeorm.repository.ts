@@ -40,6 +40,16 @@ export class TaskActivityTypeormRepository
       .execute()
     return result.raw.length > 0
   }
+  async findLatestByTask(taskId: string): Promise<TaskActivityEntity | undefined> {
+    const row = await this.repository
+      .createQueryBuilder('a')
+      .where('a.project_task_id = :taskId', { taskId })
+      .orderBy('a.created_at', 'DESC')
+      .addOrderBy('a.task_version', 'DESC')
+      .getOne()
+    return row?.toModel()
+  }
+
   async findManySince(since: Date, projectIds?: string[]): Promise<TaskActivityEntity[]> {
     if (projectIds?.length === 0) return []
     const query = this.repository.createQueryBuilder('activity').where('activity.created_at >= :since', { since }).orderBy('activity.created_at', 'ASC')

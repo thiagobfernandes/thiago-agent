@@ -1,17 +1,40 @@
+import { buildTaskProgressText } from './task-progress-message.builder.js'
 import { WorkflowJournal, TransientStepError, UncertainStepError } from './workflow-journal.js'
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
 import { Operation } from '../../../../shared/agent-kit/domain/operation-policy.js'
 import { AgentAccountEnum } from '../../../../shared/agent-kit/domain/agent-account.enum.js'
 import { ExecutionTrackEnum } from '../../../agents/index.js'
-import type { DeveloperAgent, DocumentationAgent, FinalizerAgent, LearningPathArchitectAgent, ReviewerAgent, SupervisorAgent } from '../../../agents/index.js'
+import type {
+  DeveloperAgent,
+  DeveloperReportType,
+  DocumentationAgent,
+  FinalizerAgent,
+  LearningPathArchitectAgent,
+  ReviewerAgent,
+  SupervisorAgent,
+} from '../../../agents/index.js'
 import { TaskExecutionOutputDTO } from '../dtos/task-execution-output.dto.js'
+import type { WorkspaceSnapshotPort } from '../../domain/ports/workspace-snapshot.port.js'
 import { TaskExecutionWorkflow } from './task-execution.workflow.js'
+import type { TaskExecutionStateType } from './task-execution.state.js'
+
+const PASSING_VERIFICATION = {
+  criteria: [],
+  commands: [{ command: 'npm test', result: 'passed' as const, exitCode: 0 }],
+  gaps: [],
+}
 
 function buildResult<Output>(output: Output, costUsd: number) {
   return { output, executionId: 'execution-id', sessionId: 'session-id', costUsd, turns: 1, durationMs: 10 }
 }
 
-function buildFakeAgents(blockingQuestions: string[] = [], track = ExecutionTrackEnum.DEVELOPMENT, changedFiles = ['src/a.ts'], journal?: WorkflowJournal) {
+function buildFakeAgents(
+  blockingQuestions: string[] = [],
+  track = ExecutionTrackEnum.DEVELOPMENT,
+  changedFiles = ['src/a.ts'],
+  journal?: WorkflowJournal,
+  workspaceSnapshot?: WorkspaceSnapshotPort,
+) {
   const callOrder: string[] = []
   const fakeAgent = <Output>(name: string, output: Output, costUsd: number) => ({
     execute: vi.fn(async () => {
@@ -20,7 +43,7 @@ function buildFakeAgents(blockingQuestions: string[] = [], track = ExecutionTrac
     }),
   })
   const supervisor = fakeAgent('supervisor', { track, summary: 'plano', steps: [], acceptanceCriteria: [], affectedPaths: [], blockingQuestions }, 0.1)
-  const developer = fakeAgent('developer', { summary: 'feito', changedFiles }, 0.2)
+  const developer = fakeAgent<DeveloperReportType>('developer', { summary: 'feito', changedFiles, verification: PASSING_VERIFICATION }, 0.2)
   const reviewer = fakeAgent('reviewer', { approved: true, issues: [] }, 0.1)
   const documentation = fakeAgent('documentation', { summary: 'docs', updatedFiles: ['README.md'] }, 0.05)
   const finalizer = fakeAgent('finalizer', 'Pronto, alterei src/a.ts.', 0.02)
@@ -37,8 +60,9 @@ function buildFakeAgents(blockingQuestions: string[] = [], track = ExecutionTrac
     finalizer as unknown as FinalizerAgent,
     learningPathArchitect as unknown as LearningPathArchitectAgent,
     journal,
+    workspaceSnapshot,
   )
-  return { workflow, callOrder, supervisor, developer, reviewer, learningPathArchitect }
+  return { workflow, callOrder, supervisor, developer, reviewer, documentation, finalizer, learningPathArchitect }
 }
 
 const workflowInput = {
@@ -62,6 +86,53 @@ describe('TaskExecutionWorkflow', () => {
     expect(callOrder).toEqual(['supervisor', 'developer', 'reviewer', 'documentation', 'finalizer'])
     expect(finalState.finalMessage).toBe('Pronto, alterei src/a.ts.')
     expect(finalState.totalCostUsd).toBeCloseTo(0.47)
+  })
+
+  it('hands the Supervisor readings to the Developer marking what changed since the plan (RM-022)', async () => {
+    const fingerprint = vi
+      .fn()
+      .mockResolvedValueOnce({ 'src/a.ts': 'hash-a', 'src/b.ts': 'hash-b' })
+      .mockResolvedValueOnce({ 'src/a.ts': 'hash-a', 'src/b.ts': 'hash-b2' })
+    const { workflow, supervisor, developer } = buildFakeAgents(undefined, undefined, undefined, undefined, { fingerprint })
+    const readings = [
+      { path: 'src/a.ts', lines: '10-20', finding: 'getHealth devolve 200' },
+      { path: 'src/b.ts', finding: 'rota registrada no módulo' },
+      { path: 'src/novo.ts', finding: 'ainda não existe' },
+    ]
+    supervisor.execute.mockResolvedValueOnce(
+      buildResult(
+        { track: ExecutionTrackEnum.DEVELOPMENT, summary: 'plano', steps: [], acceptanceCriteria: [], affectedPaths: [], blockingQuestions: [], readings },
+        0.1,
+      ),
+    )
+
+    await workflow.run(workflowInput, 'thread-task')
+
+    expect(fingerprint).toHaveBeenNthCalledWith(1, '/tmp/workspace', ['src/a.ts', 'src/b.ts', 'src/novo.ts'])
+    expect(developer.execute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        supervisorReadings: [
+          { ...readings[0], changedSincePlan: false },
+          { ...readings[1], changedSincePlan: true },
+          { ...readings[2], changedSincePlan: undefined },
+        ],
+      }),
+      expect.anything(),
+    )
+  })
+
+  it('passes the technical decision proposals of the documentation to the finalizer as a question, without registering anything', async () => {
+    const { workflow, documentation, finalizer } = buildFakeAgents()
+    documentation.execute.mockResolvedValueOnce(
+      buildResult({ summary: 'docs', updatedFiles: ['README.md'], decisionProposals: ['Trocar o cliente HTTP por fetch nativo'] }, 0.05),
+    )
+
+    await workflow.run(workflowInput, 'thread-task')
+
+    expect(finalizer.execute).toHaveBeenCalledWith(
+      expect.objectContaining({ documentationSummary: 'docs\nDecisões técnicas para você decidir se registra:\n- Trocar o cliente HTTP por fetch nativo' }),
+      expect.anything(),
+    )
   })
 })
 
@@ -87,12 +158,25 @@ describe('TaskExecutionWorkflow questions and progress', () => {
     expect(TaskExecutionOutputDTO.fromState(state).reviewApproved).toBe(false)
   })
 
-  it('breaks repeated question loops', async () => {
-    const { workflow, developer } = buildFakeAgents()
-    const report = { summary: 'dúvida', changedFiles: [], technicalQuestion: 'Qual índice usar?' }
-    developer.execute.mockResolvedValue(buildResult(report, 0.1))
-    await expect(workflow.run(workflowInput, 'loop')).rejects.toThrow('Dúvida técnica persistiu')
-    expect(developer.execute).toHaveBeenCalledTimes(2)
+  it('should answer two technical questions inside the team and turn the third into one owner decision (C32)', async () => {
+    const { workflow, developer, callOrder } = buildFakeAgents()
+    const questions = ['Qual índice usar?', 'E o nome da migração?', 'Pode remover a coluna antiga?']
+    for (const technicalQuestion of questions)
+      developer.execute.mockResolvedValueOnce(buildResult({ summary: 'dúvida', changedFiles: [], technicalQuestion }, 0.1) as never)
+    const progressTexts: string[] = []
+
+    const finalState = await workflow.run(workflowInput, 'loop', (workflowStep) => {
+      const progressText = buildTaskProgressText(workflowStep)
+      if (progressText) progressTexts.push(progressText)
+    })
+
+    expect(callOrder).toEqual(['supervisor', 'supervisor', 'supervisor'])
+    expect(developer.execute).toHaveBeenCalledTimes(3)
+    expect(finalState.executionPlan?.blockingQuestions).toEqual(['Pode remover a coluna antiga?'])
+    expect(finalState.finalMessage).toBe('Parei no meio da execução porque preciso de uma decisão sua:\n- Pode remover a coluna antiga?')
+    expect(finalState.technicalHandoffs.at(-1)).toMatchObject({ status: 'rejected', rejection: 'hop_limit', remainingHops: 0 })
+    expect(TaskExecutionOutputDTO.fromState(finalState).awaitingAnswers).toBe(true)
+    expect(progressTexts.filter((progressText) => progressText.includes('Plano montado'))).toHaveLength(1)
   })
 
   it('should stop after the supervisor and ask the requester when the plan has blocking questions', async () => {
@@ -311,4 +395,349 @@ it('refuses a file change during an audit even if fetch was approved', async () 
       () => workflow.run(workflowInput, 'thread', vi.fn()),
     ),
   ).rejects.toThrow('fora do escopo')
+})
+
+describe('TaskExecutionWorkflow technical handoffs (RM-024)', () => {
+  const handoffRequest = { to: 'supervisor', reason: 'duas opções de índice', question: 'B-tree ou GIN?', evidence: ['src/a.ts:10-20'] }
+  const planWithPaths = {
+    track: ExecutionTrackEnum.DEVELOPMENT,
+    summary: 'plano',
+    steps: [],
+    acceptanceCriteria: [],
+    affectedPaths: ['src/a.ts'],
+    blockingQuestions: [],
+  }
+
+  function planOnce(supervisor: ReturnType<typeof buildFakeAgents>['supervisor'], callOrder: string[], plan: Record<string, unknown>) {
+    supervisor.execute.mockImplementationOnce(async () => {
+      callOrder.push('supervisor')
+      return buildResult(plan, 0.1) as never
+    })
+  }
+
+  function askOnce(developer: ReturnType<typeof buildFakeAgents>['developer'], callOrder: string[], report: Record<string, unknown>) {
+    developer.execute.mockImplementationOnce(async () => {
+      callOrder.push('developer')
+      return buildResult(report, 0.1) as never
+    })
+  }
+
+  it('should make one real consultation to the supervisor even with both formats, and hand back a typed decision', async () => {
+    const { workflow, developer, supervisor, callOrder } = buildFakeAgents()
+    planOnce(supervisor, callOrder, planWithPaths)
+    planOnce(supervisor, callOrder, { ...planWithPaths, handoffAnswer: { outcome: 'decision', answer: 'Use B-tree.', evidence: ['src/a.ts:12'] } })
+    askOnce(developer, callOrder, { summary: 'dúvida', changedFiles: [], technicalQuestion: 'Qual índice?', handoff: handoffRequest })
+
+    const finalState = await workflow.run(workflowInput, 'handoff')
+
+    expect(callOrder.slice(0, 4)).toEqual(['supervisor', 'developer', 'supervisor', 'developer'])
+    expect(supervisor.execute).toHaveBeenCalledTimes(2)
+    const [supervisorInput, supervisorContext] = supervisor.execute.mock.calls[1] as unknown as [{ request: string }, unknown]
+    expect(supervisorInput.request).toContain('Pergunta: B-tree ou GIN?')
+    expect(supervisorInput.request).not.toContain('Qual índice?')
+    expect(supervisorContext).toEqual({ taskId: 'task-1', workspacePath: '/tmp/workspace' })
+    expect(developer.execute).toHaveBeenLastCalledWith(
+      expect.objectContaining({ supervisorAnswer: { question: 'B-tree ou GIN?', outcome: 'decision', answer: 'Use B-tree.', evidence: ['src/a.ts:12'] } }),
+      expect.anything(),
+    )
+    expect(finalState.technicalHandoffs).toEqual([
+      expect.objectContaining({
+        from: 'developer',
+        to: 'supervisor',
+        stage: 'developer:0',
+        planVersion: 1,
+        executionId: 'execution-id',
+        status: 'answered',
+        effect: 'developer_continues',
+        answer: expect.objectContaining({ outcome: 'decision', planVersion: 2 }),
+      }),
+    ])
+    expect(finalState.pendingHandoffId).toBeUndefined()
+  })
+
+  it.each([
+    ['forbidden destination', { ...handoffRequest, to: 'reviewer' }, 'forbidden_route'],
+    ['evidence outside the scope', { ...handoffRequest, evidence: ['../outro/a.ts'] }, 'evidence_out_of_scope'],
+  ])('should refuse a transfer with %s without consulting anyone', async (_case, handoff, rejection) => {
+    const { workflow, developer, supervisor, reviewer, callOrder } = buildFakeAgents()
+    planOnce(supervisor, callOrder, planWithPaths)
+    askOnce(developer, callOrder, { summary: 'dúvida', changedFiles: [], handoff })
+
+    const finalState = await workflow.run(workflowInput, 'refused')
+
+    expect(callOrder).toEqual(['supervisor', 'developer'])
+    expect(reviewer.execute).not.toHaveBeenCalled()
+    expect(finalState.technicalHandoffs).toEqual([expect.objectContaining({ status: 'rejected', rejection, effect: 'blocked_for_owner' })])
+    expect(TaskExecutionOutputDTO.fromState(finalState).awaitingAnswers).toBe(true)
+  })
+
+  it('should stop for the owner when the supervisor answers that the decision needs intervention', async () => {
+    const { workflow, developer, supervisor, callOrder } = buildFakeAgents()
+    planOnce(supervisor, callOrder, planWithPaths)
+    planOnce(supervisor, callOrder, {
+      ...planWithPaths,
+      handoffAnswer: { outcome: 'needs_intervention', answer: 'Precisa migrar a tabela: autoriza?', evidence: [] },
+    })
+    askOnce(developer, callOrder, { summary: 'dúvida', changedFiles: [], handoff: handoffRequest })
+
+    const finalState = await workflow.run(workflowInput, 'intervention')
+
+    expect(callOrder).toEqual(['supervisor', 'developer', 'supervisor'])
+    expect(finalState.finalMessage).toBe('Parei no meio da execução porque preciso de uma decisão sua:\n- Precisa migrar a tabela: autoriza?')
+    expect(finalState.technicalHandoffs[0]).toMatchObject({ status: 'answered', effect: 'blocked_for_owner' })
+  })
+
+  it('should let the reviewer ask the developer inside the normal review verdict', async () => {
+    const { workflow, developer, reviewer } = buildFakeAgents()
+    const clarification = { to: 'developer', reason: 'entender o cache', question: 'Por que o TTL é 0?', evidence: ['src/a.ts'] }
+    reviewer.execute.mockResolvedValueOnce(buildResult({ approved: false, issues: [{ file: 'src/a.ts', detail: 'TTL 0' }], clarification }, 0.1) as never)
+    developer.execute.mockResolvedValueOnce(buildResult({ summary: 'feito', changedFiles: ['src/a.ts'], verification: PASSING_VERIFICATION }, 0.2) as never)
+    developer.execute.mockResolvedValueOnce(
+      buildResult(
+        {
+          summary: 'explicado',
+          changedFiles: ['src/a.ts'],
+          verification: PASSING_VERIFICATION,
+          handoffAnswer: { outcome: 'decision', answer: 'TTL 0 desliga o cache no teste.', evidence: ['src/a.ts:4'] },
+        },
+        0.2,
+      ) as never,
+    )
+
+    const finalState = await workflow.run(workflowInput, 'clarification')
+
+    expect(developer.execute).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ reviewerQuestion: expect.objectContaining({ question: 'Por que o TTL é 0?' }) }),
+      expect.anything(),
+    )
+    expect(reviewer.execute).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ clarificationAnswer: expect.objectContaining({ answer: 'TTL 0 desliga o cache no teste.' }) }),
+      expect.anything(),
+    )
+    expect(finalState.reviewVerdict?.approved).toBe(true)
+    expect(finalState.technicalHandoffs).toEqual([expect.objectContaining({ from: 'reviewer', status: 'answered', effect: 'reviewer_rechecks' })])
+  })
+
+  it('should discard a reviewer clarification to a forbidden destination and keep the verdict', async () => {
+    const { workflow, developer, reviewer } = buildFakeAgents()
+    const clarification = { to: 'supervisor', reason: 'x', question: 'Pode ampliar o escopo?', evidence: [] }
+    reviewer.execute.mockResolvedValueOnce(buildResult({ approved: false, issues: [{ file: 'src/a.ts', detail: 'corrigir' }], clarification }, 0.1) as never)
+
+    const finalState = await workflow.run(workflowInput, 'discarded')
+
+    expect(developer.execute).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ reviewIssues: [{ file: 'src/a.ts', detail: 'corrigir' }], reviewerQuestion: undefined }),
+      expect.anything(),
+    )
+    expect(finalState.technicalHandoffs).toEqual([expect.objectContaining({ status: 'rejected', rejection: 'forbidden_route', effect: 'discarded' })])
+  })
+})
+
+describe('TaskExecutionWorkflow handoff limits and resumption (RM-025)', () => {
+  const developmentPolicy = {
+    slug: 'nous',
+    professional: false,
+    confidential: false,
+    operation: Operation.Development,
+    complexity: 'high' as const,
+    approved: true,
+    repositories: [],
+  }
+  const plan = {
+    track: ExecutionTrackEnum.DEVELOPMENT,
+    summary: 'plano',
+    steps: [],
+    acceptanceCriteria: [],
+    affectedPaths: ['src/a.ts'],
+    blockingQuestions: [],
+  }
+  const question = (text: string) => ({
+    summary: 'dúvida',
+    changedFiles: [],
+    handoff: { to: 'supervisor', reason: 'r', question: text, evidence: ['src/a.ts'] },
+  })
+  const done = { summary: 'feito', changedFiles: ['src/a.ts'], verification: PASSING_VERIFICATION }
+
+  function scripted(journal?: WorkflowJournal) {
+    const agents = buildFakeAgents([], ExecutionTrackEnum.DEVELOPMENT, ['src/a.ts'], journal)
+    agents.supervisor.execute.mockImplementation(async () => {
+      agents.callOrder.push('supervisor')
+      return buildResult({ ...plan, handoffAnswer: { outcome: 'decision', answer: 'Use B-tree.', evidence: [] } }, 0.1) as never
+    })
+    const developerOutputs: Record<string, unknown>[] = []
+    agents.developer.execute.mockImplementation(async () => {
+      agents.callOrder.push('developer')
+      return buildResult(developerOutputs.shift() ?? done, 0.2) as never
+    })
+    return { ...agents, developerOutputs }
+  }
+
+  const runDurable = (workflow: TaskExecutionWorkflow, onStep: (step: { nodeName: string; stateUpdate: Partial<TaskExecutionStateType> }) => void = () => {}) =>
+    CorrelationContext.run({ policy: developmentPolicy }, () => workflow.run(workflowInput, 'thread', onStep))
+
+  it('H01 should not consult again when the same question comes back in the same stage', async () => {
+    const agents = scripted()
+    agents.developerOutputs.push(question('B-tree ou GIN?'), question('b-tree  ou GIN?'))
+
+    const finalState = await agents.workflow.run(workflowInput, 'h01')
+
+    expect(agents.callOrder).toEqual(['supervisor', 'developer', 'supervisor', 'developer'])
+    expect(finalState.technicalHandoffs).toEqual([expect.objectContaining({ status: 'answered', answer: expect.objectContaining({ answer: 'Use B-tree.' }) })])
+    expect(finalState.finalMessage).toContain('A dúvida voltou depois de tratada: B-tree ou GIN?. Resposta já dada: Use B-tree.')
+    expect(TaskExecutionOutputDTO.fromState(finalState).awaitingAnswers).toBe(true)
+  })
+
+  it('H02 should give each review round its own hop budget (the third forward in one stage is refused in C32)', async () => {
+    const agents = scripted()
+    agents.reviewer.execute.mockResolvedValueOnce(buildResult({ approved: false, issues: [{ file: 'src/a.ts', detail: 'ajustar' }] }, 0.1) as never)
+    agents.developerOutputs.push(done, question('Na rodada 1, qual nome?'))
+
+    const finalState = await agents.workflow.run(workflowInput, 'h02-reset')
+
+    expect(finalState.technicalHandoffs).toEqual([expect.objectContaining({ stage: 'developer:1', status: 'answered', remainingHops: 2 })])
+    expect(finalState.reviewVerdict?.approved).toBe(true)
+  })
+
+  it('H03 should resume after the answer was persisted without consulting again, keeping the hop count', async () => {
+    const journal = journalFixture()
+    const first = scripted(journal)
+    first.developerOutputs.push(question('B-tree ou GIN?'))
+    let supervisorSteps = 0
+    await expect(
+      runDurable(first.workflow, ({ nodeName }) => {
+        if (nodeName === 'supervisor' && ++supervisorSteps === 2) throw Error('processo caiu')
+      }),
+    ).rejects.toThrow('processo caiu')
+    expect(first.callOrder).toEqual(['supervisor', 'developer', 'supervisor'])
+
+    const resumed = scripted(journal)
+    const finalState = await runDurable(resumed.workflow)
+
+    expect(resumed.supervisor.execute).not.toHaveBeenCalled()
+    expect(resumed.callOrder[0]).toBe('developer')
+    expect(resumed.developer.execute).toHaveBeenCalledWith(
+      expect.objectContaining({ supervisorAnswer: expect.objectContaining({ answer: 'Use B-tree.' }) }),
+      expect.anything(),
+    )
+    expect(finalState.technicalHandoffs).toEqual([expect.objectContaining({ status: 'answered', remainingHops: 2 })])
+  })
+
+  it('H03 should consult once more when the process failed before the answer existed', async () => {
+    const journal = journalFixture()
+    const first = scripted(journal)
+    first.developerOutputs.push(question('B-tree ou GIN?'))
+    first.supervisor.execute.mockImplementationOnce(async () => buildResult(plan, 0.1) as never)
+    first.supervisor.execute.mockImplementationOnce(async () => {
+      throw Error('supervisor caiu antes de responder')
+    })
+    await expect(runDurable(first.workflow)).rejects.toThrow('supervisor caiu')
+
+    const resumed = scripted(journal)
+    const finalState = await runDurable(resumed.workflow)
+
+    expect(resumed.supervisor.execute).toHaveBeenCalledTimes(1)
+    expect(finalState.technicalHandoffs).toEqual([expect.objectContaining({ status: 'answered' })])
+  })
+
+  it('H04 should suspend when the answer reaches outside the approved paths, before the developer acts on it', async () => {
+    const agents = scripted()
+    agents.developerOutputs.push(question('Onde fica a migração?'))
+    agents.supervisor.execute.mockImplementationOnce(async () => buildResult(plan, 0.1) as never)
+    agents.supervisor.execute.mockImplementationOnce(async () => {
+      agents.callOrder.push('supervisor')
+      const widerPlan = { ...plan, affectedPaths: ['src/a.ts', '../outro-repo/migrations/001.sql'] }
+      return buildResult({ ...widerPlan, handoffAnswer: { outcome: 'decision', answer: 'Crie a migração no outro repositório.', evidence: [] } }, 0.1) as never
+    })
+
+    const finalState = await agents.workflow.run(workflowInput, 'h04')
+
+    expect(agents.developer.execute).toHaveBeenCalledTimes(1)
+    expect(finalState.finalMessage).toContain('sai do escopo aprovado (../outro-repo/migrations/001.sql)')
+    expect(finalState.technicalHandoffs[0]).toMatchObject({ effect: 'blocked_for_owner', answer: expect.objectContaining({ outcome: 'needs_intervention' }) })
+  })
+
+  it('should not start the next hop when the shared budget check fails after the question', async () => {
+    const agents = scripted(journalFixture())
+    agents.developerOutputs.push(question('B-tree ou GIN?'))
+
+    await expect(
+      runDurable(agents.workflow, ({ nodeName, stateUpdate }) => {
+        if (nodeName === 'developer' && stateUpdate.developerReport?.technicalQuestion) throw Error('Orçamento da tarefa esgotado')
+      }),
+    ).rejects.toThrow('Orçamento da tarefa esgotado')
+    expect(agents.callOrder).toEqual(['supervisor', 'developer'])
+  })
+
+  it("should keep the developer's context and policy after a supervisor recommendation", async () => {
+    const agents = scripted()
+    agents.developerOutputs.push(question('Posso dar push direto?'))
+    const policies: unknown[] = []
+    agents.developer.execute.mockImplementation(async () => {
+      policies.push(CorrelationContext.get().policy)
+      return buildResult(policies.length === 1 ? question('Posso dar push direto?') : done, 0.2) as never
+    })
+
+    await runDurable(agents.workflow)
+
+    expect(policies).toEqual([developmentPolicy, developmentPolicy])
+    expect(agents.developer.execute.mock.calls.map((call) => (call as unknown[])[1])).toEqual([
+      { taskId: 'task-1', workspacePath: '/tmp/workspace' },
+      { taskId: 'task-1', workspacePath: '/tmp/workspace' },
+    ])
+  })
+
+  it('should record the cost of each answered question', async () => {
+    const agents = scripted()
+    agents.developerOutputs.push(question('B-tree ou GIN?'))
+    const finalState = await agents.workflow.run(workflowInput, 'cost')
+    expect(finalState.technicalHandoffs[0].answer).toMatchObject({ costUsd: 0.1, executionId: 'execution-id' })
+  })
+
+  it('saída da fase 6 (percurso 3): pergunta, resposta gravada, queda, retomada, revisão e conclusão com registro e contagem de chamadas', async () => {
+    const store = new Map<string, unknown>()
+    const journal = journalFixture(store)
+    const first = scripted(journal)
+    first.developerOutputs.push(question('B-tree ou GIN?'))
+    let supervisorSteps = 0
+    await expect(
+      runDurable(first.workflow, ({ nodeName }) => {
+        if (nodeName === 'supervisor' && ++supervisorSteps === 2) throw Error('processo caiu depois de gravar a resposta')
+      }),
+    ).rejects.toThrow('processo caiu')
+    expect(first.callOrder).toEqual(['supervisor', 'developer', 'supervisor'])
+
+    const resumed = scripted(journal)
+    resumed.reviewer.execute.mockImplementationOnce(async () => {
+      resumed.callOrder.push('reviewer')
+      return buildResult({ approved: false, issues: [{ file: 'src/a.ts', detail: 'faltou o teste do índice' }] }, 0.1) as never
+    })
+    const finalState = await runDurable(resumed.workflow)
+
+    expect(resumed.supervisor.execute).not.toHaveBeenCalled()
+    expect(resumed.developer.execute).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ supervisorAnswer: expect.objectContaining({ answer: 'Use B-tree.' }) }),
+      expect.anything(),
+    )
+    expect(resumed.callOrder).toEqual(['developer', 'reviewer', 'developer', 'reviewer', 'documentation', 'finalizer'])
+    expect(finalState.technicalHandoffs).toEqual([
+      expect.objectContaining({
+        from: 'developer',
+        to: 'supervisor',
+        question: 'B-tree ou GIN?',
+        status: 'answered',
+        effect: 'developer_continues',
+        answer: expect.objectContaining({ outcome: 'decision', answer: 'Use B-tree.', costUsd: 0.1 }),
+      }),
+    ])
+    expect(finalState.reviewRounds).toBe(2)
+    expect(finalState.reviewVerdict?.approved).toBe(true)
+    expect(finalState.developerReport?.changedFiles).toEqual(['src/a.ts'])
+    expect(finalState.finalMessage).toContain('Pronto')
+    expect([...store.values()].every((entry) => entry !== null)).toBe(true)
+    expect(first.callOrder.length + resumed.callOrder.length).toBe(9)
+  })
 })

@@ -20,17 +20,7 @@ describe('buildTaskProgressText', () => {
 
   it('should send the plan in sections with numbered steps when the supervisor finishes without questions', () => {
     expect(buildPlanText(['Criar a rota', 'Testar a resposta'])).toBe(
-      [
-        '📋 *Plano montado*',
-        '',
-        'criar GET /health',
-        '',
-        '*O que vou fazer:*',
-        '1. Criar a rota',
-        '2. Testar a resposta',
-        '',
-        'Já estou começando e te aviso a cada etapa.',
-      ].join('\n'),
+      ['📋 *Plano montado*', '', 'criar GET /health', '', '*O que vou fazer:*', '1. Criar a rota', '2. Testar a resposta'].join('\n'),
     )
   })
 

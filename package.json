@@ -10,6 +10,8 @@
     "projects:smoke": "node scripts/projects-smoke.mjs",
     "db:inspect": "node dist/modules/project-management/infrastructure/nous.cli.js db:inspect",
     "db:migrate": "node dist/modules/project-management/infrastructure/nous.cli.js db:migrate",
+    "costs:report": "node dist/modules/project-management/infrastructure/reports/demand-cost-report.cli.js",
+    "agents:check-max-turns": "node scripts/sdk-max-turns-check.mjs",
     "projects:import": "node dist/modules/project-management/infrastructure/nous.cli.js projects:import",
     "trello:webhooks": "node dist/modules/project-management/infrastructure/nous.cli.js trello:webhooks",
     "trello:operacoes": "node scripts/nous-operacoes-trello.mjs",
@@ -35,7 +37,9 @@
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
     "library:sync": "node scripts/sync-library.mjs",
     "skills:check": "node scripts/check-skills.mjs",
-    "agents:eval": "vitest run --config ./vitest.config.eval.ts"
+    "agents:eval": "vitest run --config ./vitest.config.eval.ts",
+    "agents:eval:james": "EVAL_JAMES=1 vitest run --config ./vitest.config.eval.ts evals/james-intent.eval.ts",
+    "agents:eval:debate": "EVAL_DEBATE=1 vitest run --config ./vitest.config.eval.ts evals/technical-debate.eval.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.341",
