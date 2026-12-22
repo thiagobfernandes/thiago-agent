@@ -29,6 +29,15 @@ describe('DeveloperAgent task routing', () => {
     })
   })
 
+  it('validates as QA: runs commands and writes only the report and test files', async () => {
+    const definition = await definitionFor(ExecutionTrackEnum.VALIDATION)
+    expect(definition.allowedTools).toEqual(expect.arrayContaining(['Bash', 'Read', 'Write(./docs/validacao/**)', 'Write(./storage/validation/**)']))
+    expect(definition.allowedTools).not.toContain('Write')
+    expect(definition.skills).toEqual(['verification-before-completion', 'systematic-debugging'])
+    expect(definition.systemPrompt).toContain('docs/validacao/')
+    expect(definition.outputSchema?.parse({ summary: 'ok', changedFiles: [], messages: [], attachments: [] })).toEqual({ summary: 'ok', changedFiles: [] })
+  })
+
   it('prepares a text delivery without any tools and keeps coding on the primary model', async () => {
     const delivery = await definitionFor(ExecutionTrackEnum.TEXT_DELIVERY)
     expect(delivery).toMatchObject({ economyModel: true, allowedTools: [], mcpServers: [], skills: [] })

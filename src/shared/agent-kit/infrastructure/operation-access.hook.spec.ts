@@ -29,6 +29,14 @@ describe('findOperationDenial', () => {
     expect(findOperationDenial(Operation.Documentation, 'Bash', { command: 'ls' })).toBeDefined()
   })
 
+  it('should let a validation run commands but write only in the report and test folders', () => {
+    expect(findOperationDenial(Operation.Validation, 'Bash', { command: 'ffmpeg -i a.wav a.ogg' })).toBeUndefined()
+    expect(findOperationDenial(Operation.Validation, 'Write', { file_path: '/ws/nous/docs/validacao/nous-013.md' })).toBeUndefined()
+    expect(findOperationDenial(Operation.Validation, 'Write', { file_path: 'storage/validation/a.ogg' })).toBeUndefined()
+    expect(findOperationDenial(Operation.Validation, 'Edit', { file_path: 'src/a.ts' })).toBeDefined()
+    expect(findOperationDenial(Operation.Validation, 'Write', { file_path: 'docs/validacao/../../src/a.ts' })).toBeDefined()
+  })
+
   it('should leave approved development and work outside a project to the other hooks', () => {
     expect(findOperationDenial(Operation.Development, 'Write', { file_path: 'src/a.ts' })).toBeUndefined()
     expect(findOperationDenial(undefined, 'Write', { file_path: 'src/a.ts' })).toBeUndefined()

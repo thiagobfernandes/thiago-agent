@@ -1,8 +1,8 @@
 import { TBFERNANDES_PROGRESS_TOOLS, TBFERNANDES_TOOLS } from '../../domain/agent-mcp-server.js'
 import { AgentRoleEnum as Role } from '../../domain/agent-role.enum.js'
 import type { AgentDefinitionType } from '../../domain/agent-definition.type.js'
-import { AgentToolNameEnum as Tool, WORKSPACE_READ_TOOLS } from '../../domain/agent-tool.js'
-import { policies, Operation } from '../../domain/operation-policy.js'
+import { AgentToolNameEnum as Tool, WORKSPACE_READ_TOOLS, type AgentToolRuleType } from '../../domain/agent-tool.js'
+import { policies, Operation, VALIDATION_WRITE_DIRS } from '../../domain/operation-policy.js'
 import type { CorrelationContextType } from '../../../observability/context/correlation-context.js'
 
 // Acesso total (AGENT_FULL_ACCESS, decisão do dono em 22/12/2026): numa tarefa de projeto aprovada, o Developer e a
@@ -10,6 +10,8 @@ import type { CorrelationContextType } from '../../../observability/context/corr
 // continuam conferidos antes; os hooks de comando destrutivo e de arquivo de segredo continuam valendo no runtime.
 const FULL_ACCESS_TOOLS = [Tool.READ, Tool.GLOB, Tool.GREP, Tool.EDIT, Tool.WRITE, Tool.BASH, Tool.WEB_SEARCH, Tool.WEB_FETCH] as const
 const FULL_ACCESS_ROLES: readonly Role[] = [Role.DEVELOPER, Role.DOCUMENTATION]
+
+const VALIDATION_WRITE_TOOLS = VALIDATION_WRITE_DIRS.flatMap((dir): AgentToolRuleType[] => [`${Tool.WRITE}(./${dir}/**)`, `${Tool.EDIT}(./${dir}/**)`])
 
 export function applyPolicy<T>(definition: AgentDefinitionType<T>, scope: CorrelationContextType, taskId?: string, fullAccess = false): AgentDefinitionType<T> {
   const { role, allowedTools } = definition
@@ -46,6 +48,8 @@ export function applyPolicy<T>(definition: AgentDefinitionType<T>, scope: Correl
   if (rules.access === 'public') return { ...scoped, allowedTools: role === Role.DEVELOPER ? [Tool.WEB_SEARCH, Tool.WEB_FETCH] : [], mcpServers: [] }
   if (rules.access === 'read' || role === Role.SUPERVISOR || role === Role.REVIEWER)
     return { ...scoped, allowedTools: WORKSPACE_READ_TOOLS, mcpServers: policy.operation === Operation.Audit ? [] : scoped.mcpServers }
+  if (rules.access === 'test' && role === Role.DEVELOPER)
+    return { ...scoped, allowedTools: [...WORKSPACE_READ_TOOLS, ...VALIDATION_WRITE_TOOLS, Tool.BASH], skills: definition.skills }
   if (rules.access === 'docs' || role === Role.DOCUMENTATION)
     return { ...scoped, allowedTools: [...WORKSPACE_READ_TOOLS, 'Edit(./**/*.md)', 'Write(./**/*.md)'] }
   if (role !== Role.DEVELOPER) throw Error('Papel sem permissão operacional')
