@@ -442,3 +442,30 @@ Isso resolve C29 mesmo quando o modelo erra a leitura. O cenário que prova isso
 - `project-management.spec.ts`: cancelamento cooperativo e retomada recusada enquanto para.
 - Os cenários de queda (C10, C21, C23) continuam passando.
 - Não validado: um worker BullMQ real com Postgres. A concorrência é provada com o lock simulado do harness, que imita o `SELECT … FOR UPDATE`.
+
+## RM-015
+
+### Eventos por classe
+
+| Classe | Exemplo | Vai ao WhatsApp? |
+|---|---|---|
+| Interno | dúvida técnica Developer → Supervisor e a resposta | Não. O Slack/registro de agentes recebe o texto fixo "Preciso de uma decisão técnica" / "Decisão técnica enviada" |
+| Progresso material | plano inicial, arquivos alterados, revisão | Sim, um aviso por etapa nova (os retomados do diário não repetem) |
+| Decisão necessária | perguntas bloqueantes, terceira dúvida técnica | Sim, uma mensagem com a pergunta |
+| Impedimento | bloqueio por falha | Sim (`buildAwaitingOwnerText`, RM-002) |
+| Resultado | mensagem final | Sim, uma vez (dedupe da outbox da conversa, C21) |
+
+### Decisões (para revisão)
+
+- **Limite de 2 dúvidas técnicas** (`MAX_TECHNICAL_QUESTION_ROUNDS`). Antes era 1, e a segunda dúvida derrubava a tarefa com "Dúvida técnica persistiu". Agora a terceira vira decisão do dono: o workflow termina com `blockingQuestions` e o registro do projeto passa a bloqueada, com a pergunta. Cada rodada custa uma chamada ao Supervisor (`AGENT_SUPPORT_MODEL`).
+- **A pergunta do Developer vai como ele a escreveu.** Pode ser técnica demais para o dono, mas reescrever custaria uma chamada ao modelo por evento, o que o item 4 proíbe. Se o texto não servir, o dono responde ou cancela.
+- **Rótulos:** o relatório só mostra o agente responsável quando a consulta filtra por agente ("o que o developer está fazendo"). `describeTask`, que vai como pedido ao agente, continua com prioridade e agente: não é texto ao dono.
+- **"Já estou começando e te aviso a cada etapa" saiu** do aviso de plano. Só anunciava intenção, e cada etapa já gera o próprio aviso.
+
+### Provas
+
+- `task-execution.workflow.spec.ts`: três dúvidas dão três chamadas ao Developer, a decisão do dono e um único "Plano montado", com o construtor real de avisos.
+- `execute-task.use-case.spec.ts` (C32): dois avisos ao todo (plano e decisão), um registro bloqueado, sem falha.
+- `task-status-label.builder.spec.ts`.
+- C03 com conteúdo proibido.
+- Não validado: o texto real que o modelo escreve nas dúvidas.

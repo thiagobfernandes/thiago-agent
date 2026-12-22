@@ -315,6 +315,55 @@ it('should stop before the next step when the owner canceled during the executio
   expect(texts.at(-1)).toContain('nada foi desfeito')
 })
 
+it('C32 two internal technical questions and then a decision that depends on the owner: no new plan notice, one clear block notice (RM-015)', async () => {
+  const projects = {
+    confirmCard: vi.fn().mockResolvedValue('card'),
+    context: vi.fn().mockResolvedValue({ taskCode: 'ORB-009', trelloCardId: 'card', workspacePath: '/tmp/workspace' }),
+    record: vi.fn(async () => true),
+    checkTokens: vi.fn(),
+    validateNotCanceled: vi.fn(),
+  }
+  const { taskNotifier, taskExecutionWorkflow, startTaskUseCase, failTaskUseCase } = buildExecuteTaskUseCase(
+    undefined,
+    undefined,
+    projects as unknown as ProjectExecutionService,
+  )
+  const decisionMessage = 'Parei no meio da execução porque preciso de uma decisão sua:\n- Pode remover a coluna antiga?'
+  taskExecutionWorkflow.run.mockImplementation(async (...args: unknown[]) => {
+    const onStep = args[2] as (step: { nodeName: string; stateUpdate: Partial<TaskExecutionStateType> }) => Promise<void>
+    const plan = buildFinalState().executionPlan!
+    const question = (technicalQuestion: string) => ({ summary: 'dúvida', changedFiles: [], technicalQuestion })
+    const steps: [string, Partial<TaskExecutionStateType>][] = [
+      ['supervisor', { executionPlan: plan, questionRounds: 0 }],
+      ['developer', { developerReport: question('Qual índice usar?') }],
+      ['supervisor', { executionPlan: plan, questionRounds: 1 }],
+      ['developer', { developerReport: question('E o nome da migração?') }],
+      ['supervisor', { executionPlan: plan, questionRounds: 2 }],
+      [
+        'developer',
+        {
+          developerReport: question('Pode remover a coluna antiga?'),
+          executionPlan: { ...plan, blockingQuestions: ['Pode remover a coluna antiga?'] },
+          finalMessage: decisionMessage,
+        },
+      ],
+    ]
+    for (const [nodeName, stateUpdate] of steps) await onStep({ nodeName, stateUpdate })
+    return { ...buildFinalState(), executionPlan: { ...plan, blockingQuestions: ['Pode remover a coluna antiga?'] }, finalMessage: decisionMessage }
+  })
+
+  await executeTaskUseCase(projects, { taskNotifier, taskExecutionWorkflow, startTaskUseCase, failTaskUseCase }).execute(executeTaskDTO)
+
+  const texts = taskNotifier.notify.mock.calls.map(([notification]) => notification.text)
+  expect(texts.filter((text) => text.includes('Plano montado'))).toHaveLength(1)
+  expect(texts.filter((text) => text.includes('preciso de uma decisão sua'))).toEqual(['[ORB-009] ' + decisionMessage])
+  expect(texts).toHaveLength(2)
+  expect(projects.record).toHaveBeenCalledWith(expect.objectContaining({ stage: 'blocked', blockingQuestionsCount: 1 }))
+  expect(projects.record.mock.calls.flat().filter((step) => (step as { stage?: string }).stage === 'blocked')).toHaveLength(1)
+  expect(projects.record).not.toHaveBeenCalledWith(expect.objectContaining({ stage: 'failed' }))
+  expect(failTaskUseCase.execute).not.toHaveBeenCalled()
+})
+
 it('should not start a queued execution whose task was canceled, and should not retry it (RM-014)', async () => {
   const projects = { confirmCard: vi.fn().mockRejectedValue(new ExecutionCanceledError('ORB-008')), finishCancellation: vi.fn(), record: vi.fn() }
   const { taskNotifier, taskExecutionWorkflow, startTaskUseCase, failTaskUseCase } = buildExecuteTaskUseCase(

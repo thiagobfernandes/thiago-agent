@@ -25,6 +25,7 @@ import { buildApprovalMessages, buildStageMessages } from './project-execution-m
 import { describeTask } from './project-plan.builder.js'
 import { buildStepComment } from './project-step-comment.builder.js'
 import { ProjectTaskTrackerService } from './project-task-tracker.service.js'
+import { describeTaskStatus } from './task-status-label.builder.js'
 
 export class CardPendingError extends Error {
   constructor(readonly movementPending = false) {
@@ -178,7 +179,7 @@ export class ProjectExecutionService {
     if (task.status === Status.DONE) return task.code + ' já foi concluída. Não há o que retomar; se precisa de algo novo, me pede um plano.'
     if (task.status === Status.CANCELED) return task.code + ' foi cancelada. Retomar não reabre; se ainda precisa, me pede um plano novo.'
     if (await this.tracker.hasCancelRequest(task)) return task.code + ' está parando a seu pedido. Não retomo uma tarefa com cancelamento pedido.'
-    if (task.status !== Status.BLOCKED) return task.code + ' não está bloqueada (estado atual: ' + task.status + ').'
+    if (task.status !== Status.BLOCKED) return task.code + ' não está parada (agora está ' + describeTaskStatus(task.status) + ').'
     return undefined
   }
 

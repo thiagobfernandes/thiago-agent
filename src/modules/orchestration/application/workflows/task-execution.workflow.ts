@@ -24,6 +24,7 @@ import { TaskExecutionState, TaskExecutionStateType } from './task-execution.sta
 
 export const UNTRACKED_DEVELOPMENT = 'O desenvolvimento precisa de um plano aprovado e de um cartão confirmado no Trello.'
 export const MAX_REVIEW_ROUNDS = 3
+export const MAX_TECHNICAL_QUESTION_ROUNDS = 2
 
 export enum TaskExecutionNodeEnum {
   SUPERVISOR = 'supervisor',
@@ -136,6 +137,7 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
         TaskExecutionNodeEnum.FINALIZER,
         TaskExecutionNodeEnum.REVIEWER,
         TaskExecutionNodeEnum.SUPERVISOR,
+        END,
       ])
       .addConditionalEdges(TaskExecutionNodeEnum.REVIEWER, (state) => routeAfterReview(state), [
         TaskExecutionNodeEnum.DEVELOPER,
@@ -177,7 +179,7 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
           executionPlan: plan,
           questionRounds: state.questionRounds + Number(followUp),
           totalCostUsd: result.costUsd,
-          ...buildQuestionsMessage(plan.blockingQuestions),
+          ...buildQuestionsMessage(plan.blockingQuestions, followUp),
         }
       },
     })
@@ -192,7 +194,11 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
         executionPlan: requireStateField(state.executionPlan, 'executionPlan'),
         reviewIssues: state.reviewVerdict?.issues ?? [],
       }),
-      mapOutput: (result) => ({ developerReport: result.output, totalCostUsd: result.costUsd }),
+      mapOutput: (result, state) => ({
+        developerReport: result.output,
+        totalCostUsd: result.costUsd,
+        ...buildEscalatedQuestion(extractTechnicalQuestion(result.output), state),
+      }),
     })
   }
 
@@ -271,11 +277,9 @@ function routeAfterPlanning(state: TaskExecutionStateType): TaskExecutionNodeEnu
   return TaskExecutionNodeEnum.DEVELOPER
 }
 
-function routeAfterDevelopment(state: TaskExecutionStateType): TaskExecutionNodeEnum {
-  if (state.developerReport?.technicalQuestion) {
-    if (state.questionRounds >= 1) throw new Error('Dúvida técnica persistiu após a resposta do Supervisor')
-    return TaskExecutionNodeEnum.SUPERVISOR
-  }
+function routeAfterDevelopment(state: TaskExecutionStateType): TaskExecutionNodeEnum | typeof END {
+  if (hasBlockingQuestions(state)) return END
+  if (state.developerReport?.technicalQuestion) return TaskExecutionNodeEnum.SUPERVISOR
   const track = state.executionPlan?.track
   const skipsCodeReview = track === ExecutionTrackEnum.TEXT_DELIVERY || track === ExecutionTrackEnum.RESEARCH
   if (!state.trelloCardId && state.developerReport?.changedFiles.length) throw new Error(UNTRACKED_DEVELOPMENT)
@@ -293,10 +297,21 @@ export function hasBlockingQuestions(state: TaskExecutionStateType): boolean {
   return (state.executionPlan?.blockingQuestions ?? []).length > 0
 }
 
-function buildQuestionsMessage(blockingQuestions: string[]): Pick<TaskExecutionStateType, 'finalMessage'> | Record<string, never> {
+function buildQuestionsMessage(blockingQuestions: string[], duringExecution = false): Pick<TaskExecutionStateType, 'finalMessage'> | Record<string, never> {
   if (blockingQuestions.length === 0) return {}
   const questionLines = blockingQuestions.map((blockingQuestion) => `- ${blockingQuestion}`).join('\n')
-  return { finalMessage: `Antes de mexer no código, preciso que você me responda:\n${questionLines}` }
+  const opening = duringExecution ? 'Parei no meio da execução porque preciso de uma decisão sua:' : 'Antes de mexer no código, preciso que você me responda:'
+  return { finalMessage: `${opening}\n${questionLines}` }
+}
+
+// Dúvidas técnicas ficam entre Developer e Supervisor até MAX_TECHNICAL_QUESTION_ROUNDS. Passou disso, a dúvida vira uma única
+// decisão do dono (bloqueio), em vez de falha genérica ou de mais um aviso de plano.
+function buildEscalatedQuestion(
+  technicalQuestion: string | undefined,
+  state: TaskExecutionStateType,
+): Partial<Pick<TaskExecutionStateType, 'executionPlan' | 'finalMessage'>> {
+  if (!technicalQuestion || state.questionRounds < MAX_TECHNICAL_QUESTION_ROUNDS || !state.executionPlan) return {}
+  return { executionPlan: { ...state.executionPlan, blockingQuestions: [technicalQuestion] }, ...buildQuestionsMessage([technicalQuestion], true) }
 }
 
 export function extractOpenReviewIssues(state: TaskExecutionStateType): ReviewIssueType[] {
@@ -318,4 +333,9 @@ function requireStateField<Value>(value: Value | undefined, field: string): Valu
 
 function buildAgentContext(state: TaskExecutionStateType): AgentRunContextType {
   return { taskId: state.taskId, workspacePath: state.workspacePath }
+}
+
+// Os perfis de pesquisa e de envio de texto não têm dúvida técnica no relatório.
+function extractTechnicalQuestion(developerOutput: object): string | undefined {
+  return 'technicalQuestion' in developerOutput && typeof developerOutput.technicalQuestion === 'string' ? developerOutput.technicalQuestion : undefined
 }

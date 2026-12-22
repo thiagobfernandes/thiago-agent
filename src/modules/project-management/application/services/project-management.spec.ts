@@ -416,7 +416,7 @@ it('treats a message that cites an open demand as part of it instead of opening 
   await executions.record({ executionTaskId: first.executionTaskIds[0], stage: Stage.PLANNED })
   const before = rows.size
 
-  expect(await atlas.handle('[CTX-001] verifique os próximos passos', 'm1', 'owner', routedPlan)).toContain('CTX-001 · ' + Status.IN_DEVELOPMENT)
+  expect(await atlas.handle('[CTX-001] verifique os próximos passos', 'm1', 'owner', routedPlan)).toContain('CTX-001 · em desenvolvimento')
 
   await executions.record({ executionTaskId: first.executionTaskIds[0], stage: Stage.FAILED, failureReason: 'Falha' }, 'owner')
   expect(await atlas.handle('tá mas cadê os detalhes da CTX-001?', 'm2', 'owner', routedPlan)).toContain('“retoma CTX-001”')
@@ -445,7 +445,7 @@ it('refuses to resume a task that is not blocked or comes from someone other tha
   await atlas.handle('aprovo CTX-001', 'approval', 'owner')
 
   expect(await atlas.handle('retoma CTX-001', undefined, 'outra-pessoa')).toContain('somente para o proprietário')
-  expect(await atlas.handle('retoma CTX-001', 'resume', 'owner')).toContain('não está bloqueada')
+  expect(await atlas.handle('retoma CTX-001', 'resume', 'owner')).toContain('não está parada')
   expect((await atlas.handle('retomou a CTX-001?', 'resume', 'owner')) ?? '').not.toContain('retomada')
   expect(requeue.execute).not.toHaveBeenCalled()
 })

@@ -34,6 +34,7 @@ import { findMentionedProjects, toProjectSnapshot, toTaskSnapshots } from './pro
 import { ProjectTaskTrackerService } from './project-task-tracker.service.js'
 import { kanbanReport } from './kanban-report.builder.js'
 import { trelloTools } from './trello-tools.js'
+import { describeTaskStatus } from './task-status-label.builder.js'
 import { describeCardSync } from './card-sync-status.builder.js'
 import { classifyDemandMessage, findWithdrawnRepositories, isNewObjective } from './demand-message.classifier.js'
 import { findEffectiveRepositories, findPlanContractViolations, type PlanContractType } from './plan-contract.validator.js'
@@ -179,7 +180,7 @@ export class AtlasService implements OnModuleInit {
     ])
     return [
       root.code + ' · ' + root.title,
-      'estado ' + root.status,
+      'estado: ' + describeTaskStatus(root.status),
       ...(planRevision ? ['revisão ' + planRevision.revision + (planRevision.approvedAt ? ' aprovada' : ' não aprovada')] : []),
       ...(activity ? ['último evento: ' + activity.toProps().summary + ' (' + activity.toProps().createdAt.toISOString().slice(0, 16) + ')'] : []),
       ...(root.blockedReason ? ['bloqueio: ' + root.blockedReason] : []),
@@ -518,7 +519,7 @@ export class AtlasService implements OnModuleInit {
     const { root, intent } = demandMessage
     if (intent === Intent.QUESTION) return this.describeDemand(root)
     if (intent === Intent.NOTE) return this.noteDemand(root, demandMessage.text)
-    if (root.isClosed) return root.code + ' já terminou (' + root.status + '). Mudar algo agora é demanda nova: me manda como pedido novo.'
+    if (root.isClosed) return root.code + ' já terminou (' + describeTaskStatus(root.status) + '). Mudar algo agora é demanda nova: me manda como pedido novo.'
     if (root.status === Status.AWAITING_APPROVAL) return this.reviseAwaitingDemand(demandMessage)
     if (intent === Intent.WITHDRAWAL) return this.withdrawDuringExecution(demandMessage.project, root, demandMessage.text)
     return this.recordChangeForLater(root, demandMessage.text)
@@ -530,7 +531,7 @@ export class AtlasService implements OnModuleInit {
     const planRevision = await this.tracker.findLatestPlanRevision(root.id)
     return redactSecretText(
       [
-        root.code + ' · ' + root.status + (planRevision ? ' · revisão ' + planRevision.revision : ''),
+        root.code + ' · ' + describeTaskStatus(root.status) + (planRevision ? ' · revisão ' + planRevision.revision : ''),
         ...demand.map((task) => describeTaskForOwner(task, demand)),
         ...(root.resultSummary ? ['Resultado — ' + root.resultSummary] : []),
         ...(root.status === Status.BLOCKED
@@ -872,7 +873,7 @@ export class AtlasService implements OnModuleInit {
       ...selected
         .filter((t) => code || !t.isClosed || t.updatedAt >= since)
         .slice(-30)
-        .map((t) => [t.code, t.title, t.status, t.assignedAgent, t.dueAt, t.blockedReason].filter(Boolean).join(' · ')),
+        .map((t) => [t.code, t.title, describeTaskStatus(t.status), agent ? t.assignedAgent : '', t.dueAt, t.blockedReason].filter(Boolean).join(' · ')),
     ]
     return redactSecretText(summary.join('\n')).slice(0, 3500)
   }
@@ -987,7 +988,7 @@ function buildRevisionReason(card: unknown, replaces?: string): PlanRevisionReas
 }
 
 function buildRecentPlanText(planRevision: PlanRevisionType, root?: ProjectTaskEntity): string {
-  const state = 'estado ' + (root?.status ?? 'desconhecido')
+  const state = 'estado: ' + (root ? describeTaskStatus(root.status) : 'desconhecido')
   const approval = planRevision.approvedAt ? 'aprovada' : 'não aprovada'
   return [(root?.code ?? 'Demanda') + ' · revisão ' + planRevision.revision + ' · ' + approval + ' · ' + state, planRevision.planText].join('\n')
 }

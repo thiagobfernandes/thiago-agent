@@ -18,7 +18,7 @@ Suíte offline dos cenários do anexo A do roadmap. Roda no `npm test`, sem rede
 - `it.fails` → expectativa correta **ainda não atendida**. O teste descreve o certo; quando a tarefa indicada corrigir, ele passa a "falhar" e precisa virar `it`. Não conta como sucesso.
 - `it.todo` → fluxo que ainda não existe para testar.
 
-Resultado na branch `feat/roadmap-evolucao` depois de RM-014: **85 cenários passam · nenhuma falha conhecida · 3 pendentes** (o contrato de intenção e o roteador também têm provas de unidade, listadas abaixo) (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
+Resultado na branch `feat/roadmap-evolucao` depois de RM-015: **85 cenários passam · nenhuma falha conhecida · 2 pendentes** (o contrato de intenção e o roteador também têm provas de unidade, listadas abaixo) (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
 
 ## Cobertura por cenário
 
@@ -79,7 +79,8 @@ Resultado na branch `feat/roadmap-evolucao` depois de RM-014: **85 cenários pas
 | C31 cancelar e retomar ao mesmo tempo, nas duas ordens: o lock da demanda decide e o estado final bate com as respostas | atendido (RM-014) | — |
 | Cancelar tarefa só na fila cancela na hora e o worker recusa ao começar; retomar tarefa concluída não reabre nem enfileira; retomada em texto livre não reinicia o app | atendido (RM-014) | — |
 | Cancelamento durante a execução: a etapa que acabou fica registrada, a próxima não começa, sem nova tentativa nem aviso de falha (`execute-task.use-case.spec.ts`) | atendido (RM-014) | — |
-| C32 | pendente | RM-015 |
+| C32 duas dúvidas técnicas internas e um bloqueio: um único aviso de plano (o inicial) e uma única mensagem com a decisão necessária, sem falha (`execute-task.use-case.spec.ts` e `task-execution.workflow.spec.ts`, com o construtor real de avisos) | atendido (RM-015) | — |
+| Estado ao dono e ao James em português, sem valor de enum nem rótulos `medium`/`developer` (C03, `task-status-label.builder.spec.ts`) | atendido (RM-015) | — |
 | C08 | pendente | RM-027 |
 | C09 | pendente | RM-023 |
 | C17 auditoria pede ferramenta de escrita | atendido (RM-003): `policy-engine` não expõe a ferramenta e `operation-access.hook.spec.ts` prova a negação no executor | — |

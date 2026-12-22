@@ -84,7 +84,8 @@ describe('estado real para o James (RM-010)', () => {
     const { scenario, code } = await withPendingPlan()
     await scenario.send('Como está a Orbita?', james.reply('Esperando sua aprovação.'))
     expect(statusOf(scenario)).toContain(code + ' · Filtro de distância no relatório')
-    expect(statusOf(scenario)).toContain('estado awaiting_approval · revisão 1 não aprovada')
+    expect(statusOf(scenario)).toContain('estado: esperando aprovação · revisão 1 não aprovada')
+    expect(statusOf(scenario)).not.toMatch(/awaiting_approval|in_development|\b(?:medium|developer)\b/)
     expect(statusOf(scenario)).toContain('próxima ação: o dono aprovar com “aprovo ' + code + '”')
     expect(scenario.snapshot()).toMatchObject({ demands: 1, approvals: 0, jobs: 0 })
   })
@@ -256,7 +257,7 @@ describe('roteamento central (RM-012)', () => {
   it('retomar em texto livre vira "retoma CÓDIGO" e o Atlas confere o estado', async () => {
     const { scenario, code } = await withPendingPlan()
     const reply = await scenario.send(`pode dar uma retomada na ${code} quando der`, james.intent({ intent: ConversationIntentEnum.RESUME, demandCode: code }))
-    expect(reply.reply).toContain('não está bloqueada')
+    expect(reply.reply).toContain('não está parada')
     expect(scenario.snapshot()).toMatchObject({ approvals: 0, jobs: 0 })
   })
 
@@ -824,8 +825,6 @@ describe('repetição e recuperação', () => {
     expect(scenario.history.filter((message) => message.text === 'Bom dia')).toHaveLength(1)
     expect(JSON.stringify(scenario.jamesInputs.at(-1)!.history)).not.toContain('Bom dia')
   })
-
-  it.todo('C32 duas dúvidas internas e um bloqueio geram só o aviso de bloqueio (RM-015)')
 })
 
 describe('isolamento', () => {

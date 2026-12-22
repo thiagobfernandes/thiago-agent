@@ -1,3 +1,4 @@
+import { buildTaskProgressText } from './task-progress-message.builder.js'
 import { WorkflowJournal, TransientStepError, UncertainStepError } from './workflow-journal.js'
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
 import { Operation } from '../../../../shared/agent-kit/domain/operation-policy.js'
@@ -87,12 +88,23 @@ describe('TaskExecutionWorkflow questions and progress', () => {
     expect(TaskExecutionOutputDTO.fromState(state).reviewApproved).toBe(false)
   })
 
-  it('breaks repeated question loops', async () => {
-    const { workflow, developer } = buildFakeAgents()
+  it('should answer two technical questions inside the team and turn the third into one owner decision (C32)', async () => {
+    const { workflow, developer, callOrder } = buildFakeAgents()
     const report = { summary: 'dúvida', changedFiles: [], technicalQuestion: 'Qual índice usar?' }
     developer.execute.mockResolvedValue(buildResult(report, 0.1))
-    await expect(workflow.run(workflowInput, 'loop')).rejects.toThrow('Dúvida técnica persistiu')
-    expect(developer.execute).toHaveBeenCalledTimes(2)
+    const progressTexts: string[] = []
+
+    const finalState = await workflow.run(workflowInput, 'loop', (workflowStep) => {
+      const progressText = buildTaskProgressText(workflowStep)
+      if (progressText) progressTexts.push(progressText)
+    })
+
+    expect(callOrder).toEqual(['supervisor', 'supervisor', 'supervisor'])
+    expect(developer.execute).toHaveBeenCalledTimes(3)
+    expect(finalState.executionPlan?.blockingQuestions).toEqual(['Qual índice usar?'])
+    expect(finalState.finalMessage).toBe('Parei no meio da execução porque preciso de uma decisão sua:\n- Qual índice usar?')
+    expect(TaskExecutionOutputDTO.fromState(finalState).awaitingAnswers).toBe(true)
+    expect(progressTexts.filter((progressText) => progressText.includes('Plano montado'))).toHaveLength(1)
   })
 
   it('should stop after the supervisor and ask the requester when the plan has blocking questions', async () => {
