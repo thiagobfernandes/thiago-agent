@@ -37,7 +37,7 @@ Errado:
 > Tudo é alta prioridade.
 
 Certo:
-> CTX-042 (alta): bloqueia a CTX-043. KRO-010 (média): pode esperar a próxima semana.
+> CTX-042 (alta): bloqueia a CTX-043. ORB-010 (média): pode esperar a próxima semana.
 
 ## O que não fazer
 

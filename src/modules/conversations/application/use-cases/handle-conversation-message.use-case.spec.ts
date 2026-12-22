@@ -283,7 +283,7 @@ describe('HandleConversationMessageUseCase', () => {
   it('should hand the message to Atlas with the intent James chose when the decision is a project', async () => {
     const atlas = {
       handle: vi.fn(async (_text: string, _ownerMessageId: string | undefined, _requesterId: string, turn?: { routed?: ProjectIntentEnum }) =>
-        turn?.routed ? 'KRO-001 — Levantar pendências e PRs abertos' : undefined,
+        turn?.routed ? 'ORB-001 — Levantar pendências e PRs abertos' : undefined,
       ),
       privateContext: vi.fn(async () => () => false),
       projectNames: vi.fn(async () => ['Orbita (KRO)']),
@@ -309,7 +309,7 @@ describe('HandleConversationMessageUseCase', () => {
       REQUESTER_ID,
       expect.objectContaining({ routed: ProjectIntentEnum.PLAN, development: true }),
     )
-    expect(conversationReplyDTO.reply).toBe('KRO-001 — Levantar pendências e PRs abertos')
+    expect(conversationReplyDTO.reply).toBe('ORB-001 — Levantar pendências e PRs abertos')
   })
 
   it('should not show the projects to James when the sender is not the owner', async () => {

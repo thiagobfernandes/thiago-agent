@@ -238,7 +238,7 @@ it('should announce the verified task code after the job actually starts', async
 it('should notify only the new steps when a project task resumes after the card is confirmed', async () => {
   const projects = {
     confirmCard: vi.fn().mockResolvedValue('card'),
-    context: vi.fn().mockResolvedValue({ taskCode: 'KRO-001', trelloCardId: 'card', workspacePath: '/tmp/workspace' }),
+    context: vi.fn().mockResolvedValue({ taskCode: 'ORB-001', trelloCardId: 'card', workspacePath: '/tmp/workspace' }),
     record: vi.fn(async ({ stage }: { stage: string }) => stage !== 'planned'),
     checkTokens: vi.fn(),
   }
@@ -270,7 +270,7 @@ it('should notify only the new steps when a project task resumes after the card 
 
   const texts = taskNotifier.notify.mock.calls.map(([notification]) => notification.text)
   expect(texts.some((text) => text.includes('Plano montado'))).toBe(false)
-  expect(texts).toContain('[KRO-001] Revisão ok! Vou só atualizar a documentação e já te conto o resultado.')
+  expect(texts).toContain('[ORB-001] Revisão ok! Vou só atualizar a documentação e já te conto o resultado.')
 })
 
 it('should pause instead of failing and warn once with the resume time when the model hits the usage limit', async () => {
