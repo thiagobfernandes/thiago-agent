@@ -109,11 +109,18 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     const { requesterId } = handleConversationMessageDTO
     const text = redactSecretText(handleConversationMessageDTO.text)
     const { ownerMessageId } = handleConversationMessageDTO
-    // Retomada: o pedido já está no histórico e não entra duas vezes nem como mensagem anterior. Mensagem esquecida ou de
-    // conversa sobre a memória também não volta ao contexto do James.
-    const recentMessages = await this.findContextMessages(conversationEntity.id, requestMessageId, ownerMessageId ? requesterId : undefined)
-    // Escopo antes de qualquer prompt: decide a conta do James e o que do histórico ele pode ver nesta rodada.
-    const focus = { pendingProjectId: conversationEntity.pendingProject?.projectId, previousContextProject: findLastReplyContextProject(recentMessages) }
+    // Retomada: o pedido já está no histórico e não entra duas vezes nem como mensagem anterior.
+    const conversationMessages = (await this.conversationHistory.findRecentMessages(conversationEntity.id)).filter(
+      (conversationMessageEntity) => conversationMessageEntity.id !== requestMessageId,
+    )
+    // Mensagem esquecida ou de conversa sobre a memória não volta ao contexto do James.
+    const recentMessages = await this.excludeHiddenMessages(conversationMessages, ownerMessageId ? requesterId : undefined)
+    // Escopo antes de qualquer prompt: decide a conta do James e o que do histórico ele pode ver nesta rodada. O foco herdado
+    // vem de todas as mensagens: uma rodada pessoal sobre a memória (oculta) ainda tira a conversa do projeto anterior.
+    const focus = {
+      pendingProjectId: conversationEntity.pendingProject?.projectId,
+      previousContextProject: findLastReplyContextProject(conversationMessages),
+    }
     const scope = ownerMessageId ? await this.atlas?.conversationScope(text, focus) : undefined
     const contextProject = scope?.project?.slug
     const replyContext: ReplyContextType = { contextProject, inboundEventKey }
@@ -312,14 +319,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     }
   }
 
-  private async findContextMessages(
-    conversationId: string,
-    requestMessageId: string | undefined,
-    ownerId: string | undefined,
-  ): Promise<ConversationMessageEntity[]> {
-    const recentMessages = (await this.conversationHistory.findRecentMessages(conversationId)).filter(
-      (conversationMessageEntity) => conversationMessageEntity.id !== requestMessageId,
-    )
+  private async excludeHiddenMessages(recentMessages: ConversationMessageEntity[], ownerId: string | undefined): Promise<ConversationMessageEntity[]> {
     if (!ownerId || !this.memoryControl) return recentMessages
     const hiddenIds = await this.memoryControl.findHiddenMessageIds(
       ownerId,

@@ -18,7 +18,7 @@ Suíte offline dos cenários do anexo A do roadmap. Roda no `npm test`, sem rede
 - `it.fails` → expectativa correta **ainda não atendida**. O teste descreve o certo; quando a tarefa indicada corrigir, ele passa a "falhar" e precisa virar `it`. Não conta como sucesso.
 - `it.todo` → fluxo que ainda não existe para testar.
 
-Resultado na branch `feat/roadmap-evolucao` depois de RM-019: **104 cenários passam · nenhuma falha conhecida · 2 pendentes (C08 e C09, fases 6 e 4)** (o contrato de intenção e o roteador também têm provas de unidade, listadas abaixo) (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
+Resultado na branch `feat/roadmap-evolucao` depois da saída da fase 4: **106 cenários passam · nenhuma falha conhecida · 2 pendentes (C08, fase 7, e C09, fase 5)** (o contrato de intenção e o roteador também têm provas de unidade, listadas abaixo) (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
 
 ## Cobertura por cenário
 
@@ -144,4 +144,11 @@ EVAL_REPEATS=3 EVAL_MAX_USD=2 npm run agents:eval:james
 | Memória desligada: nada no prompt nem gravado; consultar e apagar continuam; status responde | atendido | idem |
 | Consulta por outro canal autorizado | não se aplica hoje | só o WhatsApp do dono tem memória; `POST /tasks` não lê nem grava memória |
 | O modelo real reconhecer os pedidos de memória | não validado (eval pago) | — |
+
+## Saída da fase 4
+
+| Item | Estado | Onde |
+|---|---|---|
+| Criar, ler, corrigir e apagar com duas contas sintéticas (pessoal e trabalho), sem uma alcançar a outra | atendido | bloco "saída da fase 4: memória com duas contas sintéticas"; [`saida-fase-4.md`](saida-fase-4.md) |
+| Memória desligada mantém status e aprovação | atendido | idem |
 

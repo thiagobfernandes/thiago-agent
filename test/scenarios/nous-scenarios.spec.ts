@@ -19,6 +19,7 @@ import { ISOLATION_MARKERS, buildPlannedTask, createNousScenario, james, type No
 // e passa a falhar quando a tarefa indicada corrigir, o que obriga a trocar para `it`. `it.todo` = fluxo ainda inexistente.
 
 // Relógio fixo: datas de aprovação e de atividade iguais a cada execução. Só o Date é falso; promessas seguem reais.
+const codeOf = (id: string) => id.replace(/-/g, '').slice(0, 6)
 const SCENARIO_NOW = new Date('2026-12-21T12:00:00-03:00')
 
 beforeEach(() => {
@@ -552,6 +553,65 @@ describe('resumos e decisões por projeto (RM-018)', () => {
   })
 })
 
+describe('saída da fase 4: memória com duas contas sintéticas', () => {
+  const memory = (operation: MemoryOperationEnum, reference?: string, newValue?: string) =>
+    james.intent({ intent: ConversationIntentEnum.MEMORY, reply: 'Vou ver.', memoryRequest: { operation, reference, newValue } })
+  const decide = (subject: string, statement: string, projectSlug?: string) =>
+    james.intent({ intent: ConversationIntentEnum.CHAT, projectSlug, memoryFact: { subject, statement, kind: 'decision' } })
+  const codeIn = (reply: string, label: string) => new RegExp(`#([0-9a-f]{6}) [^\\n]*${label}`).exec(reply)![1]
+
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('cria, lê, corrige e apaga na conta pessoal e na de trabalho, sem uma alcançar a outra', async () => {
+    const scenario = createNousScenario()
+    // Criação: uma decisão em cada conta.
+    await scenario.send('No Caderno vou estudar à noite', decide('estudo: horário', 'À noite'))
+    await scenario.send('Na Orbita vamos usar Postgres', decide('orbita: banco', 'Usar Postgres', 'orbita'))
+    expect(scenario.memoryFacts.facts.map((memoryFact) => [memoryFact.account, memoryFact.scope])).toEqual([
+      ['personal', 'global'],
+      ['work', 'project:orbita'],
+    ])
+
+    // Leitura: cada rodada só vê a própria conta.
+    const personalList = await scenario.send('Fora do trabalho, no Caderno: o que você lembra?', memory(MemoryOperationEnum.LIST))
+    expect(personalList.reply).toContain('estudo: horário: À noite')
+    expect(personalList.reply).not.toContain('Postgres')
+    const workList = await scenario.send('E da Orbita, o que você guarda?', memory(MemoryOperationEnum.LIST))
+    expect(workList.reply).toContain('orbita: banco: Usar Postgres')
+    expect(workList.reply).not.toContain('À noite')
+    const workCode = codeIn(workList.reply, 'orbita: banco')
+
+    // Correção na conta de trabalho.
+    const corrected = await scenario.send('Na Orbita, corrige: vai ser MySQL', memory(MemoryOperationEnum.CORRECT, 'banco', 'Usar MySQL'))
+    expect(corrected.reply).toContain('agora é “Usar MySQL”')
+
+    // Exclusão cruzada negada sem revelar nada; exclusão autorizada na própria conta.
+    const personalRound = await scenario.send('Fora do trabalho, no Caderno: o que você lembra?', memory(MemoryOperationEnum.LIST))
+    const personalCode = codeIn(personalRound.reply, 'estudo: horário')
+    const newWorkCode = codeOf(scenario.memoryFacts.facts.find((memoryFact) => memoryFact.account === 'work' && !memoryFact.supersededAt)!.id)
+    expect((await scenario.send(`esquece #${newWorkCode}`)).reply).toBe(MEMORY_NOT_FOUND_REPLY)
+    expect((await scenario.send(`esquece #${personalCode}`)).reply).toContain('Pronto, esqueci')
+    expect(workCode).not.toBe(newWorkCode)
+    expect(scenario.memoryFacts.facts.filter((memoryFact) => memoryFact.account === 'personal')).toHaveLength(0)
+    expect(scenario.memoryFacts.facts.filter((memoryFact) => memoryFact.account === 'work' && !memoryFact.supersededAt)).toHaveLength(1)
+    await scenario.send('Na Orbita, esquece isso do banco', memory(MemoryOperationEnum.FORGET, 'banco'))
+    expect((await scenario.send(`esquece #${newWorkCode}`)).reply).toContain('Pronto, esqueci')
+    expect(scenario.memoryFacts.facts).toHaveLength(0)
+  })
+
+  it('com a memória desligada, consulta de status e aprovação continuam funcionando', async () => {
+    vi.stubEnv('CONVERSATION_MEMORY_ENABLED', 'false')
+    const { scenario, code } = await withPendingPlan()
+    await scenario.send('Como está a Orbita?', james.intent({ intent: ConversationIntentEnum.STATUS, projectSlug: 'orbita' }))
+    expect(scenario.jamesInputs.at(-1)!.demandStatus).toContain(code)
+    expect(scenario.jamesInputs.at(-1)!.projectMemory).toBeUndefined()
+    await scenario.send(`aprovo ${code}`)
+    expect(scenario.snapshot()).toMatchObject({ demands: 1, approvals: 1, jobs: 1 })
+    await scenario.send('Na Orbita vamos usar Postgres', decide('orbita: banco', 'Usar Postgres', 'orbita'))
+    expect(scenario.memoryFacts.facts).toHaveLength(0)
+  })
+})
+
 describe('consulta, correção e esquecimento (RM-019)', () => {
   const memory = (operation: MemoryOperationEnum, reference?: string, newValue?: string) =>
     james.intent({ intent: ConversationIntentEnum.MEMORY, reply: 'Vou ver.', memoryRequest: { operation, reference, newValue } })
@@ -559,7 +619,6 @@ describe('consulta, correção e esquecimento (RM-019)', () => {
     james.intent({ intent: ConversationIntentEnum.PREFERENCE, reply: 'Anotado.', preference: { key, value, durable: true, projectScoped: false } })
   const decide = (subject: string, statement: string, projectSlug?: string) =>
     james.intent({ intent: ConversationIntentEnum.CHAT, projectSlug, memoryFact: { subject, statement, kind: 'decision' } })
-  const codeOf = (id: string) => id.replace(/-/g, '').slice(0, 6)
   const ORBITA_DECISION = 'Na Orbita vamos usar Postgres'
 
   afterEach(() => vi.unstubAllEnvs())

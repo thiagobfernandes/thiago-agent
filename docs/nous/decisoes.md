@@ -512,3 +512,9 @@ Isso resolve C29 mesmo quando o modelo erra a leitura. O cenário que prova isso
 - **"Outro canal autorizado":** hoje só o WhatsApp do dono tem memória. A API (`POST /tasks`) não lê nem grava. O caso fica registrado como não aplicável.
 - **Tabela nova `memory_tombstones`** (e o enum `memory_tombstone_kind_enum`) pelo `DB_SYNCHRONIZE`. Criar antes de ativar se o synchronize estiver desligado.
 
+## Saída da fase 4
+
+- **O foco herdado vem de todas as mensagens.** As conversas sobre a memória ficam ocultas para o James. Com o foco calculado só sobre as visíveis, um `esquece #código` logo depois de uma listagem pessoal herdava o projeto de trabalho anterior e apagava um item dele. Agora a lista filtrada serve só para o prompt.
+- **C08 e C09 estavam com a fase errada** em `cenarios.md` e `saida-fase-3.md` ("fases 6 e 4"). Pelo roadmap, C08 é RM-027 (fase 7) e C09 é RM-023 (fase 5). Corrigido.
+- **O dataset do eval do James não tem casos de memória** (preferência, decisão, pedido de memória). Medir a fase 4 com o modelo real exige acrescentar esses casos numa versão nova do dataset antes de rodar. Fica para quando o eval pago for autorizado. **Para revisão.**
+

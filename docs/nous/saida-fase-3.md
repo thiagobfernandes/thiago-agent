@@ -34,7 +34,7 @@ Cenários por grupo:
 | cancelamento e retomada (RM-014) | 4 |
 | saídas de fase (percursos) | 3 |
 
-Os dois pendentes são parciais por desenho do roadmap: **C08** (colaboração técnica, RM-027, fase 6) e **C09** (memória, RM-023, fase 4).
+Os dois pendentes são parciais por desenho do roadmap: **C08** (debate técnico, RM-027, fase 7) e **C09** (resposta do Developer à revisão, RM-023, fase 5); corrigido na saída da fase 4, antes estava "fases 6 e 4".
 
 ## 2. Percursos do anexo C
 
