@@ -174,3 +174,24 @@ Só com o foco da conversa (sem código), verbo de mudança sem marca de ajuste 
 - Offline: cenários "referências e complementos (RM-007)" e C13/C14 em `test/scenarios`, `demand-message.classifier.spec.ts`, `project-task.entity.spec.ts` (revise, supersede, withdraw), `operation-access.hook.spec.ts` (retirada durante a execução e depois de retomar), testes do Atlas reescritos para a regra nova.
 - SQL real: `demand-message-activities.migration.integration.spec.ts` contra Postgres 16 descartável (valores novos e migração repetível).
 - Não validado: agente real tentando escrever no repositório retirado; o worker gravando a tarefa ao mesmo tempo que a retirada (a gravação do worker passa pelo `lockDemand`, então deve serializar, mas não foi exercitado com banco); C06 (sincronização do Trello) fica com RM-010.
+
+## RM-008
+
+### Reprodução (dados fictícios)
+
+Pedido "Implemente um filtro de distância no relatório da orbita-api" com a conta de trabalho fora do ar. Antes: `planOnWorkAccount` caía para `TaskManager.localPlan`. O plano exibido tinha **título igual à primeira frase da mensagem**, objetivo e descrição iguais ao pedido, um único critério ("Apresentar evidências do escopo solicitado e apontar pendências.") e um único item de checklist ("Conferir o resultado e registrar evidências"): serviria para qualquer pedido, e era mostrado com "aprovo CÓDIGO" como se estivesse pronto.
+
+### Escolhas
+
+| Decisão | Motivo | Revisão |
+|---|---|---|
+| Projeto profissional sem conta de trabalho: nenhuma demanda, nenhum plano, pedido guardado como pendente sem código e causa para o dono | Aceite do roadmap: "a indisponibilidade não transforma o pedido bruto em plano aprovado" | — |
+| Causa resumida em quatro tipos (limite, configuração/autenticação, tempo, sem resposta), sem a mensagem do erro | A mensagem pode trazer caminho, conta ou trecho de prompt; o log `project.planning.unavailable` guarda o erro serializado | — |
+| Auditoria, operação só de cartão, aprovação legada e projeto pessoal confidencial continuam com o plano local | Não chamam modelo por desenho (escopo já definido, menor privilégio, sem saída de dado); a auditoria local é de leitura, só nos repositórios pedidos, sem etapa de implementação | — |
+| Ferramentas do Atlas na conta de trabalho continuam as de leitura (Trello: listas, cartões, etiquetas; tbfernandes: sprints, tarefas, metas, marcos) | Já eram o mínimo para planejar; nenhuma escrita | — |
+| `maxTurns: 2` do Atlas mantido | O roadmap pede medir antes de mudar e a medição exige o modelo real (pago). Com ferramentas, 2 turnos permitem uma consulta e a resposta; se o eval mostrar plano incompleto, subir para 4 | **medir com autorização** (`npm run agents:eval`) |
+
+### Provas
+
+- Offline: C19 em `test/scenarios` (bloqueio, causa sem vazar o erro, retomada na conta de trabalho), teste do Atlas reescrito ("blocks with the cause when it is unavailable"), C04/C07/C11 seguem passando.
+- Não validado: conta de trabalho real indisponível (Claude/Codex) e o consumo da conta de trabalho por plano.

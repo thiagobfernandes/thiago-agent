@@ -396,14 +396,27 @@ export class AtlasService implements OnModuleInit {
     if (!plan && !resume && pending && !explicit) return
     return this.ask(project, request, ownerMessageId, requesterId, Boolean(plan || resume), undefined, undefined, turn, resume ? pending.rootId : undefined)
   }
-  // Projeto profissional planeja na conta de trabalho. Se ela não responder (sem configuração, limite), o plano local segura a demanda.
-  private async planOnWorkAccount<Output>(project: ProjectEntity, runPlanner: () => Promise<Output>, localOutput: () => Output): Promise<Output> {
+  // Projeto profissional planeja só na conta de trabalho. Se ela não responder, não há plano: um plano local genérico seria
+  // publicado como se estivesse pronto para aprovação (C19). O pedido fica guardado e a causa vai para o dono.
+  private async planOnWorkAccount<Output>(project: ProjectEntity, runPlanner: () => Promise<Output>): Promise<PlanningResultType<Output>> {
     try {
-      return await CorrelationContext.run({ contextProject: { slug: project.slug, professional: true } }, runPlanner)
+      return { output: await CorrelationContext.run({ contextProject: { slug: project.slug, professional: true } }, runPlanner) }
     } catch (error) {
-      this.logger.warn({ event: LogEventEnum.PROJECT_PLANNING_FALLBACK, message: 'professional planning fell back to the local plan', error })
-      return localOutput()
+      const cause = describePlanningFailure(error)
+      this.logger.warn({ event: LogEventEnum.PROJECT_PLANNING_UNAVAILABLE, message: 'professional planning unavailable', cause, error })
+      return { cause }
     }
+  }
+
+  private buildPlanningUnavailableReply(project: ProjectEntity, request: string, cause: string, turn?: AtlasTurn, replaces?: string): string {
+    if (!replaces) turn?.change({ request, projectId: project.id })
+    return (
+      'Não consegui planejar no ' +
+      project.name +
+      ' pela conta de trabalho: ' +
+      cause +
+      '. Nada foi criado nem aprovado e o pedido ficou guardado; quando a conta voltar, me manda “planeje de novo”.'
+    )
   }
 
   // Alvo de uma mensagem sobre demanda, nesta ordem: código citado, plano pendente da conversa e, sem plano, a última revisão
@@ -629,12 +642,14 @@ export class AtlasService implements OnModuleInit {
           { account: professional ? AgentAccountEnum.WORK : AgentAccountEnum.PERSONAL },
         )
       ).output
-    const output =
+    const planning: PlanningResultType<Awaited<ReturnType<typeof runPlanner>>> =
       (record.sensitive && !professional) || reuse || record.cardOnly || record.category === Operation.Audit
-        ? localOutput()
+        ? { output: localOutput() }
         : professional
-          ? await this.planOnWorkAccount(project, runPlanner, localOutput)
-          : await runPlanner()
+          ? await this.planOnWorkAccount(project, runPlanner)
+          : { output: await runPlanner() }
+    if (!planning.output) return this.buildPlanningUnavailableReply(project, request, planning.cause, turn, replaces)
+    const output = planning.output
     if (ownerDeliveryKey && output.questions?.length) {
       await this.outbox.enqueue({
         target: 'owner',
@@ -783,6 +798,17 @@ export class AtlasService implements OnModuleInit {
 type AwaitingPlanType = { code: string; projectName: string }
 
 type DemandTargetType = { root: ProjectTaskEntity; explicit: boolean }
+
+type PlanningResultType<Output> = { output: Output; cause?: undefined } | { output?: undefined; cause: string }
+
+// Causa verificável para o dono, sem repetir a mensagem do erro (pode trazer caminho, conta ou trecho de prompt).
+function describePlanningFailure(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error)
+  if (/limit|quota|cota|rate|429|budget|or[cç]amento|usage/i.test(text)) return 'a conta atingiu o limite de uso'
+  if (/config|diret[oó]rio|directory|not found|n[aã]o encontr|credential|auth|login|401|403/i.test(text)) return 'a conta não está configurada ou autenticada'
+  if (/timeout|timed out|tempo esgotado|ETIMEDOUT|ECONN/i.test(text)) return 'a conta não respondeu a tempo'
+  return 'a conta não respondeu'
+}
 
 type DemandMessageType = {
   project: ProjectEntity

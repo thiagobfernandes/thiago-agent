@@ -18,7 +18,7 @@ Suíte offline dos cenários do anexo A do roadmap. Roda no `npm test`, sem rede
 - `it.fails` → expectativa correta **ainda não atendida**. O teste descreve o certo; quando a tarefa indicada corrigir, ele passa a "falhar" e precisa virar `it`. Não conta como sucesso.
 - `it.todo` → fluxo que ainda não existe para testar.
 
-Resultado na branch `feat/roadmap-evolucao` depois de RM-007: **54 cenários passam · 2 falhas conhecidas · 7 pendentes** (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
+Resultado na branch `feat/roadmap-evolucao` depois de RM-008: **57 cenários passam · 1 falha conhecida · 7 pendentes** (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
 
 ## Cobertura por cenário
 
@@ -49,7 +49,7 @@ Resultado na branch `feat/roadmap-evolucao` depois de RM-007: **54 cenários pas
 | C27 "aprovo CÓDIGO" citado não aprova | atendido | — |
 | C28 aprovação direta várias mensagens depois | atendido | — |
 | **C29 "sim" a "quer ver um resumo?" aprova o plano** | **falha conhecida** | RM-013 |
-| **C19 conta de trabalho fora do ar: o Atlas vira plano local genérico** | **falha conhecida** | RM-008 |
+| C19 conta de trabalho fora do ar no planejamento: nada é criado, o pedido fica pendente, a causa é resumida sem repetir o erro, uma única chamada (sem conta pessoal); "planeje de novo" planeja na conta de trabalho | atendido (RM-008) | — |
 | C19 conta de trabalho fora do ar: o James para e avisa, sem cair na conta pessoal | atendido (RM-004) | — |
 | C11/C30 trocar de assunto: o marcador profissional não chega ao James na conta pessoal | atendido (RM-004) | — |
 | C11 rodada de projeto profissional: James na conta de trabalho, só com o histórico daquele projeto (nem Nimbus, nem Caderno) | atendido (RM-004) | — |

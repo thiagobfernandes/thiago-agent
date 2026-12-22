@@ -1010,8 +1010,8 @@ it('plans a confidential audit locally, confirms once, and shows the full owner 
   expect(await executions.confirmCard(task.executionTaskIds[0])).toBe(task.externalReferences.trello?.cardId)
 })
 
-it('plans a professional development on the work account and falls back to the local plan when it is unavailable', async () => {
-  const { atlas, agent, project } = setup()
+it('plans a professional development on the work account and blocks with the cause when it is unavailable', async () => {
+  const { atlas, agent, project, rows } = setup()
   project.redefine({ ...project.toProps(), category: ProjectCategoryEnum.PROFESSIONAL, account: AgentAccountEnum.WORK })
   let contextProject: unknown
   agent.execute.mockImplementationOnce(async () => {
@@ -1023,8 +1023,13 @@ it('plans a professional development on the work account and falls back to the l
   expect(agent.execute).toHaveBeenCalledWith(expect.anything(), { account: AgentAccountEnum.WORK })
   expect(contextProject).toEqual({ slug: 'contexty', professional: true })
 
+  const demandsBefore = rows.size
   agent.execute.mockRejectedValueOnce(new Error('conta de trabalho sem configuração'))
-  expect(await atlas.handle('Atlas implemente o logout no Contexty', 'p2', 'owner')).toContain('implemente o logout no Contexty')
+  const reply = await atlas.handle('Atlas implemente o logout no Contexty', 'p2', 'owner')
+  expect(reply).toContain('a conta não está configurada ou autenticada')
+  expect(reply).toContain('Nada foi criado nem aprovado')
+  expect(rows.size).toBe(demandsBefore)
+  expect(agent.execute).toHaveBeenLastCalledWith(expect.anything(), { account: AgentAccountEnum.WORK })
 })
 
 it('keeps an immediately approved legacy scope without asking James or the planner again', async () => {

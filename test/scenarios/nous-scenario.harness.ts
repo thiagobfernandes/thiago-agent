@@ -344,6 +344,9 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
     failPlanner: (error: Error) => {
       plannerError = error
     },
+    recoverPlanner: () => {
+      plannerError = undefined
+    },
     snapshot,
     demands,
     project: (slug: string) => projects.find((project) => project.slug === slug)!,

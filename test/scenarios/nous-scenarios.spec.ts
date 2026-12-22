@@ -141,12 +141,34 @@ describe('roteamento e demanda', () => {
     expect(scenario.snapshot()).toMatchObject({ demands: 1, approvals: 0, jobs: 0 })
   })
 
-  it.fails('C19 conta de trabalho indisponível bloqueia em vez de publicar plano genérico (RM-008)', async () => {
+  it('C19 conta de trabalho indisponível bloqueia em vez de publicar plano genérico (RM-008)', async () => {
     const scenario = createNousScenario()
     scenario.failPlanner(new Error('conta de trabalho indisponível'))
     const reply = await scenario.send(PLAN_REQUEST, james.plan('orbita'))
-    expect(scenario.snapshot().demands).toBe(0)
-    expect(reply.reply).toMatch(/indispon/i)
+    expect(reply.reply).toMatch(/Não consegui planejar no Orbita pela conta de trabalho/)
+    expect(reply.reply).toMatch(/Nada foi criado nem aprovado/)
+    expect(scenario.snapshot()).toMatchObject({ demands: 0, approvals: 0, jobs: 0, plannerCalls: 1 })
+    expect(scenario.pending()).toMatchObject({ request: expect.stringContaining('filtro de distância') })
+    expect(scenario.planRevisions()).toHaveLength(0)
+  })
+
+  it('C19 a causa dita ao dono é verificável e não repete a mensagem do erro', async () => {
+    const scenario = createNousScenario()
+    scenario.failPlanner(new Error('429 rate limit for account /home/someone/.codex-work'))
+    const reply = await scenario.send(PLAN_REQUEST, james.plan('orbita'))
+    expect(reply.reply).toContain('a conta atingiu o limite de uso')
+    expect(reply.reply).not.toContain('.codex-work')
+  })
+
+  it('C19 quando a conta volta, "planeje de novo" planeja o pedido guardado na conta de trabalho', async () => {
+    const scenario = createNousScenario()
+    scenario.failPlanner(new Error('conta de trabalho indisponível'))
+    await scenario.send(PLAN_REQUEST, james.plan('orbita'))
+    scenario.recoverPlanner()
+    const reply = await scenario.send('planeje de novo', james.plan('orbita'))
+    expect(reply.reply).toContain('Plano pro Orbita')
+    expect(scenario.snapshot()).toMatchObject({ demands: 1, approvals: 0, plannerCalls: 2 })
+    expect(scenario.plannerCalls.every((plannerCall) => plannerCall.account === AgentAccountEnum.WORK)).toBe(true)
   })
 
   it.todo('C24 plano com repositório estranho ou escrita em leitura é rejeitado (RM-009)')
