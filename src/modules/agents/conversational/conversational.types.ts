@@ -22,6 +22,8 @@ export type ConversationalInputType = {
   pendingProjectPlan?: boolean
   // Preferências vigentes do dono no escopo da rodada (RM-017), já ordenadas e cortadas no orçamento.
   directives?: string
+  // Decisões vigentes e o resumo mais recente do escopo da rodada (RM-018). Vem depois do estado confirmado.
+  projectMemory?: string
 }
 
 // O que o modelo devolve (anexo B). São sugestões: o resolvedor valida e decide a rota.

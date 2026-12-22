@@ -3,6 +3,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { AgentDefinitionType } from '../../shared/agent-kit/domain/agent-definition.type.js'
 import { AgentMcpServerEnum } from '../../shared/agent-kit/domain/agent-mcp-server.js'
+import { ConversationSummarizerDefinition } from './conversation-summarizer/conversation-summarizer.definition.js'
 import { ConversationalDefinition } from './conversational/conversational.definition.js'
 import { DeveloperDefinition } from './developer/developer.definition.js'
 import { DocumentationDefinition } from './documentation/documentation.definition.js'
@@ -18,6 +19,7 @@ type CapabilitiesType = Pick<AgentDefinitionType, 'name' | 'skills' | 'mcpServer
 
 const definitions: CapabilitiesType[] = [
   ConversationalDefinition,
+  ConversationSummarizerDefinition,
   SupervisorDefinition,
   DeveloperDefinition,
   ReviewerDefinition,

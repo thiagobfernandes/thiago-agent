@@ -1,10 +1,10 @@
-import type { UserDirectiveAccountEnum } from '../enums/user-directive-account.enum.js'
+import type { MemoryAccountEnum } from '../enums/memory-account.enum.js'
 
 // Escopo: 'global' ou 'project:<slug>'. Texto não nulo para o índice único parcial valer também no global.
 export type UserDirectiveType = {
   id: string
   ownerId: string
-  account: UserDirectiveAccountEnum
+  account: MemoryAccountEnum
   scope: string
   key: string
   value: string

@@ -18,7 +18,7 @@ Suíte offline dos cenários do anexo A do roadmap. Roda no `npm test`, sem rede
 - `it.fails` → expectativa correta **ainda não atendida**. O teste descreve o certo; quando a tarefa indicada corrigir, ele passa a "falhar" e precisa virar `it`. Não conta como sucesso.
 - `it.todo` → fluxo que ainda não existe para testar.
 
-Resultado na branch `feat/roadmap-evolucao` depois de RM-017: **92 cenários passam · nenhuma falha conhecida · 2 pendentes (C08 e C09, fases 6 e 4)** (o contrato de intenção e o roteador também têm provas de unidade, listadas abaixo) (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
+Resultado na branch `feat/roadmap-evolucao` depois de RM-018: **98 cenários passam · nenhuma falha conhecida · 2 pendentes (C08 e C09, fases 6 e 4)** (o contrato de intenção e o roteador também têm provas de unidade, listadas abaixo) (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
 
 ## Cobertura por cenário
 
@@ -118,4 +118,17 @@ EVAL_REPEATS=3 EVAL_MAX_USD=2 npm run agents:eval:james
 | Contexto pessoal não recebe diretiva de trabalho; a geral pessoal vale nos dois | atendido | idem |
 | Memória indisponível: resposta sem preferências e aviso ao gravar | atendido (adianta parte de M06) | idem |
 | O modelo real reconhecer "prefiro..." e não "hoje, responde..." | não validado (eval pago) | — |
+
+## Resumos e decisões por projeto (RM-018)
+
+| Cenário | Estado | Onde |
+|---|---|---|
+| M04 Resumo antigo diz "pendente", o banco diz concluída: o estado confirmado vem primeiro e o resumo é rotulado como "não serve para status" | atendido (ordem e rótulo; o texto que o modelo escreve não é validado) | bloco "resumos e decisões por projeto (RM-018)"; `conversational.agent.spec.ts` |
+| M05 O mesmo intervalo resumido de novo (reinício ou dois processos) não cria resumo nem fato duplicado | atendido | idem; `conversation-summary.service.spec.ts`; Postgres em `project-memory.typeorm.repository.integration.spec.ts` |
+| M06 Memória indisponível: resposta com estado e histórico, sem memória | atendido | idem; `project-memory.service.spec.ts` |
+| Decisão substituída deixa de orientar: só a nova do assunto vai para o James | atendido | idem |
+| Trecho de trabalho resumido na conta de trabalho, separado do pessoal, e invisível na rodada pessoal | atendido | idem |
+| Estado das demandas ilegível: James avisado, memória fora | atendido | `handle-conversation-message.use-case.spec.ts` |
+| Proposta de decisão técnica do Documentation vira pergunta na mensagem final | atendido | `task-execution.workflow.spec.ts` |
+| Qualidade real dos resumos e da extração de decisões | não validado (eval pago) | — |
 

@@ -1,5 +1,5 @@
 import { Column, Entity, Index, PrimaryColumn } from 'typeorm'
-import { UserDirectiveAccountEnum } from '../../domain/enums/user-directive-account.enum.js'
+import { MemoryAccountEnum } from '../../domain/enums/memory-account.enum.js'
 import type { UserDirectiveType } from '../../domain/types/user-directive.type.js'
 
 @Entity('user_directives')
@@ -12,8 +12,8 @@ export class UserDirectiveOrmEntity {
   @Column({ type: 'text', name: 'owner_id' })
   ownerId: string
 
-  @Column({ type: 'enum', enum: UserDirectiveAccountEnum, enumName: 'user_directive_account_enum', name: 'account' })
-  account: UserDirectiveAccountEnum
+  @Column({ type: 'enum', enum: MemoryAccountEnum, enumName: 'memory_account_enum', name: 'account' })
+  account: MemoryAccountEnum
 
   @Column({ type: 'text', name: 'scope' })
   scope: string

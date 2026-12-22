@@ -75,6 +75,26 @@ describe('ConversationalAgent', () => {
     )
   })
 
+  it('should put the project memory after the confirmed state, labeled as possibly outdated (M04)', async () => {
+    const { run, conversationalAgent } = buildConversationalAgent({ intent: ConversationIntentEnum.STATUS, reply: 'Concluída.' })
+
+    await conversationalAgent.execute({
+      message: 'e a ORB-001?',
+      history: [],
+      demandStatus: 'ORB-001 · estado: concluída',
+      projectMemory: 'Resumo da conversa (não serve para status):\nA ORB-001 está pendente.',
+    })
+
+    expect(run).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        prompt: expect.stringMatching(
+          /Estado confirmado das demandas[^\n]*:\nORB-001 · estado: concluída[\s\S]*Memória do projeto \(pode estar desatualizada; o estado confirmado vale mais\)[\s\S]*Nova mensagem do solicitante/,
+        ),
+      }),
+    )
+  })
+
   it('should describe every intent of the contract once, with short examples, when the system prompt is built', () => {
     const systemPrompt = ConversationalDefinition.systemPrompt
 

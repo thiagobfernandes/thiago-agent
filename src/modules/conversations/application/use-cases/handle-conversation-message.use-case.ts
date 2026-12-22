@@ -23,6 +23,10 @@ import { HandleConversationMessageDTO } from '../dtos/handle-conversation-messag
 import { ConversationHistoryService } from '../services/conversation-history.service.js'
 import { isApprovalRequestOpen } from '../services/approval-request.policy.js'
 import { DirectiveRecordOutcomeEnum, UserDirectiveService, type DirectiveScopeType } from '../services/user-directive.service.js'
+import { ConversationSummaryService, type ResolvedMemoryScopeType } from '../services/conversation-summary.service.js'
+import { buildMemoryScope, type MemoryScopeType } from '../services/memory-scope.builder.js'
+import { ProjectMemoryService } from '../services/project-memory.service.js'
+import type { MemoryFactKindEnum } from '../../domain/enums/memory-fact-kind.enum.js'
 import {
   ConversationRouteKindEnum,
   NOT_AUTHORIZED_REPLY,
@@ -58,6 +62,8 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     private readonly inboundEvents: InboundEventService,
     private readonly atlas?: AtlasService,
     private readonly userDirectives?: UserDirectiveService,
+    private readonly projectMemory?: ProjectMemoryService,
+    private readonly conversationSummaries?: ConversationSummaryService,
   ) {}
 
   // Entrega repetida do mesmo evento do canal (reconexão, reinício) não decide de novo nem duplica efeitos.
@@ -70,10 +76,12 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     if (inboundEventDecision.kind === 'skip') return ConversationReplyDTO.duplicate(conversationEntity)
     if (inboundEventDecision.kind === 'replay') return this.replayReply(conversationEntity, inboundEventDecision.replyMessageId, inboundEventKey)
     try {
-      return await this.handleMessage(handleConversationMessageDTO, conversationEntity, {
+      const conversationReplyDTO = await this.handleMessage(handleConversationMessageDTO, conversationEntity, {
         inboundEventKey,
         requestMessageId: inboundEventDecision.requestMessageId,
       })
+      if (handleConversationMessageDTO.ownerMessageId) this.scheduleSummary(conversationEntity.id, requesterId)
+      return conversationReplyDTO
     } catch (error) {
       if (inboundEventKey) await this.inboundEvents.release(inboundEventKey)
       throw error
@@ -170,7 +178,11 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     // Sem plano pendente, o último plano exibido continua consultável (resumir o que foi aprovado, C15).
     const recentPlan = ownerMessageId && !pendingPlan ? await this.atlas?.recentPlan(requesterId, scope) : undefined
     // Só o dono: o estado vem do banco e da outbox, não do histórico, e respeita o escopo da rodada.
-    const demandStatus = ownerMessageId ? await this.atlas?.demandStatus(requesterId, text, scope) : undefined
+    const demandStatus = ownerMessageId ? await this.findDemandStatus(requesterId, text, scope) : undefined
+    // Memória só depois do estado: sem estado confiável, o resumo antigo não entra (não vira base de ação nem de status).
+    const memoryScope = ownerMessageId ? buildMemoryScope(requesterId, scope?.project) : undefined
+    const projectMemory =
+      memoryScope && demandStatus !== DEMAND_STATUS_UNAVAILABLE ? await this.projectMemory?.buildContext(memoryScope, conversationEntity.id) : undefined
     // Preferências só do dono e do escopo da rodada; a conta pessoal nunca recebe as ditas em contexto de trabalho.
     const directiveScope: DirectiveScopeType | undefined = ownerMessageId
       ? { ownerId: requesterId, professional: Boolean(scope?.project?.professional), projectSlug: scope?.project?.slug }
@@ -183,12 +195,14 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
         recentPlan,
         demandStatus,
         directives,
+        projectMemory,
         trustApproval: Boolean(ownerMessageId),
       }),
     )
     // Sem marca de projeto: a próxima rodada não herda o foco de uma conta que acabou de falhar.
     if (!interpretedDecision) return replyManaged(buildWorkAccountUnavailableReply(scope?.project?.name), { ...replyContext, contextProject: undefined })
     const initialDecision = await this.recordPreferenceWhenDeclared(interpretedDecision, directiveScope, ownerMessageId)
+    await this.recordFactWhenDeclared(initialDecision, memoryScope, ownerMessageId)
     const routedReply = await this.followRoute(routeConversation(initialDecision, routeContext), routeInput)
     if (routedReply) return replyManaged(routedReply)
 
@@ -207,6 +221,39 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     const directiveRecordOutcome = await this.userDirectives.record(directiveScope, conversationDecision.preference, 'whatsapp:' + ownerMessageId)
     const outcomeReply = DIRECTIVE_OUTCOME_REPLIES[directiveRecordOutcome]
     return outcomeReply ? { ...conversationDecision, reply: outcomeReply } : conversationDecision
+  }
+
+  // Decisão ou fato que o próprio dono afirmou. Silencioso: a resposta do James segue sobre a mensagem.
+  private async recordFactWhenDeclared(
+    conversationDecision: ConversationDecisionType,
+    memoryScope: MemoryScopeType | undefined,
+    ownerMessageId: string | undefined,
+  ): Promise<void> {
+    const memoryFact = conversationDecision.memoryFact
+    if (!memoryFact || !memoryScope || !ownerMessageId || !this.projectMemory) return
+    await this.projectMemory.recordFact(memoryScope, { ...memoryFact, kind: memoryFact.kind as MemoryFactKindEnum }, 'whatsapp:' + ownerMessageId)
+  }
+
+  // Falha ao ler o estado não derruba a conversa: o James é avisado de que não pode afirmar andamento.
+  private async findDemandStatus(requesterId: string, text: string, scope: ConversationScopeType | undefined): Promise<string | undefined> {
+    try {
+      return await this.atlas?.demandStatus(requesterId, text, scope)
+    } catch (error) {
+      this.logger.warn({ event: LogEventEnum.DEMAND_STATUS_UNAVAILABLE, error })
+      return DEMAND_STATUS_UNAVAILABLE
+    }
+  }
+
+  private scheduleSummary(conversationId: string, ownerId: string): void {
+    this.conversationSummaries?.schedule({ conversationId, ownerId, resolveScope: (contextProject) => this.resolveMemoryScope(ownerId, contextProject) })
+  }
+
+  // Mesmo critério de visibilidade da rodada: o trecho de um projeto protegido só com mensagens dele; o pessoal sem nenhuma.
+  private async resolveMemoryScope(ownerId: string, contextProject: string | undefined): Promise<ResolvedMemoryScopeType | undefined> {
+    if (!this.atlas) return contextProject ? undefined : { memoryScope: buildMemoryScope(ownerId), isVisible: (_text, messageProject) => !messageProject }
+    const scope = await this.atlas.conversationScope('', { previousContextProject: contextProject })
+    if (contextProject && scope.project?.slug !== contextProject) return undefined
+    return { memoryScope: buildMemoryScope(ownerId, scope.project), isVisible: scope.isVisible }
   }
 
   // Executa a rota escolhida pelo roteador. `undefined` = o Atlas não assumiu e a decisão do James é aplicada.
@@ -320,7 +367,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     conversationEntity: ConversationEntity,
     recentMessages: ConversationMessageEntity[],
     text: string,
-    { projects, pendingPlan, recentPlan, demandStatus, directives, trustApproval }: DecisionContextType,
+    { projects, pendingPlan, recentPlan, demandStatus, directives, projectMemory, trustApproval }: DecisionContextType,
   ): Promise<ConversationDecisionType> {
     const decision = await this.findConversationalDecision({
       message: text,
@@ -331,6 +378,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
       projects,
       pendingProjectPlan: Boolean(conversationEntity.pendingProject),
       directives,
+      projectMemory,
     })
     // Para o dono, a aprovação é o James quem entende ("pode seguir, e aprovo"); para os demais, só as frases fixas.
     if (decision.action === ConversationActionEnum.EXECUTE && conversationEntity.pendingPlan && !trustApproval && !isExplicitApproval(text)) {
@@ -418,8 +466,11 @@ type DecisionContextType = {
   recentPlan?: string
   demandStatus?: string
   directives?: string
+  projectMemory?: string
   trustApproval: boolean
 }
+
+const DEMAND_STATUS_UNAVAILABLE = 'Indisponível agora: não consegui ler o estado das demandas no banco. Não afirme andamento de nenhuma demanda.'
 
 const DIRECTIVE_OUTCOME_REPLIES: Partial<Record<DirectiveRecordOutcomeEnum, string>> = {
   [DirectiveRecordOutcomeEnum.REJECTED]:

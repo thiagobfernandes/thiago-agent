@@ -23,6 +23,7 @@ import { ConversationStatusEnum } from '../../domain/enums/conversation-status.e
 import type { ConversationHistoryService } from '../services/conversation-history.service.js'
 import { InboundEventInMemoryRepository } from '../../infrastructure/persistence/inbound-event.in-memory.repository.js'
 import { InboundEventService } from '../services/inbound-event.service.js'
+import type { ProjectMemoryService } from '../services/project-memory.service.js'
 import { HandleConversationMessageUseCase } from './handle-conversation-message.use-case.js'
 
 const REQUESTER_ID = '5511999999999@s.whatsapp.net'
@@ -69,6 +70,7 @@ function buildPersonalScope(restricted: (text: string) => boolean = () => false)
 function buildUseCaseWithAtlas(
   atlas: Partial<Pick<AtlasService, 'handle' | 'privateContext' | 'projectNames' | 'conversationScope' | 'recentPlan'>>,
   conversationDecision: ConversationDecisionType = { action: ConversationActionEnum.REPLY, reply: 'oi' },
+  projectMemory?: Partial<ProjectMemoryService>,
 ) {
   const built = buildUseCase(conversationDecision, buildConversation())
   const handleConversationMessageUseCase = new HandleConversationMessageUseCase(
@@ -80,6 +82,8 @@ function buildUseCaseWithAtlas(
     built.mastersAdvisorAgent as unknown as MastersAdvisorAgent,
     new InboundEventService(new InboundEventInMemoryRepository()),
     atlas as unknown as AtlasService,
+    undefined,
+    projectMemory as ProjectMemoryService | undefined,
   )
   return { handleConversationMessageUseCase, conversationalAgent: built.conversationalAgent }
 }
@@ -93,6 +97,28 @@ function buildConversation(pendingPlan?: string): ConversationEntity {
 const incomingMessage = { channel: ConversationChannelEnum.WHATSAPP, requesterId: REQUESTER_ID, text: 'Pode seguir' }
 
 describe('HandleConversationMessageUseCase', () => {
+  it('should tell James the state is unavailable and leave the old memory out when the demand state cannot be read', async () => {
+    const atlas = {
+      handle: vi.fn(async () => undefined),
+      privateContext: vi.fn(async () => () => false),
+      projectNames: vi.fn(async () => []),
+      recentPlan: vi.fn(async () => undefined),
+      demandStatus: vi.fn(async () => {
+        throw new Error('banco fora do ar')
+      }),
+      conversationScope: vi.fn(async () => ({ ambiguous: false, isVisible: () => true })),
+    }
+    const projectMemory = { buildContext: vi.fn(async () => 'Resumo da conversa: a ORB-001 está pendente.'), recordFact: vi.fn() }
+    const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas, undefined, projectMemory)
+
+    await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'como está a ORB-001?', ownerMessageId: 'owner-msg-1' })
+
+    expect(conversationalAgent.execute).toHaveBeenCalledWith(
+      expect.objectContaining({ demandStatus: expect.stringContaining('Indisponível agora'), projectMemory: undefined }),
+    )
+    expect(projectMemory.buildContext).not.toHaveBeenCalled()
+  })
+
   it('should reply without creating a task and record both messages when the decision is a reply', async () => {
     const { handleConversationMessageUseCase, conversationalAgent, createTaskUseCase, savedMessages } = buildUseCase(
       { action: ConversationActionEnum.REPLY, reply: 'Opa, tudo certo por aqui!' },

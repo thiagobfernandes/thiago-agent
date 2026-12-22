@@ -19,7 +19,7 @@ import {
   ReviewerAgent,
   SupervisorAgent,
 } from '../../../agents/index.js'
-import type { ReviewIssueType } from '../../../agents/index.js'
+import type { DocumentationReportType, ReviewIssueType } from '../../../agents/index.js'
 import { TaskExecutionState, TaskExecutionStateType } from './task-execution.state.js'
 
 export const UNTRACKED_DEVELOPMENT = 'O desenvolvimento precisa de um plano aprovado e de um cartão confirmado no Trello.'
@@ -250,7 +250,7 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
           developerSummary: developerReport.summary,
           changedFiles: developerReport.changedFiles,
           openReviewIssues: extractOpenReviewIssues(state),
-          documentationSummary: state.documentationReport?.summary ?? 'Sem documentação para atualizar.',
+          documentationSummary: buildDocumentationSummary(state.documentationReport),
         }
       },
       mapOutput: (result) => ({ finalMessage: result.output, totalCostUsd: result.costUsd }),
@@ -338,4 +338,16 @@ function buildAgentContext(state: TaskExecutionStateType): AgentRunContextType {
 // Os perfis de pesquisa e de envio de texto não têm dúvida técnica no relatório.
 function extractTechnicalQuestion(developerOutput: object): string | undefined {
   return 'technicalQuestion' in developerOutput && typeof developerOutput.technicalQuestion === 'string' ? developerOutput.technicalQuestion : undefined
+}
+
+// Proposta de decisão técnica vai para a mensagem final como pergunta ao dono; o registro só acontece no repositório autorizado.
+function buildDocumentationSummary(documentationReport: DocumentationReportType | undefined): string {
+  if (!documentationReport) return 'Sem documentação para atualizar.'
+  const decisionProposals = documentationReport.decisionProposals ?? []
+  if (!decisionProposals.length) return documentationReport.summary
+  return [
+    documentationReport.summary,
+    'Decisões técnicas para você decidir se registra:',
+    ...decisionProposals.map((decisionProposal) => '- ' + decisionProposal),
+  ].join('\n')
 }

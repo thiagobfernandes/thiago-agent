@@ -15,6 +15,11 @@ export enum LogEventEnum {
   MEMORY_DIRECTIVE_RECORDED = 'memory.directive.recorded',
   MEMORY_DIRECTIVE_REJECTED = 'memory.directive.rejected',
   MEMORY_CONTEXT_TRUNCATED = 'memory.context.truncated',
+  MEMORY_FACT_RECORDED = 'memory.fact.recorded',
+  MEMORY_FACT_REJECTED = 'memory.fact.rejected',
+  MEMORY_SUMMARY_RECORDED = 'memory.summary.recorded',
+  MEMORY_SUMMARY_FAILED = 'memory.summary.failed',
+  DEMAND_STATUS_UNAVAILABLE = 'demand.status.unavailable',
   TASK_USAGE_LIMIT_PAUSED = 'task.usage_limit.paused',
 
   WORKFLOW_STARTED = 'workflow.started',

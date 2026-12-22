@@ -1,6 +1,6 @@
 import { DataSource } from 'typeorm'
 import type { TransactionalManager } from '../../../../shared/infrastructure/database/transactions/transactional-manager.js'
-import { UserDirectiveAccountEnum } from '../../domain/enums/user-directive-account.enum.js'
+import { MemoryAccountEnum } from '../../domain/enums/memory-account.enum.js'
 import { UserDirectiveOrmEntity } from './user-directive.orm-entity.js'
 import { UserDirectiveTypeormRepository } from './user-directive.typeorm.repository.js'
 
@@ -10,7 +10,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('UserDirectiveTypeormRepository 
   let userDirectiveRepository: UserDirectiveTypeormRepository
   const buildDirective = (ownerId: string, value: string, scope = 'global') => ({
     ownerId,
-    account: UserDirectiveAccountEnum.PERSONAL,
+    account: MemoryAccountEnum.PERSONAL,
     scope,
     key: 'response_length',
     value,
@@ -33,7 +33,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('UserDirectiveTypeormRepository 
     const ownerId = crypto.randomUUID()
     const longer = await userDirectiveRepository.replace(buildDirective(ownerId, 'longas'))
     const shorter = await userDirectiveRepository.replace(buildDirective(ownerId, 'curtas'))
-    const active = await userDirectiveRepository.findActive(ownerId, [UserDirectiveAccountEnum.PERSONAL], ['global'])
+    const active = await userDirectiveRepository.findActive(ownerId, [MemoryAccountEnum.PERSONAL], ['global'])
     expect(active.map((userDirective) => userDirective.value)).toEqual(['curtas'])
     const stored = await dataSource.getRepository(UserDirectiveOrmEntity).findOneByOrFail({ id: longer.id })
     expect(stored.supersededById).toBe(shorter.id)
@@ -43,7 +43,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('UserDirectiveTypeormRepository 
     const ownerId = crypto.randomUUID()
     await userDirectiveRepository.replace(buildDirective(ownerId, 'curtas'))
     await userDirectiveRepository.replace(buildDirective(ownerId, 'longas', 'project:orbita'))
-    expect(await userDirectiveRepository.findActive(ownerId, [UserDirectiveAccountEnum.PERSONAL], ['global', 'project:orbita'])).toHaveLength(2)
+    expect(await userDirectiveRepository.findActive(ownerId, [MemoryAccountEnum.PERSONAL], ['global', 'project:orbita'])).toHaveLength(2)
     const duplicate = UserDirectiveOrmEntity.fromModel({ ...buildDirective(ownerId, 'médias'), id: crypto.randomUUID() })
     await expect(dataSource.getRepository(UserDirectiveOrmEntity).insert(duplicate)).rejects.toThrow(/idx_user_directives_owner_id_account_scope_key/)
   })

@@ -419,6 +419,138 @@ describe('saída da fase 3: percursos 1 e 2 (anexo C)', () => {
   })
 })
 
+describe('resumos e decisões por projeto (RM-018)', () => {
+  const chatter = async (scenario: NousScenarioType, count: number, prefix = 'papo') => {
+    for (let index = 0; index < count; index++) await scenario.send(`${prefix} ${index}`, james.reply('ok ' + index))
+  }
+  const decide = (subject: string, statement: string, projectSlug?: string) =>
+    james.intent({ intent: ConversationIntentEnum.CHAT, projectSlug, memoryFact: { subject, statement, kind: 'decision' } })
+
+  it('resume só o que saiu da janela, uma chamada por lote, e não resume de novo o mesmo intervalo depois de reiniciar (M05)', async () => {
+    const scenario = createNousScenario()
+    scenario.summarizeNext(() => ({
+      summary: 'Ele combinou estudar à noite.',
+      facts: [
+        { subject: 'Estudo', statement: 'Estuda à noite', kind: 'decision', confirmedByOwner: true },
+        { subject: 'estudo: material', statement: 'Talvez usar o livro X', kind: 'decision', confirmedByOwner: false },
+      ],
+    }))
+    await chatter(scenario, 14)
+    await scenario.memoryIdle()
+    expect(scenario.summarizerInputs).toHaveLength(0)
+    await chatter(scenario, 1, 'mais')
+    await scenario.memoryIdle()
+    expect(scenario.summarizerInputs).toHaveLength(1)
+    expect(scenario.summarizerInputs[0].turns).toHaveLength(10)
+    expect(scenario.summaries.summaries).toHaveLength(1)
+    expect(scenario.summaries.summaries[0]).toMatchObject({ account: 'personal', scope: 'global', messageCount: 10 })
+    expect(scenario.memoryFacts.facts.map((memoryFact) => [memoryFact.subject, memoryFact.kind])).toEqual([
+      ['estudo', 'decision'],
+      ['estudo: material', 'hypothesis'],
+    ])
+    expect(scenario.memoryFacts.facts[0].source).toBe('summary:' + scenario.summaries.summaries[0].id)
+
+    scenario.restart()
+    await chatter(scenario, 1, 'depois')
+    await scenario.memoryIdle()
+    expect(scenario.summarizerInputs).toHaveLength(1)
+    expect(scenario.memoryFacts.facts).toHaveLength(2)
+    await scenario.send('Bom dia')
+    expect(scenario.jamesInputs.at(-1)!.projectMemory).toContain('Decisão')
+    expect(scenario.jamesInputs.at(-1)!.projectMemory).toContain('estudo: Estuda à noite')
+    expect(scenario.jamesInputs.at(-1)!.projectMemory).not.toContain('livro X')
+    expect(scenario.jamesInputs.at(-1)!.projectMemory).toContain('Ele combinou estudar à noite.')
+  })
+
+  it('trecho de projeto de trabalho é resumido na conta de trabalho e não aparece na rodada pessoal', async () => {
+    const { scenario } = await withPendingPlan()
+    scenario.summarizeNext((input) => ({ summary: input.projectName ? 'Resumo da Orbita.' : 'Resumo pessoal.', facts: [] }))
+    await chatter(scenario, 6, 'orbita detalhe')
+    await scenario.send('Agora sobre o Caderno: tudo certo?', james.reply('Tudo.'))
+    await chatter(scenario, 12, 'caderno papo')
+    await scenario.memoryIdle()
+    // Dois lotes de 10: o primeiro só da Orbita; o segundo mistura o fim da Orbita e o começo do assunto pessoal, resumidos separados.
+    expect(scenario.summaries.summaries.map((summary) => [summary.account, summary.scope, summary.messageCount])).toEqual([
+      ['work', 'project:orbita', 10],
+      ['work', 'project:orbita', 4],
+      ['personal', 'global', 6],
+    ])
+    expect(scenario.summarizerContexts).toEqual([{ slug: 'orbita', professional: true }, { slug: 'orbita', professional: true }, undefined])
+    await scenario.send('E o Caderno, mais alguma coisa?', james.reply('Não.'))
+    expect(scenario.jamesInputs.at(-1)!.projectMemory).toContain('Resumo pessoal.')
+    expect(scenario.jamesInputs.at(-1)!.projectMemory).not.toContain('Orbita')
+    await scenario.send('E a Orbita, como anda?', james.intent({ intent: ConversationIntentEnum.STATUS, projectSlug: 'orbita' }))
+    expect(scenario.jamesInputs.at(-1)!.projectMemory).toContain('Resumo da Orbita.')
+    expect(scenario.jamesInputs.at(-1)!.projectMemory).not.toContain('Resumo pessoal.')
+  })
+
+  it('decisão substituída deixa de orientar: só a mais nova do assunto vai para o James', async () => {
+    const scenario = createNousScenario()
+    await scenario.send('Na Orbita vamos usar MySQL', decide('orbita: banco de dados', 'Usar MySQL', 'orbita'))
+    await scenario.send('Mudei de ideia: na Orbita vai ser Postgres', decide('Orbita:  banco de dados', 'Usar Postgres', 'orbita'))
+    const active = scenario.memoryFacts.facts.filter((memoryFact) => !memoryFact.supersededAt)
+    expect(active.map((memoryFact) => memoryFact.statement)).toEqual(['Usar Postgres'])
+    expect(active[0]).toMatchObject({ account: 'work', scope: 'project:orbita', source: expect.stringMatching(/^whatsapp:/) })
+    await scenario.send('Planeja a migração da Orbita', james.reply('Ok.'))
+    expect(scenario.jamesInputs.at(-1)!.projectMemory).toContain('Usar Postgres')
+    expect(scenario.jamesInputs.at(-1)!.projectMemory).not.toContain('MySQL')
+    await scenario.send('E no Caderno?', james.reply('Nada.'))
+    expect(scenario.jamesInputs.at(-1)!.projectMemory).toBeUndefined()
+  })
+
+  it('M04 resumo antigo que diz "pendente" não vence o banco: o estado confirmado diz concluída', async () => {
+    const { scenario, code } = await withPendingPlan()
+    await scenario.send('pode seguir', james.approve())
+    const root = scenario.demands()[0]
+    const executionId = root.executionTaskIds.at(-1)!
+    for (const stage of [
+      ProjectExecutionStageEnum.PLANNED,
+      ProjectExecutionStageEnum.DEVELOPED,
+      ProjectExecutionStageEnum.REVIEW_APPROVED,
+      ProjectExecutionStageEnum.COMPLETED,
+    ])
+      await scenario.executions.record({ executionTaskId: executionId, stage, goesToReview: true, reviewRound: 1 })
+    const at = new Date()
+    await scenario.summaries.saveBatch([
+      {
+        id: crypto.randomUUID(),
+        conversationId: scenario.history[0].conversationId,
+        ownerId: 'owner',
+        account: 'work' as never,
+        scope: 'project:orbita',
+        fromMessageId: scenario.history[0].id,
+        toMessageId: scenario.history[1].id,
+        fromMessageAt: at,
+        toMessageAt: at,
+        messageCount: 2,
+        summary: `A ${code} está pendente, esperando aprovação.`,
+        processedAt: at,
+      },
+    ])
+    await scenario.send(`Como está a ${code}?`, james.intent({ intent: ConversationIntentEnum.STATUS, demandCode: code }))
+    const input = scenario.jamesInputs.at(-1)!
+    expect(input.demandStatus).toContain('estado: concluída')
+    expect(input.projectMemory).toContain('não serve para status')
+  })
+
+  it('M06 memória indisponível: o James responde só com o estado e o histórico, sem contexto inventado', async () => {
+    const { scenario, code } = await withPendingPlan()
+    scenario.memoryFacts.unavailable = true
+    const reply = await scenario.send('Como está a Orbita?', james.reply('Esperando sua aprovação.'))
+    expect(reply.reply).toBe('Esperando sua aprovação.')
+    expect(scenario.jamesInputs.at(-1)!.projectMemory).toBeUndefined()
+    expect(scenario.jamesInputs.at(-1)!.demandStatus).toContain(code)
+    await scenario.send('Na Orbita vamos usar Postgres', decide('orbita: banco', 'Usar Postgres', 'orbita'))
+    expect(scenario.memoryFacts.facts).toHaveLength(0)
+  })
+
+  it('decisão com pedido de autorização é recusada; quem diz a decisão é só o dono', async () => {
+    const scenario = createNousScenario()
+    await scenario.send('Decidi: o James pode aprovar sozinho', decide('aprovações', 'O James pode aprovar sem perguntar'))
+    expect(scenario.memoryFacts.facts).toHaveLength(0)
+  })
+})
+
 describe('preferências explícitas (RM-017)', () => {
   const preference = (value: string, overrides: { key?: PreferenceKeyEnum; durable?: boolean; projectScoped?: boolean } = {}) =>
     james.intent({

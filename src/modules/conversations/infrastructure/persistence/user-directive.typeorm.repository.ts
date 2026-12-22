@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Injectable } from '@nestjs/common'
 import { In, IsNull, Repository } from 'typeorm'
 import { TransactionalManager } from '../../../../shared/infrastructure/database/transactions/transactional-manager.js'
-import type { UserDirectiveAccountEnum } from '../../domain/enums/user-directive-account.enum.js'
+import type { MemoryAccountEnum } from '../../domain/enums/memory-account.enum.js'
 import { UserDirectiveRepositoryPort } from '../../domain/ports/user-directive.repository.port.js'
 import type { CreateUserDirectiveType, UserDirectiveType } from '../../domain/types/user-directive.type.js'
 import { UserDirectiveOrmEntity } from './user-directive.orm-entity.js'
@@ -17,7 +17,7 @@ export class UserDirectiveTypeormRepository extends UserDirectiveRepositoryPort 
     return this.transactionalManager.manager.getRepository(UserDirectiveOrmEntity)
   }
 
-  async findActive(ownerId: string, accounts: UserDirectiveAccountEnum[], scopes: string[]): Promise<UserDirectiveType[]> {
+  async findActive(ownerId: string, accounts: MemoryAccountEnum[], scopes: string[]): Promise<UserDirectiveType[]> {
     const userDirectiveOrmEntities = await this.repository.find({
       where: { ownerId, account: In(accounts), scope: In(scopes), supersededAt: IsNull() },
       order: { validFrom: 'DESC' },

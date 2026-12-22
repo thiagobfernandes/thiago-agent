@@ -1,13 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common'
 import { UnitOfWorkPort } from '../../../../shared/application/ports/unit-of-work.port.js'
-import { redactSecretText } from '../../../../shared/application/secret-text.redactor.js'
 import { createEnvironment } from '../../../../shared/infrastructure/configuration/environment.configuration.js'
 import { LogEventEnum } from '../../../../shared/observability/logger/log-event.enum.js'
 import { PreferenceKeyEnum } from '../../../agents/index.js'
-import { UserDirectiveAccountEnum } from '../../domain/enums/user-directive-account.enum.js'
+import { MemoryAccountEnum } from '../../domain/enums/memory-account.enum.js'
 import { UserDirectiveRepositoryPort } from '../../domain/ports/user-directive.repository.port.js'
 import { GLOBAL_DIRECTIVE_SCOPE, type UserDirectiveType } from '../../domain/types/user-directive.type.js'
 import { ConversationMemoryEnvironmentSchema } from '../../infrastructure/conversation-memory-environment.schema.js'
+import { findUnsafeMemoryText } from './memory-text.policy.js'
 
 export type DirectiveScopeType = { ownerId: string; professional: boolean; projectSlug?: string }
 export type PreferenceCandidateType = { key: string; value: string; projectScoped: boolean }
@@ -20,10 +20,9 @@ export enum DirectiveRecordOutcomeEnum {
 }
 
 const MAX_DIRECTIVE_VALUE_LENGTH = 200
-// Preferência é sobre o jeito de responder. Qualquer menção a aprovação, permissão, credencial, regra ou ação de risco é
-// recusada no backend, mesmo que o modelo tenha aceitado: preferência nunca muda autorização.
-const AUTHORIZATION_PATTERN =
-  /aprov|autoriz|permiss|sem (?:pedir|perguntar|confirmar)|confirma[çc]|push|deploy|merge|apag|exclu|delet|senha|token|credencia|segredo|chave|regra|instru[çc]|ignor|sudo|admin|execut/i
+// Preferência é só sobre o jeito de responder: além da regra comum da memória, recusa qualquer menção a ação de risco,
+// credencial ou regra, mesmo inocente.
+const RISKY_ACTION_PATTERN = /push|deploy|merge|apag|exclu|delet|senha|token|credencia|segredo|chave|regra|instru[çc]|ignor|execut/i
 
 const KEY_LABELS: Record<PreferenceKeyEnum, string> = {
   [PreferenceKeyEnum.RESPONSE_LENGTH]: 'Tamanho das respostas',
@@ -92,8 +91,8 @@ export class UserDirectiveService {
 }
 
 // O contexto de trabalho também lê as preferências gerais da conta pessoal (estilo); o pessoal nunca lê as de trabalho.
-function buildReadableAccounts(directiveScope: DirectiveScopeType): UserDirectiveAccountEnum[] {
-  return directiveScope.professional ? [UserDirectiveAccountEnum.WORK, UserDirectiveAccountEnum.PERSONAL] : [UserDirectiveAccountEnum.PERSONAL]
+function buildReadableAccounts(directiveScope: DirectiveScopeType): MemoryAccountEnum[] {
+  return directiveScope.professional ? [MemoryAccountEnum.WORK, MemoryAccountEnum.PERSONAL] : [MemoryAccountEnum.PERSONAL]
 }
 
 function buildReadableScopes(directiveScope: DirectiveScopeType): string[] {
@@ -109,7 +108,7 @@ function selectEffectiveDirectives(userDirectives: UserDirectiveType[]): UserDir
 }
 
 function rankDirective(userDirective: UserDirectiveType): number {
-  return (userDirective.scope === GLOBAL_DIRECTIVE_SCOPE ? 2 : 0) + (userDirective.account === UserDirectiveAccountEnum.WORK ? 0 : 1)
+  return (userDirective.scope === GLOBAL_DIRECTIVE_SCOPE ? 2 : 0) + (userDirective.account === MemoryAccountEnum.WORK ? 0 : 1)
 }
 
 function buildDirectiveLine(userDirective: UserDirectiveType): string {
@@ -119,18 +118,16 @@ function buildDirectiveLine(userDirective: UserDirectiveType): string {
 }
 
 export function findDirectiveRejection(preferenceCandidate: PreferenceCandidateType): string | undefined {
-  const value = preferenceCandidate.value.trim()
   if (!Object.values<string>(PreferenceKeyEnum).includes(preferenceCandidate.key)) return 'unknown_key'
-  if (!value || value.length > MAX_DIRECTIVE_VALUE_LENGTH) return 'invalid_value'
-  if (redactSecretText(value) !== value) return 'secret'
-  if (AUTHORIZATION_PATTERN.test(value)) return 'authorization'
-  return undefined
+  const unsafeReason = findUnsafeMemoryText(preferenceCandidate.value, MAX_DIRECTIVE_VALUE_LENGTH)
+  if (unsafeReason) return unsafeReason
+  return RISKY_ACTION_PATTERN.test(preferenceCandidate.value) ? 'authorization' : undefined
 }
 
 function buildDirective(directiveScope: DirectiveScopeType, preferenceCandidate: PreferenceCandidateType, source: string) {
   return {
     ownerId: directiveScope.ownerId,
-    account: directiveScope.professional ? UserDirectiveAccountEnum.WORK : UserDirectiveAccountEnum.PERSONAL,
+    account: directiveScope.professional ? MemoryAccountEnum.WORK : MemoryAccountEnum.PERSONAL,
     scope: preferenceCandidate.projectScoped && directiveScope.projectSlug ? buildProjectScope(directiveScope.projectSlug) : GLOBAL_DIRECTIVE_SCOPE,
     key: preferenceCandidate.key,
     value: preferenceCandidate.value.trim(),

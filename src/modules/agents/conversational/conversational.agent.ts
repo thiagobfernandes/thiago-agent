@@ -38,6 +38,9 @@ export class ConversationalAgent extends BaseAgent<ConversationalInputType, Conv
       ...(conversationalInput.demandStatus
         ? [buildPromptSection('Estado confirmado das demandas (fonte da verdade, mais novo que o histórico)', conversationalInput.demandStatus)]
         : []),
+      ...(conversationalInput.projectMemory
+        ? [buildPromptSection('Memória do projeto (pode estar desatualizada; o estado confirmado vale mais)', conversationalInput.projectMemory)]
+        : []),
       ...(conversationalInput.directives
         ? [
             buildPromptSection(

@@ -6,6 +6,11 @@ import { ConversationOrmEntity } from '../../src/modules/conversations/infrastru
 import { AgentAccountEnum } from '../../src/shared/agent-kit/domain/agent-account.enum.js'
 import { AgentRoleEnum } from '../../src/shared/agent-kit/domain/agent-role.enum.js'
 import { CorrelationContext } from '../../src/shared/observability/context/correlation-context.js'
+import { ConversationSummaryService } from '../../src/modules/conversations/application/services/conversation-summary.service.js'
+import { ProjectMemoryService } from '../../src/modules/conversations/application/services/project-memory.service.js'
+import type { ConversationSummaryMarkerType } from '../../src/modules/conversations/domain/types/conversation-summary.type.js'
+import { ConversationSummaryInMemoryRepository } from '../../src/modules/conversations/infrastructure/persistence/conversation-summary.in-memory.repository.js'
+import { MemoryFactInMemoryRepository } from '../../src/modules/conversations/infrastructure/persistence/memory-fact.in-memory.repository.js'
 import { UserDirectiveService } from '../../src/modules/conversations/application/services/user-directive.service.js'
 import { UserDirectiveInMemoryRepository } from '../../src/modules/conversations/infrastructure/persistence/user-directive.in-memory.repository.js'
 import { InboundEventService } from '../../src/modules/conversations/application/services/inbound-event.service.js'
@@ -23,7 +28,13 @@ import {
   PlannedTaskTypeEnum,
   ProjectIntentEnum,
 } from '../../src/modules/agents/index.js'
-import type { ConversationDecisionType, ConversationalInputType, PlannedTaskType, ConversationIntentOutputType } from '../../src/modules/agents/index.js'
+import type {
+  ConversationDecisionType,
+  ConversationalInputType,
+  ConversationSummarizerInputType,
+  PlannedTaskType,
+  ConversationIntentOutputType,
+} from '../../src/modules/agents/index.js'
 import { ProjectEntity } from '../../src/modules/project-management/domain/entities/project.entity.js'
 import type { ProjectTaskEntity } from '../../src/modules/project-management/domain/entities/project-task.entity.js'
 import type { TaskActivityEntity } from '../../src/modules/project-management/domain/entities/task-activity.entity.js'
@@ -280,6 +291,11 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
       return conversationMessageEntity
     },
     findMessageById: async (id: string) => history.find((conversationMessageEntity) => conversationMessageEntity.id === id)!,
+    // Pela ordem de gravação, como o banco por horário (os testes gravam várias mensagens no mesmo milissegundo).
+    findMessagesAfter: async (_conversationId: string, marker: ConversationSummaryMarkerType | undefined, limit: number) => {
+      const markerIndex = marker ? history.findIndex((conversationMessageEntity) => conversationMessageEntity.id === marker.toMessageId) : -1
+      return history.slice(markerIndex + 1, markerIndex + 1 + limit)
+    },
     saveConversation: async (saved: ConversationEntity) => {
       conversation = saved
     },
@@ -288,6 +304,27 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
   const inboundEventRepository = new InboundEventInMemoryRepository()
   // Compartilhado entre "processos", como o banco: preferências sobrevivem ao restart().
   const userDirectiveRepository = new UserDirectiveInMemoryRepository()
+  const memoryFactRepository = new MemoryFactInMemoryRepository()
+  const conversationSummaryRepository = new ConversationSummaryInMemoryRepository()
+  // Resumidor falso: devolve o roteiro e registra o que leu e em qual conta rodou.
+  type SummarizerOutputType = {
+    summary: string
+    facts: { subject: string; statement: string; kind: 'decision' | 'fact' | 'hypothesis'; confirmedByOwner: boolean }[]
+  }
+  let summarizerScript: (input: ConversationSummarizerInputType) => SummarizerOutputType = () => ({ summary: 'Conversa antiga resumida.', facts: [] })
+  const summarizerInputs: ConversationSummarizerInputType[] = []
+  const summarizerContexts: (ContextProjectType | undefined)[] = []
+  const conversationSummarizerAgent = {
+    execute: async (input: ConversationSummarizerInputType) => {
+      summarizerInputs.push(input)
+      summarizerContexts.push(CorrelationContext.get().contextProject)
+      return { output: summarizerScript(input) }
+    },
+  }
+  const projectMemory = new ProjectMemoryService(memoryFactRepository, conversationSummaryRepository, asPort(unit))
+  const buildSummaryService = () =>
+    new ConversationSummaryService(asPort(conversationHistory), asPort(conversationSummarizerAgent), conversationSummaryRepository, projectMemory, asPort(unit))
+  let conversationSummaryService = buildSummaryService()
   const jamesInputs: ConversationalInputType[] = []
   // Projeto em cujo contexto o James rodou (o runtime real escolhe a conta por ele). undefined = conta pessoal sem projeto.
   const jamesContexts: (ContextProjectType | undefined)[] = []
@@ -314,6 +351,8 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
       new InboundEventService(inboundEventRepository),
       atlas,
       new UserDirectiveService(userDirectiveRepository, asPort(unit)),
+      projectMemory,
+      conversationSummaryService,
     )
   let useCase = buildUseCase()
   const sentReplies: string[] = []
@@ -331,6 +370,7 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
 
   // Novo processo (outro id de reserva) sobre os mesmos dados.
   function restart() {
+    conversationSummaryService = buildSummaryService()
     useCase = buildUseCase()
   }
 
@@ -391,6 +431,15 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
     sentReplies,
     restart,
     userDirectives: userDirectiveRepository,
+    memoryFacts: memoryFactRepository,
+    summaries: conversationSummaryRepository,
+    summarizerInputs,
+    summarizerContexts,
+    summarizeNext: (script: typeof summarizerScript) => {
+      summarizerScript = script
+    },
+    // Espera o resumo que roda depois da resposta (fora do caminho dela).
+    memoryIdle: () => conversationSummaryService.whenIdle(),
     planRevisions: () => planRevisionRepository.revisions,
     failJamesOnWorkAccount,
     plannerCalls,

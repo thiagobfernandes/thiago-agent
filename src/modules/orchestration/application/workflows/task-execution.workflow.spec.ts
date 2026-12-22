@@ -39,7 +39,7 @@ function buildFakeAgents(blockingQuestions: string[] = [], track = ExecutionTrac
     learningPathArchitect as unknown as LearningPathArchitectAgent,
     journal,
   )
-  return { workflow, callOrder, supervisor, developer, reviewer, learningPathArchitect }
+  return { workflow, callOrder, supervisor, developer, reviewer, documentation, finalizer, learningPathArchitect }
 }
 
 const workflowInput = {
@@ -63,6 +63,20 @@ describe('TaskExecutionWorkflow', () => {
     expect(callOrder).toEqual(['supervisor', 'developer', 'reviewer', 'documentation', 'finalizer'])
     expect(finalState.finalMessage).toBe('Pronto, alterei src/a.ts.')
     expect(finalState.totalCostUsd).toBeCloseTo(0.47)
+  })
+
+  it('passes the technical decision proposals of the documentation to the finalizer as a question, without registering anything', async () => {
+    const { workflow, documentation, finalizer } = buildFakeAgents()
+    documentation.execute.mockResolvedValueOnce(
+      buildResult({ summary: 'docs', updatedFiles: ['README.md'], decisionProposals: ['Trocar o cliente HTTP por fetch nativo'] }, 0.05),
+    )
+
+    await workflow.run(workflowInput, 'thread-task')
+
+    expect(finalizer.execute).toHaveBeenCalledWith(
+      expect.objectContaining({ documentationSummary: 'docs\nDecisões técnicas para você decidir se registra:\n- Trocar o cliente HTTP por fetch nativo' }),
+      expect.anything(),
+    )
   })
 })
 

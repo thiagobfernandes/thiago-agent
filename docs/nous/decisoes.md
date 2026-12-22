@@ -479,7 +479,7 @@ Isso resolve C29 mesmo quando o modelo erra a leitura. O cenário que prova isso
 
 ## RM-017
 
-- **Tabela nova `user_directives` no módulo conversations, criada pelo `DB_SYNCHRONIZE`** como as outras do módulo (que não tem migrações). Com synchronize desligado em produção, a tabela, o enum `user_directive_account_enum` e o índice único parcial `idx_user_directives_owner_id_account_scope_key` (WHERE `superseded_at IS NULL`) precisam ser criados antes de ativar. **Para revisão.**
+- **Tabela nova `user_directives` no módulo conversations, criada pelo `DB_SYNCHRONIZE`** como as outras do módulo (que não tem migrações). Com synchronize desligado em produção, a tabela, o enum `memory_account_enum` (nome final desde RM-018) e o índice único parcial `idx_user_directives_owner_id_account_scope_key` (WHERE `superseded_at IS NULL`) precisam ser criados antes de ativar. **Para revisão.**
 - **Chaves fechadas** (`response_length`, `response_format`, `tone`, `language`, `address`). Preferência fora da lista é recusada. Ampliar a lista é mudança de código revisada, não algo que a conversa faça. **Para revisão.**
 - **Recusa por padrão de texto** no valor: aprovação, autorização, permissão, "sem perguntar/confirmar", push, deploy, merge, apagar/excluir, senha, token, credencial, segredo, chave, regra, instrução, ignorar, sudo, admin, executar. Pode recusar uma preferência legítima que use essas palavras (ex.: "chave" num sentido inocente). Erra para o lado seguro. **Para revisão.**
 - **Isolamento:** a rodada pessoal lê só preferências ditas em rodada pessoal; a de trabalho lê as de trabalho e as gerais pessoais (estilo vale nos dois). Se a de trabalho e a pessoal tiverem a mesma chave, vale a de trabalho; projeto vence global. **Para revisão.**
@@ -487,4 +487,16 @@ Isso resolve C29 mesmo quando o modelo erra a leitura. O cenário que prova isso
 - **Exceção pontual não é gravada** (`durable: false` cai no resolvedor). A precedência "mensagem atual antes da preferência" está no prompt do James, que recebe as preferências numa seção própria dizendo que não mudam permissões.
 - **Só o dono** registra e recebe preferências; quem não é o dono nem passa pela memória.
 - **Falha da memória:** leitura vira contexto vazio (log `memory.unavailable`); gravação vira aviso ao dono de que não ficou registrada.
+
+## RM-018
+
+- **Agente novo pequeno, `conversation-summarizer`** (sem ferramentas, modelo econômico, papel de conversa para usar a mesma conta do James). Nenhum agente existente resume conversa: o James tem ferramentas e um contrato de decisão, e o Finalizer escreve o fim de tarefa. **Para revisão.**
+- **Decisões ditas na conversa vêm do próprio James** (campo `memoryFact`), sem chamada extra. O backend só grava se a mensagem é do dono e o texto passa pela política da memória (sem autorização, sem segredo).
+- **Gatilho por limite do histórico:** resumo quando pelo menos 10 mensagens saíram da janela de 20, até 60 por lote, um lote por vez no processo, depois da resposta. Uma conversa antiga recupera o atraso aos poucos (um lote por turno). **Para revisão.**
+- **Marca de processamento por conversa** (a última mensagem do lote). Um lote sem nada visível em escopo conhecido grava só a marca (resumo vazio, que não entra no prompt). Mensagens no mesmo milissegundo da marca podem ficar de fora (caso raro, aceito).
+- **Escopo do resumo e do fato:** projeto protegido tem escopo próprio na conta dele (trabalho ou pessoal confidencial). O resto é o global pessoal. A rodada pessoal não lê nada de projeto protegido, e a de trabalho não lê o global pessoal. Diferente das preferências (RM-017), que levam o estilo pessoal ao trabalho. **Para revisão.**
+- **Hipótese:** fato que o dono não confirmou (segundo o resumidor) vira hipótese. Fica guardada para RM-019 explicar de onde veio, mas não entra no prompt nem substitui decisão.
+- **Estado ilegível:** a falha em `demandStatus` não derruba mais a conversa. O James recebe "Indisponível agora" e a memória fica fora do prompt, para nenhuma ação se basear em resumo antigo.
+- **Documentation:** registra decisão técnica só onde o repositório já tem registro de decisões. Sem esse lugar, devolve `decisionProposals`, que viram pergunta ao dono na mensagem final. Não cria pasta de ADR por conta própria.
+- **Tabelas novas `memory_facts` e `conversation_summaries`** (e os enums `memory_account_enum`, que agora também é o de `user_directives`, e `memory_fact_kind_enum`) seguem o `DB_SYNCHRONIZE` do módulo. Com synchronize desligado, criar antes de ativar.
 

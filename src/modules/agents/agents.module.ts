@@ -4,6 +4,7 @@ import { KnowledgeModule } from '../knowledge/index.js'
 import { ConversationalAgent } from './conversational/conversational.agent.js'
 import { DeveloperAgent } from './developer/developer.agent.js'
 import { DocumentationAgent } from './documentation/documentation.agent.js'
+import { ConversationSummarizerAgent } from './conversation-summarizer/conversation-summarizer.agent.js'
 import { FinalizerAgent } from './finalizer/finalizer.agent.js'
 import { LearningPathArchitectAgent } from './learning-path-architect/learning-path-architect.agent.js'
 import { LibraryAgentKnowledgeAdapter } from './knowledge/library-agent-knowledge.adapter.js'
@@ -20,6 +21,7 @@ const agents = [
   ReviewerAgent,
   DocumentationAgent,
   FinalizerAgent,
+  ConversationSummarizerAgent,
   LearningPathArchitectAgent,
   StudyGuideAgent,
   MastersAdvisorAgent,

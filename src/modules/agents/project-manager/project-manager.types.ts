@@ -25,7 +25,7 @@ export type ProjectTaskSnapshotType = {
 }
 
 export type ProjectManagerInputType = {
-  tools?:readonly import('../../../shared/agent-kit/domain/agent-tool.js').AgentCustomToolType[]
+  tools?: readonly import('../../../shared/agent-kit/domain/agent-tool.js').AgentCustomToolType[]
   mode: ProjectManagerModeEnum
   request: string
   projects: ProjectSnapshotType[]
