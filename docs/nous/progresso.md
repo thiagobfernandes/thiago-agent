@@ -1,0 +1,25 @@
+# NOUS · Progresso do roadmap de evolução
+
+Checklist do roadmap (arquivo local `NOUS-Roadmap-Claude-Code.md`, fora do Git porque cita clientes). Estados: **concluída**, **já atendida**, **parcial**, **bloqueada**, **adiada por critério**, **pendente**. Só os dois primeiros marcam o checkbox.
+
+Para não confundir com os códigos de demanda do projeto NOUS no Trello, commits e cartões citam as tarefas do roadmap como `RM-xxx`.
+
+| Tarefa | Estado | Evidência / observação |
+|---|---|---|
+| [x] RM-001 Linha de base | concluída (21/12/2026) | [`linha-de-base.md`](linha-de-base.md). Branch `docs/nous-001-linha-de-base` |
+| [ ] RM-002 Cenários reproduzíveis | pendente | Começar tornando a suíte hermética (`AGENT_WORKSPACE_PATH`) |
+| [ ] RM-003 Fallback para desenvolvimento | parcial (PR #7, mocks) | Verbos de análise viram `Audit`; fallback geral ainda existe |
+| [ ] RM-004 Isolamento de contas | pendente | Conflito com a decisão "James decide sempre" (linha de base 6.3) |
+| [ ] RM-005 Entrada e efeitos repetíveis | parcial | Plano e aprovação idempotentes; entrada sem dedupe por `messageId` |
+| [ ] RM-006 Vínculo conversa/demanda/revisão | pendente | |
+| [ ] RM-007 Referências e complementos | parcial (PR #7, mocks) | |
+| [ ] RM-008 Planejamento na conta de trabalho | parcial (PR #7, mocks) | Falta validação real e medição de turnos |
+| [ ] RM-009 Plano estruturado | pendente | |
+| [ ] RM-010 Estado real para o James | pendente | |
+| [ ] RM-011 Contrato de intenção e personalidade | parcial (PR #7) | Personalidade separada; sem saída estruturada `intent` |
+| [ ] RM-012 Roteamento centralizado | pendente | |
+| [ ] RM-013 Aprovação vinculada à versão | pendente | PR #7 conflita com C29 (linha de base 6.2) |
+| [ ] RM-014 Cancelamento e retomada | parcial (PR #7, mocks) | Sem parada de execução em andamento |
+| [ ] RM-015 Mensagens WhatsApp e Slack | parcial (PR #7, mocks) | |
+| [ ] RM-016 Primeira versão utilizável | pendente | |
+| [ ] RM-017 a RM-030 | pendente | |
