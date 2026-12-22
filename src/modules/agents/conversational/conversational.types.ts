@@ -20,6 +20,8 @@ export type ConversationalInputType = {
   projects?: string[]
   // O plano em discussão é uma demanda do Atlas (e não um plano do próprio James): ajuste sem código vai para ele.
   pendingProjectPlan?: boolean
+  // Preferências vigentes do dono no escopo da rodada (RM-017), já ordenadas e cortadas no orçamento.
+  directives?: string
 }
 
 // O que o modelo devolve (anexo B). São sugestões: o resolvedor valida e decide a rota.

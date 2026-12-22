@@ -6,6 +6,8 @@ import { ConversationOrmEntity } from '../../src/modules/conversations/infrastru
 import { AgentAccountEnum } from '../../src/shared/agent-kit/domain/agent-account.enum.js'
 import { AgentRoleEnum } from '../../src/shared/agent-kit/domain/agent-role.enum.js'
 import { CorrelationContext } from '../../src/shared/observability/context/correlation-context.js'
+import { UserDirectiveService } from '../../src/modules/conversations/application/services/user-directive.service.js'
+import { UserDirectiveInMemoryRepository } from '../../src/modules/conversations/infrastructure/persistence/user-directive.in-memory.repository.js'
 import { InboundEventService } from '../../src/modules/conversations/application/services/inbound-event.service.js'
 import { PlanRevisionInMemoryRepository } from '../../src/modules/project-management/infrastructure/persistence/plan-revision.in-memory.repository.js'
 import { ConfirmReplySentUseCase } from '../../src/modules/conversations/application/use-cases/confirm-reply-sent.use-case.js'
@@ -284,6 +286,8 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
   }
   // Um repositório de eventos compartilhado entre "processos": `restart()` troca o serviço (novo id de processo), não os dados.
   const inboundEventRepository = new InboundEventInMemoryRepository()
+  // Compartilhado entre "processos", como o banco: preferências sobrevivem ao restart().
+  const userDirectiveRepository = new UserDirectiveInMemoryRepository()
   const jamesInputs: ConversationalInputType[] = []
   // Projeto em cujo contexto o James rodou (o runtime real escolhe a conta por ele). undefined = conta pessoal sem projeto.
   const jamesContexts: (ContextProjectType | undefined)[] = []
@@ -309,6 +313,7 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
       asPort({}),
       new InboundEventService(inboundEventRepository),
       atlas,
+      new UserDirectiveService(userDirectiveRepository, asPort(unit)),
     )
   let useCase = buildUseCase()
   const sentReplies: string[] = []
@@ -385,6 +390,7 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[] }
     jamesContexts,
     sentReplies,
     restart,
+    userDirectives: userDirectiveRepository,
     planRevisions: () => planRevisionRepository.revisions,
     failJamesOnWorkAccount,
     plannerCalls,

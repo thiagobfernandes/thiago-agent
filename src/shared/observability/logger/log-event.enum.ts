@@ -11,6 +11,10 @@ export enum LogEventEnum {
   JOB_DELAYED_AUTOMATIC_RETRY = 'job.automatic_retry.delayed',
   TASK_AUTOMATIC_RETRY_SCHEDULED = 'task.automatic_retry.scheduled',
   TASK_EXECUTION_CANCELED = 'task.execution.canceled',
+  MEMORY_UNAVAILABLE = 'memory.unavailable',
+  MEMORY_DIRECTIVE_RECORDED = 'memory.directive.recorded',
+  MEMORY_DIRECTIVE_REJECTED = 'memory.directive.rejected',
+  MEMORY_CONTEXT_TRUNCATED = 'memory.context.truncated',
   TASK_USAGE_LIMIT_PAUSED = 'task.usage_limit.paused',
 
   WORKFLOW_STARTED = 'workflow.started',

@@ -86,6 +86,8 @@ function baseDecision({ intentOutput, projectSlug, demandCode }: ResolutionConte
     demandCode,
     // Nota só existe em ajuste ou aprovação; numa pergunta o plano fica intacto.
     note: intentOutput.intent === Intent.REFINE || intentOutput.intent === Intent.APPROVE ? intentOutput.note?.trim() || undefined : undefined,
+    // Só a preferência declarada como duradoura segue para o registro; o resto vale apenas para esta resposta.
+    preference: intentOutput.intent === Intent.PREFERENCE && intentOutput.preference?.durable ? intentOutput.preference : undefined,
   }
 }
 

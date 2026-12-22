@@ -2,6 +2,7 @@ import { ConversationActionEnum as Action } from './conversation-action.enum.js'
 import { MISSING_TARGET_REPLY, NOTHING_TO_APPROVE_REPLY, UNKNOWN_PROJECT_REPLY, resolveConversationDecision } from './conversation-decision.resolver.js'
 import { ConversationIntentEnum as Intent } from './conversation-intent.enum.js'
 import type { ConversationalInputType, ConversationIntentOutputType } from './conversational.types.js'
+import { PreferenceKeyEnum } from './preference-key.enum.js'
 import { ProjectIntentEnum } from './project-intent.enum.js'
 import { SpecialistEnum } from './specialist.enum.js'
 
@@ -19,6 +20,13 @@ describe('resolveConversationDecision', () => {
     ['pergunta', Intent.QUESTION],
   ])('%s responde sem efeito', (_name, intent) => {
     expect(resolve({ intent, projectSlug: 'orbita' })).toMatchObject({ action: Action.REPLY, reply: 'resposta do modelo' })
+  })
+
+  it('M01/M02 preferência duradoura segue para o registro; a pontual e a de outra intenção não', () => {
+    const preference = { key: PreferenceKeyEnum.RESPONSE_LENGTH, value: 'curtas', durable: true, projectScoped: false }
+    expect(resolve({ intent: Intent.PREFERENCE, preference })).toMatchObject({ action: Action.REPLY, preference })
+    expect(resolve({ intent: Intent.PREFERENCE, preference: { ...preference, durable: false } }).preference).toBeUndefined()
+    expect(resolve({ intent: Intent.QUESTION, preference }).preference).toBeUndefined()
   })
 
   it('C03 status de projeto da lista vai ao Atlas como consulta; sem projeto, o James responde pelo estado confirmado', () => {

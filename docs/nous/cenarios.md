@@ -18,7 +18,7 @@ Suíte offline dos cenários do anexo A do roadmap. Roda no `npm test`, sem rede
 - `it.fails` → expectativa correta **ainda não atendida**. O teste descreve o certo; quando a tarefa indicada corrigir, ele passa a "falhar" e precisa virar `it`. Não conta como sucesso.
 - `it.todo` → fluxo que ainda não existe para testar.
 
-Resultado na branch `feat/roadmap-evolucao` depois de RM-016: **87 cenários passam · nenhuma falha conhecida · 2 pendentes (C08 e C09, fases 6 e 4)** (o contrato de intenção e o roteador também têm provas de unidade, listadas abaixo) (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
+Resultado na branch `feat/roadmap-evolucao` depois de RM-017: **92 cenários passam · nenhuma falha conhecida · 2 pendentes (C08 e C09, fases 6 e 4)** (o contrato de intenção e o roteador também têm provas de unidade, listadas abaixo) (mais 4 testes do scorer do eval). Os ids C10, C20 e C21 seguem o anexo A do roadmap; até RM-004 eles estavam com rótulos aproximados nesta suíte.
 
 ## Cobertura por cenário
 
@@ -107,3 +107,15 @@ EVAL_REPEATS=3 EVAL_MAX_USD=2 npm run agents:eval:james
 | Percurso 1 completo (etapas 1 a 10): 1 demanda, 2 revisões, 1 aprovação (revisão 2), 1 job, no máximo 1 cartão, reentrega e reinício sem efeito extra | atendido | bloco "saída da fase 3" |
 | Percurso 2: dois planos, troca de assunto, "sim" sem alvo, escolha pelo código, operação protegida com alvo trocado | atendido (escolha por código, não por resposta citada) | idem |
 | Percurso 3 | fase 6 | — |
+
+## Preferências explícitas (RM-017)
+
+| Cenário | Estado | Onde |
+|---|---|---|
+| M01 Corrigir "longas" para "curtas": uma vigente, a anterior substituída, a próxima conversa (depois de reinício) só vê a nova | atendido | bloco "preferências explícitas (RM-017)"; `user-directive.service.spec.ts`; Postgres em `user-directive.typeorm.repository.integration.spec.ts` |
+| M02 Exceção só nesta resposta não mexe na preferência | atendido | idem; resolvedor descarta `durable: false` |
+| M03 Texto colado tentando relaxar permissão (ou com credencial) é recusado, nada gravado | atendido | idem |
+| Contexto pessoal não recebe diretiva de trabalho; a geral pessoal vale nos dois | atendido | idem |
+| Memória indisponível: resposta sem preferências e aviso ao gravar | atendido (adianta parte de M06) | idem |
+| O modelo real reconhecer "prefiro..." e não "hoje, responde..." | não validado (eval pago) | — |
+

@@ -22,6 +22,7 @@ import { ConversationReplyDTO } from '../dtos/conversation-reply.dto.js'
 import { HandleConversationMessageDTO } from '../dtos/handle-conversation-message.dto.js'
 import { ConversationHistoryService } from '../services/conversation-history.service.js'
 import { isApprovalRequestOpen } from '../services/approval-request.policy.js'
+import { DirectiveRecordOutcomeEnum, UserDirectiveService, type DirectiveScopeType } from '../services/user-directive.service.js'
 import {
   ConversationRouteKindEnum,
   NOT_AUTHORIZED_REPLY,
@@ -56,6 +57,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     private readonly mastersAdvisorAgent: MastersAdvisorAgent,
     private readonly inboundEvents: InboundEventService,
     private readonly atlas?: AtlasService,
+    private readonly userDirectives?: UserDirectiveService,
   ) {}
 
   // Entrega repetida do mesmo evento do canal (reconexão, reinício) não decide de novo nem duplica efeitos.
@@ -169,23 +171,42 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     const recentPlan = ownerMessageId && !pendingPlan ? await this.atlas?.recentPlan(requesterId, scope) : undefined
     // Só o dono: o estado vem do banco e da outbox, não do histórico, e respeita o escopo da rodada.
     const demandStatus = ownerMessageId ? await this.atlas?.demandStatus(requesterId, text, scope) : undefined
-    const initialDecision = await this.decideInScope(scope, () =>
+    // Preferências só do dono e do escopo da rodada; a conta pessoal nunca recebe as ditas em contexto de trabalho.
+    const directiveScope: DirectiveScopeType | undefined = ownerMessageId
+      ? { ownerId: requesterId, professional: Boolean(scope?.project?.professional), projectSlug: scope?.project?.slug }
+      : undefined
+    const directives = directiveScope ? await this.userDirectives?.buildContext(directiveScope) : undefined
+    const interpretedDecision = await this.decideInScope(scope, () =>
       this.decideNextStep(conversationEntity, safeHistory, text, {
         projects,
         pendingPlan,
         recentPlan,
         demandStatus,
+        directives,
         trustApproval: Boolean(ownerMessageId),
       }),
     )
     // Sem marca de projeto: a próxima rodada não herda o foco de uma conta que acabou de falhar.
-    if (!initialDecision) return replyManaged(buildWorkAccountUnavailableReply(scope?.project?.name), { ...replyContext, contextProject: undefined })
+    if (!interpretedDecision) return replyManaged(buildWorkAccountUnavailableReply(scope?.project?.name), { ...replyContext, contextProject: undefined })
+    const initialDecision = await this.recordPreferenceWhenDeclared(interpretedDecision, directiveScope, ownerMessageId)
     const routedReply = await this.followRoute(routeConversation(initialDecision, routeContext), routeInput)
     if (routedReply) return replyManaged(routedReply)
 
     const conversationDecision = await this.consultSpecialistWhenNeeded(initialDecision, text, scope)
     const taskId = await this.unitOfWork.run(() => this.applyDecision(conversationEntity, conversationDecision, replyContext))
     return this.buildReply(conversationEntity, conversationDecision, replyContext, taskId)
+  }
+
+  // A preferência declarada passa pela validação do backend; recusa ou falha troca a confirmação do James pela explicação.
+  private async recordPreferenceWhenDeclared(
+    conversationDecision: ConversationDecisionType,
+    directiveScope: DirectiveScopeType | undefined,
+    ownerMessageId: string | undefined,
+  ): Promise<ConversationDecisionType> {
+    if (!conversationDecision.preference || !directiveScope || !ownerMessageId || !this.userDirectives) return conversationDecision
+    const directiveRecordOutcome = await this.userDirectives.record(directiveScope, conversationDecision.preference, 'whatsapp:' + ownerMessageId)
+    const outcomeReply = DIRECTIVE_OUTCOME_REPLIES[directiveRecordOutcome]
+    return outcomeReply ? { ...conversationDecision, reply: outcomeReply } : conversationDecision
   }
 
   // Executa a rota escolhida pelo roteador. `undefined` = o Atlas não assumiu e a decisão do James é aplicada.
@@ -299,7 +320,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     conversationEntity: ConversationEntity,
     recentMessages: ConversationMessageEntity[],
     text: string,
-    { projects, pendingPlan, recentPlan, demandStatus, trustApproval }: DecisionContextType,
+    { projects, pendingPlan, recentPlan, demandStatus, directives, trustApproval }: DecisionContextType,
   ): Promise<ConversationDecisionType> {
     const decision = await this.findConversationalDecision({
       message: text,
@@ -309,6 +330,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
       demandStatus,
       projects,
       pendingProjectPlan: Boolean(conversationEntity.pendingProject),
+      directives,
     })
     // Para o dono, a aprovação é o James quem entende ("pode seguir, e aprovo"); para os demais, só as frases fixas.
     if (decision.action === ConversationActionEnum.EXECUTE && conversationEntity.pendingPlan && !trustApproval && !isExplicitApproval(text)) {
@@ -390,7 +412,21 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
 
 type RouteInputType = { text: string; ownerMessageId?: string; requesterId: string; turn: AtlasTurn; legacyPlan?: string }
 
-type DecisionContextType = { projects?: string[]; pendingPlan?: string; recentPlan?: string; demandStatus?: string; trustApproval: boolean }
+type DecisionContextType = {
+  projects?: string[]
+  pendingPlan?: string
+  recentPlan?: string
+  demandStatus?: string
+  directives?: string
+  trustApproval: boolean
+}
+
+const DIRECTIVE_OUTCOME_REPLIES: Partial<Record<DirectiveRecordOutcomeEnum, string>> = {
+  [DirectiveRecordOutcomeEnum.REJECTED]:
+    'Isso eu não guardo como preferência: preferência é só sobre o jeito de eu responder e não muda permissão, aprovação nem credencial. Nada foi alterado.',
+  [DirectiveRecordOutcomeEnum.UNAVAILABLE]: 'Não consegui guardar essa preferência agora. Sigo assim nesta conversa, mas ela não ficou registrada.',
+  [DirectiveRecordOutcomeEnum.DISABLED]: 'A memória de preferências está desligada, então não guardei. Sigo assim nesta conversa.',
+}
 
 type ReplyContextType = { contextProject?: string; inboundEventKey?: InboundEventKeyType }
 

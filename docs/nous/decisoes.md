@@ -476,3 +476,15 @@ Isso resolve C29 mesmo quando o modelo erra a leitura. O cenário que prova isso
 - **A mensagem de conflito do roteador agora diz o comando exato** (“aprovo CÓDIGO” com o código citado), em vez de "o código certo".
 - **O eval pago não foi rodado.** O comando ficou registrado em `saida-fase-3.md` §4. A qualidade real do James fica pendente, separada da prontidão local.
 - **A reconciliação do anexo E é procedimento, sem consulta ao banco real.** O banco tem dados profissionais, e a tarefa pede só leitura autorizada. Os códigos do documento são fictícios (`ORB-0xx`).
+
+## RM-017
+
+- **Tabela nova `user_directives` no módulo conversations, criada pelo `DB_SYNCHRONIZE`** como as outras do módulo (que não tem migrações). Com synchronize desligado em produção, a tabela, o enum `user_directive_account_enum` e o índice único parcial `idx_user_directives_owner_id_account_scope_key` (WHERE `superseded_at IS NULL`) precisam ser criados antes de ativar. **Para revisão.**
+- **Chaves fechadas** (`response_length`, `response_format`, `tone`, `language`, `address`). Preferência fora da lista é recusada. Ampliar a lista é mudança de código revisada, não algo que a conversa faça. **Para revisão.**
+- **Recusa por padrão de texto** no valor: aprovação, autorização, permissão, "sem perguntar/confirmar", push, deploy, merge, apagar/excluir, senha, token, credencial, segredo, chave, regra, instrução, ignorar, sudo, admin, executar. Pode recusar uma preferência legítima que use essas palavras (ex.: "chave" num sentido inocente). Erra para o lado seguro. **Para revisão.**
+- **Isolamento:** a rodada pessoal lê só preferências ditas em rodada pessoal; a de trabalho lê as de trabalho e as gerais pessoais (estilo vale nos dois). Se a de trabalho e a pessoal tiverem a mesma chave, vale a de trabalho; projeto vence global. **Para revisão.**
+- **Escopo de projeto só quando ele disser** ("só nesse projeto"). Dita numa rodada de trabalho sem essa ressalva, vira geral da conta de trabalho, não da pessoal.
+- **Exceção pontual não é gravada** (`durable: false` cai no resolvedor). A precedência "mensagem atual antes da preferência" está no prompt do James, que recebe as preferências numa seção própria dizendo que não mudam permissões.
+- **Só o dono** registra e recebe preferências; quem não é o dono nem passa pela memória.
+- **Falha da memória:** leitura vira contexto vazio (log `memory.unavailable`); gravação vira aviso ao dono de que não ficou registrada.
+

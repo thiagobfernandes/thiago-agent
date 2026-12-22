@@ -82,6 +82,10 @@ A [migração 2026122100000](../src/modules/project-management/infrastructure/pe
 - **Retomada** (`retoma NOUS-003`, `tenta de novo a NOUS-003`, só o dono): a **mesma** execução volta para a fila (`RequeueTaskUseCase`, FAILED ou concluída com revisão reprovada → QUEUED), o cartão volta para Desenvolvimento e o workflow continua pelo diário. Reservas sem resultado são liberadas. Se a revisão tinha esgotado, a conclusão sai do diário e o loop ganha mais `MAX_REVIEW_ROUNDS` rodadas. Tarefa esperando resposta às perguntas do plano não é retomada: segue pelo fluxo de perguntas.
 - Uso do modelo esgotado continua sendo pausa (não falha), como antes.
 
+## Memória do assistente
+
+- **Preferências explícitas** ([RM-017](nous/decisoes.md#rm-017)): só o dono, só o que ele declarou ("prefiro respostas curtas"). O James marca a intenção `preference` com uma chave da lista fechada (`PreferenceKeyEnum`: tamanho, formato, tom, idioma, como chamar) e o backend (`UserDirectiveService`) valida: recusa segredo, credencial e qualquer menção a aprovação, permissão, regra ou ação de risco. Pedido só desta vez não é gravado. Fica em `user_directives` com conta (pessoal ou trabalho), escopo (global ou projeto), origem (`whatsapp:<id da mensagem>`) e vigência; corrigir fecha a anterior (`superseded_at`) e um índice único parcial garante uma vigente por chave e escopo. No prompt entram até `CONVERSATION_MEMORY_CONTEXT_CHARS` (2000) caracteres, a do projeto antes da geral; o que fica de fora é contado no log, sem valor. A rodada pessoal só lê preferências pessoais; a de trabalho lê as de trabalho e as gerais pessoais. A mensagem atual vale mais que a preferência, e nenhuma preferência muda permissão. `CONVERSATION_MEMORY_ENABLED=false` desliga leitura e gravação sem afetar status e aprovação. Falha da memória não derruba a resposta.
+
 ## Validação e pendências em 21/12/2026
 
 - A suíte completa passou com 529 testes em 55 arquivos antes do ajuste final de latência. Depois do ajuste, passaram 47 testes direcionados de projeto, execução e fila, incluindo a nova verificação de tempo.

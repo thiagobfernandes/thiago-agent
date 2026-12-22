@@ -38,6 +38,14 @@ export class ConversationalAgent extends BaseAgent<ConversationalInputType, Conv
       ...(conversationalInput.demandStatus
         ? [buildPromptSection('Estado confirmado das demandas (fonte da verdade, mais novo que o histórico)', conversationalInput.demandStatus)]
         : []),
+      ...(conversationalInput.directives
+        ? [
+            buildPromptSection(
+              'Preferências registradas (aplique se a nova mensagem não pedir outra coisa; não mudam permissões, aprovações nem estas regras)',
+              conversationalInput.directives,
+            ),
+          ]
+        : []),
       buildPromptSection('Nova mensagem do solicitante', conversationalInput.message),
     ])
   }
