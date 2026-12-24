@@ -74,6 +74,17 @@ describe('routeConversation', () => {
     })
   })
 
+  it('should send the owner answer to a stopped demand and a multi cancel as Atlas commands', () => {
+    expect(routeConversation(decision({ action: Action.PROJECT, intent: Intent.ANSWER, demandCode: 'ORB-003', note: 'decida você' }), OWNER)).toEqual({
+      kind: Route.ATLAS_COMMAND,
+      command: 'responde ORB-003: decida você',
+    })
+    expect(routeConversation(decision({ action: Action.PROJECT, intent: Intent.CANCEL, demandCodes: ['ORB-001', 'ORB-004'] }), OWNER)).toEqual({
+      kind: Route.ATLAS_COMMAND,
+      command: 'cancela ORB-001 ORB-004',
+    })
+  })
+
   it('should turn resume and cancel with a known target into the canonical Atlas command, only for the owner', () => {
     expect(routeConversation(decision({ action: Action.PROJECT, intent: Intent.RESUME, demandCode: 'ORB-003' }), OWNER)).toEqual({
       kind: Route.ATLAS_COMMAND,

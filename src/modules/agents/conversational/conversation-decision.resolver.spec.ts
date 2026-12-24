@@ -1,5 +1,11 @@
 import { ConversationActionEnum as Action } from './conversation-action.enum.js'
-import { MISSING_TARGET_REPLY, NOTHING_TO_APPROVE_REPLY, UNKNOWN_PROJECT_REPLY, resolveConversationDecision } from './conversation-decision.resolver.js'
+import {
+  MISSING_ANSWER_TARGET_REPLY,
+  MISSING_TARGET_REPLY,
+  NOTHING_TO_APPROVE_REPLY,
+  UNKNOWN_PROJECT_REPLY,
+  resolveConversationDecision,
+} from './conversation-decision.resolver.js'
 import { ConversationIntentEnum as Intent } from './conversation-intent.enum.js'
 import type { ConversationalInputType, ConversationIntentOutputType } from './conversational.types.js'
 import { MemoryOperationEnum } from './memory-operation.enum.js'
@@ -21,6 +27,23 @@ describe('resolveConversationDecision', () => {
     ['pergunta', Intent.QUESTION],
   ])('%s responde sem efeito', (_name, intent) => {
     expect(resolve({ intent, projectSlug: 'orbita' })).toMatchObject({ action: Action.REPLY, reply: 'resposta do modelo' })
+  })
+
+  it('resposta a uma demanda parada vai ao Atlas com o código e a resposta; sem nota, vale a mensagem inteira; sem código, pergunta qual', () => {
+    expect(resolve({ intent: Intent.ANSWER, demandCode: 'orb-003', note: 'decida você' })).toMatchObject({
+      action: Action.PROJECT,
+      demandCode: 'ORB-003',
+      note: 'decida você',
+    })
+    expect(resolve({ intent: Intent.ANSWER, demandCode: 'ORB-003' }, { ...OWNER_INPUT, message: 'Decida por mim' }).note).toBe('Decida por mim')
+    expect(resolve({ intent: Intent.ANSWER, note: 'decida você' })).toMatchObject({ action: Action.REPLY, reply: MISSING_ANSWER_TARGET_REPLY })
+  })
+
+  it('cancelar várias demandas leva todos os códigos válidos, sem repetir', () => {
+    expect(resolve({ intent: Intent.CANCEL, demandCodes: ['orb-001', 'ORB-004', 'ORB-004', 'lixo'] })).toMatchObject({
+      action: Action.PROJECT,
+      demandCodes: ['ORB-001', 'ORB-004'],
+    })
   })
 
   it('pedido sobre a memória só segue com a intenção memory, sem efeito além da resposta', () => {

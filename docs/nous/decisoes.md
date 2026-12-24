@@ -729,3 +729,16 @@ Decisão do dono: "somente instruções vindo do NOUS podem fazer tudo".
 - O Reviewer (só leitura), o Finalizer, o Atlas e os especialistas confinados não ganham nada.
 - **Risco aceito pelo dono:** o agente lê conteúdo de fora (cartões, sites, repositórios). Uma instrução maliciosa nesse conteúdo pode virar comando como root. Para desfazer, basta `AGENT_ROOT_ACCESS=false` no `.env` e reiniciar.
 
+## Responder a uma tarefa parada e falhas classificadas certo (23/12/2026)
+
+O que aconteceu na conversa da madrugada (CTX-003 e NOUS-035):
+- A CTX-003 parou com uma pergunta ao dono. Não havia caminho para responder: o "decida por mim" virou pedido novo (as demandas CTX-005 e CTX-006), e o "retome a 003" era recusado, porque a retomada só aceita execução que falhou.
+- A NOUS-035 estourou o limite de 15 passos do Supervisor. O `WorkflowJournal` tratava qualquer erro com status 500 como integração indisponível, inclusive o `DomainException` do próprio agente. Por isso houve seis tentativas iguais, com cerca de US$ 3,80 gastos.
+- "Sim, cancela as três" saiu sem os códigos, porque o James só tinha `demandCode` (um código).
+
+Correções:
+- **Intenção `answer` no James.** O roteador manda `responde <código>: <resposta>`. O `ProjectExecutionService.answer` cria uma execução nova da mesma tarefa, com a pergunta e a resposta no pedido, e a tarefa volta para desenvolvimento segurando a fila. Nunca abre demanda nova. A retomada de uma tarefa que espera resposta agora mostra a pergunta e pede a resposta.
+- **Cancelar várias:** `demandCodes` em `cancel` vira `cancela A B C`.
+- **Falhas:** o `DomainException` não é mais falha transitória. O `error_max_turns` vira `turn_limit`, sem retentativa automática, com a mensagem "o agente usou todos os passos permitidos sem terminar".
+- **Supervisor com `maxTurns` 25:** com 15 ele não terminava o plano de uma demanda que exige ler muito código.
+
