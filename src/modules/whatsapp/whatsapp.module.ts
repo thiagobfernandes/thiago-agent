@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common'
 import { ContactsModule } from '../contacts/index.js'
 import { ConversationsModule } from '../conversations/index.js'
 import { SystemModule } from '../system/index.js'
+import { TranscriptionModule } from '../transcription/index.js'
 import { WhatsAppRecipientAuthorizerService } from './application/services/whatsapp-recipient-authorizer.service.js'
 import { ReceiveWhatsAppMessageUseCase } from './application/use-cases/receive-whatsapp-message.use-case.js'
 import { SendWhatsAppDocumentUseCase } from './application/use-cases/send-whatsapp-document.use-case.js'
@@ -16,7 +17,7 @@ import { WhatsAppBaileysMessengerAdapter } from './infrastructure/baileys/whatsa
 import { WhatsAppEnvironmentAccessPolicyAdapter } from './infrastructure/whatsapp-environment.access-policy.adapter.js'
 
 @Module({
-  imports: [ContactsModule, ConversationsModule, SystemModule],
+  imports: [ContactsModule, ConversationsModule, SystemModule, TranscriptionModule],
   providers: [
     ReceiveWhatsAppMessageUseCase,
     SendWhatsAppMessageUseCase,

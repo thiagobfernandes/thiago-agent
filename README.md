@@ -59,14 +59,57 @@ Migração inicial (uma vez só):
 ```bash
 # 1. No terminal onde roda o `yarn start`, Ctrl+C e confira que o processo morreu.
 # 2. Na raiz do projeto: compila e sobe pelo pm2 em ~3s
-$ ./scripts/restart.sh        # alternativa: npx pm2 start ecosystem.config.cjs
+$ ./scripts/restart.sh --port 3000   # a porta do PORT; alternativa: npx pm2 start ecosystem.config.cjs
 $ npx pm2 status
 $ npx pm2 logs thiago-agent
 ```
 
 Depois disso, basta pedir pelo WhatsApp ("reinicia aí"): o James responde, roda `scripts/restart.sh` e, se o build passar, o pm2 reinicia o app. Se o build falhar, o app não é reiniciado e o James manda o final do erro. Antes da migração (app fora do pm2) o restart é recusado de propósito, para não subir uma segunda instância.
 
+### O que o `scripts/restart.sh` faz
+
+Compila; se o build falhar, para com `Build falhou; o app NÃO foi reiniciado.` e o final do erro. Se passar, roda `pm2 startOrRestart <ecosystem> --only <instância>` e só imprime `OK: <instância> reiniciada, pid X, respondendo na porta P` quando há um único pid novo no pm2, ele é o único processo escutando na porta, responde HTTP em `127.0.0.1:<porta>` e continua vivo depois de 12s (não aprova crash loop). Senão imprime `FALHA: <motivo>` e o trecho novo de `storage/logs/app.error.log`.
+
+| Opção | Padrão | Para quê |
+|---|---|---|
+| `--instance <nome>` | `thiago-agent` | app no pm2 |
+| `--ecosystem <arquivo>` | `ecosystem.config.cjs` | ecosystem do pm2 |
+| `--port <n>` | `PORT` do ambiente ou a porta do pid atual | porta conferida depois do restart (o script não muda a porta do app) |
+| `--timeout <s>` | `90` | espera máxima para voltar a responder |
+| `--detach` | ligado sozinho quando há `pm_id` (chamado pelo app) | compila, responde `Build ok; restart agendado.` e grava `OK`/`FALHA` em `storage/logs/restart.log` |
+| `--skip-build` | desligado | reinicia sem compilar |
+
+Códigos de saída: `0` OK (no modo desacoplado: build ok e restart agendado), `1` falha (build, porta ocupada por outro processo, não voltou a responder, caiu depois de subir ou restart já em andamento), `2` argumento inválido. Uma trava (`storage/logs/restart-<instância>.lock`) recusa uma segunda execução ao mesmo tempo, e o script nunca mata quem ocupa a porta: só avisa.
+
+### Instância de teste do restart
+
+Para testar o restart sem tocar na principal: cópia do código em `../thiago-agent-restart-test` (sem `.git`, arquivos de ambiente, sessão do WhatsApp, `storage` e `dist`), porta 3100, daemon pm2 próprio (`~/.pm2-thiago-agent-restart-test`), Postgres em 5433 e Redis em 6380 próprios (`docker-compose.restart-test.yml`) e WhatsApp, Trello, Slack e workers desligados (`ecosystem.restart-test.config.cjs`).
+
+```bash
+$ ./scripts/restart-test-instance.sh setup      # copia o código e sobe Postgres/Redis de teste
+$ ./scripts/restart-test-instance.sh start      # primeira subida (build + restart.sh da cópia)
+$ ./scripts/restart-test-instance.sh restart    # reinicia e confirma; aceita opções do restart.sh (ex: --skip-build)
+$ ./scripts/restart-test-instance.sh status
+$ ./scripts/restart-test-instance.sh teardown   # remove o app e o daemon pm2 de teste e os contêineres (com volume)
+```
+
+Depois de mudar o `restart.sh`, rode `setup` de novo para atualizar a cópia. O script recusa rodar com o `PM2_HOME` padrão, com o nome `thiago-agent` ou com a porta da principal. Para simular falha no boot: `RESTART_TEST_NODE_ENV=invalido ./scripts/restart-test-instance.sh restart --skip-build`. Resultado dos testes em `docs/validacao/nous-032-restart.md`.
+
 A cada subida do processo (não a cada reconexão) o James avisa no WhatsApp que está on-line (`WHATSAPP_STARTUP_NOTIFY_PHONE`).
+
+### Áudios recebidos
+
+Áudio de quem passa pela allowlist (nota de voz ou áudio encaminhado, inclusive em conversa temporária) é transcrito na própria máquina, com ffmpeg e whisper.cpp. O áudio não vai para nenhum serviço externo. O texto segue como se tivesse sido digitado e o James responde ao que foi falado. Mensagens de texto não mudam.
+
+Para funcionar, instale o `whisper-cli` (whisper.cpp) e o ffmpeg e baixe o modelo `ggml-small.bin` no caminho de `WHISPER_MODEL_PATH`. Nada disso é instalado pelo projeto. Variáveis no `.env.example`:
+
+- `FFMPEG_PATH`, `WHISPER_CLI_PATH`, `WHISPER_MODEL_PATH`, `AUDIO_TRANSCRIPTION_LANGUAGE` (padrão `pt`) e `AUDIO_TRANSCRIPTION_TIMEOUT_MS` (padrão 120000);
+- `WHATSAPP_AUDIO_DOWNLOAD_TIMEOUT_MS` (padrão 60000): tempo máximo do download. Download travado é cancelado, e as mensagens seguintes não ficam presas;
+- `WHATSAPP_AUDIO_MAX_BYTES` e `AUDIO_TRANSCRIPTION_MAX_BYTES` (padrão 16 MiB as duas). A primeira recusa o áudio antes do download, pelo tamanho que o WhatsApp informa. A segunda vale para o áudio já baixado. Mantenha as duas iguais.
+
+Se não der para transcrever (ferramenta ou modelo ausente, áudio vazio, corrompido, grande demais, tempo esgotado ou falha no download), o remetente recebe "Não consegui transcrever seu áudio. Pode mandar de novo ou escrever em texto?", e o James não é chamado. O áudio é baixado em memória, e a conversão usa uma pasta temporária (`nous-audio-*`) que é apagada no fim, com sucesso ou com falha. Os logs `audio.transcription.finished` e `audio.transcription.failed` só levam metadados (tamanho, mimetype, duração e motivo da falha), nunca o áudio nem o texto transcrito.
+
+O teste com áudio real (`test/transcription/transcribe-audio.e2e-spec.ts`, em `npm run test:e2e`) gera a fala com `espeak-ng` e fica pulado se faltar `whisper-cli`, o modelo, ffmpeg ou `espeak-ng`. Resultado da validação na instância de teste em `docs/validacao/nous-033-transcricao-audio.md`: a transcrição real e o envio pelo WhatsApp ainda não foram testados, por falta do `whisper-cli` e do modelo e porque a instância de teste roda com o WhatsApp desligado.
 
 ### Envio de PDF para outro contato
 

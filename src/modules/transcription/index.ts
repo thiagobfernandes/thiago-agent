@@ -1,0 +1,6 @@
+export { TranscriptionModule } from './transcription.module.js'
+export { TranscribeAudioUseCase } from './application/use-cases/transcribe-audio.use-case.js'
+export type { TranscribeAudioDTO } from './application/dtos/transcribe-audio.dto.js'
+export type { AudioTranscriptionOutputDTO } from './application/dtos/audio-transcription-output.dto.js'
+export { AudioTranscriptionFailureEnum } from './domain/enums/audio-transcription-failure.enum.js'
+export { AudioTranscriptionException } from './domain/exceptions/audio-transcription.exception.js'

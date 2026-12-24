@@ -224,7 +224,8 @@ Os hooks valem mesmo com `AGENT_FULL_ACCESS=true`, mas comparam padrões de text
 | --------------------------------------------- | ----------------------------------------------- |
 | `docker compose up -d`                        | Sobe Postgres e Redis                           |
 | `npm run start:dev`                           | Desenvolvimento                                 |
-| `./scripts/restart.sh`                        | Compila e (re)inicia no pm2                     |
+| `./scripts/restart.sh`                        | Compila, reinicia no pm2 e confirma (`OK`/`FALHA`) |
+| `./scripts/restart-test-instance.sh`          | Instância de teste do restart, porta 3100 (README) |
 | `npm test` / `npm run lint` / `npm run build` | Verificações                                    |
 | `npm run skills:check`                        | Confere as skills contra o lock                 |
 | `npm run agents:eval`                         | Avalia os agentes no modelo real (gasta tokens) |

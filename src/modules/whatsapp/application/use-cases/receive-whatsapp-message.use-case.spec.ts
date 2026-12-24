@@ -1,7 +1,10 @@
+import { Logger } from '@nestjs/common'
 import { ConversationActionEnum } from '../../../agents/index.js'
 import { ConversationChannelEnum, ConversationReplyDTO } from '../../../conversations/index.js'
 import type { ConfirmReplySentUseCase, HandleConversationMessageUseCase } from '../../../conversations/index.js'
 import type { ApplicationRestartOutputDTO, RestartApplicationUseCase } from '../../../system/index.js'
+import { AudioTranscriptionException, AudioTranscriptionFailureEnum } from '../../../transcription/index.js'
+import type { AudioTranscriptionOutputDTO, TranscribeAudioDTO, TranscribeAudioUseCase } from '../../../transcription/index.js'
 import { WhatsAppAccessPolicyPort } from '../../domain/ports/whatsapp-access-policy.port.js'
 import { WhatsAppMessengerPort } from '../../domain/ports/whatsapp-messenger.port.js'
 import { ReceiveWhatsAppMessageUseCase } from './receive-whatsapp-message.use-case.js'
@@ -18,6 +21,7 @@ function buildUseCase(
   restartOutput: () => Promise<ApplicationRestartOutputDTO>,
   isAllowedSender = true,
   isOwner = false,
+  transcribe: (transcribeAudioDTO: TranscribeAudioDTO) => Promise<AudioTranscriptionOutputDTO> = async () => ({ text: 'texto falado' }),
 ) {
   const callOrder: string[] = []
   const whatsAppMessenger = {
@@ -45,14 +49,24 @@ function buildUseCase(
       callOrder.push('confirm')
     }),
   }
+  const transcribeAudioUseCase = { execute: vi.fn(transcribe) }
   const receiveWhatsAppMessageUseCase = new ReceiveWhatsAppMessageUseCase(
     whatsAppAccessPolicy,
     whatsAppMessenger,
     handleConversationMessageUseCase as unknown as HandleConversationMessageUseCase,
     restartApplicationUseCase as unknown as RestartApplicationUseCase,
     confirmReplySentUseCase as unknown as ConfirmReplySentUseCase,
+    transcribeAudioUseCase as unknown as TranscribeAudioUseCase,
   )
-  return { receiveWhatsAppMessageUseCase, whatsAppMessenger, handleConversationMessageUseCase, restartApplicationUseCase, confirmReplySentUseCase, callOrder }
+  return {
+    receiveWhatsAppMessageUseCase,
+    whatsAppMessenger,
+    handleConversationMessageUseCase,
+    restartApplicationUseCase,
+    confirmReplySentUseCase,
+    transcribeAudioUseCase,
+    callOrder,
+  }
 }
 
 describe('ReceiveWhatsAppMessageUseCase', () => {
@@ -173,5 +187,130 @@ describe('ReceiveWhatsAppMessageUseCase', () => {
     expect(handleConversationMessageUseCase.execute).not.toHaveBeenCalled()
     expect(whatsAppMessenger.sendText).not.toHaveBeenCalled()
     expect(restartApplicationUseCase.execute).not.toHaveBeenCalled()
+  })
+})
+
+describe('ReceiveWhatsAppMessageUseCase with audio', () => {
+  const TRANSCRIPT = 'me lembra de ligar pro banco'
+  const AUDIO = Buffer.from('ogg-opus')
+  const SENT_AT = new Date('2026-12-22T12:00:00Z')
+
+  function buildAudioMessage(download: () => Promise<Buffer> = async () => AUDIO) {
+    const { text: _text, ...messageWithoutText } = incomingMessage
+    return { ...messageWithoutText, sentAt: SENT_AT, audio: { mimetype: 'audio/ogg; codecs=opus', declaredBytes: AUDIO.length, download: vi.fn(download) } }
+  }
+
+  let warnSpy: ReturnType<typeof vi.spyOn>
+  let errorSpy: ReturnType<typeof vi.spyOn>
+
+  beforeEach(() => {
+    warnSpy = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+    errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined)
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('should send the transcript to the conversation with the same event and owner rules when the audio is transcribed', async () => {
+    // Arrange
+    const { receiveWhatsAppMessageUseCase, handleConversationMessageUseCase, transcribeAudioUseCase, whatsAppMessenger } = buildUseCase(
+      buildConversationReply(ConversationActionEnum.REPLY, 'Anotado!'),
+      async () => ({ restartScheduled: false }),
+      true,
+      true,
+      async () => ({ text: TRANSCRIPT }),
+    )
+
+    // Act
+    await receiveWhatsAppMessageUseCase.execute(buildAudioMessage())
+
+    // Assert
+    expect(transcribeAudioUseCase.execute).toHaveBeenCalledExactlyOnceWith({ audio: AUDIO, mimetype: 'audio/ogg; codecs=opus' })
+    expect(handleConversationMessageUseCase.execute).toHaveBeenCalledExactlyOnceWith({
+      channel: ConversationChannelEnum.WHATSAPP,
+      requesterId: CHAT_JID,
+      text: TRANSCRIPT,
+      eventId: 'm1',
+      sentAt: SENT_AT,
+      ownerMessageId: 'm1',
+    })
+    expect(whatsAppMessenger.sendText).toHaveBeenCalledExactlyOnceWith(CHAT_JID, 'Anotado!')
+  })
+
+  it.each([
+    ['the audio is invalid', async () => Promise.reject(new AudioTranscriptionException(AudioTranscriptionFailureEnum.INVALID_AUDIO))],
+    ['the transcriber is unavailable', async () => Promise.reject(new AudioTranscriptionException(AudioTranscriptionFailureEnum.UNAVAILABLE))],
+  ])('should warn the chat that the audio could not be transcribed without calling the conversation when %s', async (_scenario, transcribe) => {
+    const { receiveWhatsAppMessageUseCase, handleConversationMessageUseCase, whatsAppMessenger } = buildUseCase(
+      buildConversationReply(ConversationActionEnum.REPLY, 'Anotado!'),
+      async () => ({ restartScheduled: false }),
+      true,
+      true,
+      transcribe,
+    )
+
+    const conversationReplyDTO = await receiveWhatsAppMessageUseCase.execute(buildAudioMessage())
+
+    expect(conversationReplyDTO).toBeUndefined()
+    expect(handleConversationMessageUseCase.execute).not.toHaveBeenCalled()
+    expect(whatsAppMessenger.sendText).toHaveBeenCalledExactlyOnceWith(CHAT_JID, 'Não consegui transcrever seu áudio. Pode mandar de novo ou escrever em texto?')
+  })
+
+  it('should warn the chat without transcribing when the audio download fails', async () => {
+    const { receiveWhatsAppMessageUseCase, handleConversationMessageUseCase, transcribeAudioUseCase, whatsAppMessenger } = buildUseCase(
+      buildConversationReply(ConversationActionEnum.REPLY, 'Anotado!'),
+      async () => ({ restartScheduled: false }),
+    )
+
+    await receiveWhatsAppMessageUseCase.execute(buildAudioMessage(async () => Promise.reject(new Error('media expired'))))
+
+    expect(transcribeAudioUseCase.execute).not.toHaveBeenCalled()
+    expect(handleConversationMessageUseCase.execute).not.toHaveBeenCalled()
+    expect(whatsAppMessenger.sendText).toHaveBeenCalledExactlyOnceWith(CHAT_JID, expect.stringContaining('Não consegui transcrever seu áudio'))
+  })
+
+  it('should warn the chat without transcribing when the audio download times out', async () => {
+    const { receiveWhatsAppMessageUseCase, handleConversationMessageUseCase, transcribeAudioUseCase, whatsAppMessenger } = buildUseCase(
+      buildConversationReply(ConversationActionEnum.REPLY, 'Anotado!'),
+      async () => ({ restartScheduled: false }),
+    )
+
+    await receiveWhatsAppMessageUseCase.execute(buildAudioMessage(async () => Promise.reject(new DOMException('The operation timed out.', 'TimeoutError'))))
+
+    expect(transcribeAudioUseCase.execute).not.toHaveBeenCalled()
+    expect(handleConversationMessageUseCase.execute).not.toHaveBeenCalled()
+    expect(whatsAppMessenger.sendText).toHaveBeenCalledExactlyOnceWith(CHAT_JID, 'Não consegui transcrever seu áudio. Pode mandar de novo ou escrever em texto?')
+  })
+
+  it('should not log the transcript when the audio is transcribed', async () => {
+    const logSpy = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined)
+    const { receiveWhatsAppMessageUseCase } = buildUseCase(
+      buildConversationReply(ConversationActionEnum.REPLY, 'Anotado!'),
+      async () => ({ restartScheduled: false }),
+      true,
+      false,
+      async () => ({ text: TRANSCRIPT }),
+    )
+
+    await receiveWhatsAppMessageUseCase.execute(buildAudioMessage())
+
+    const loggedArguments = [logSpy, warnSpy, errorSpy].flatMap((spy) => spy.mock.calls.flat())
+    expect(JSON.stringify(loggedArguments)).not.toContain(TRANSCRIPT)
+  })
+
+  it('should neither download nor transcribe the audio when the sender is not in the allowlist', async () => {
+    const { receiveWhatsAppMessageUseCase, transcribeAudioUseCase, whatsAppMessenger } = buildUseCase(
+      buildConversationReply(ConversationActionEnum.REPLY, 'Anotado!'),
+      async () => ({ restartScheduled: false }),
+      false,
+    )
+    const audioMessage = buildAudioMessage()
+
+    await receiveWhatsAppMessageUseCase.execute(audioMessage)
+
+    expect(audioMessage.audio.download).not.toHaveBeenCalled()
+    expect(transcribeAudioUseCase.execute).not.toHaveBeenCalled()
+    expect(whatsAppMessenger.sendText).not.toHaveBeenCalled()
   })
 })

@@ -705,3 +705,18 @@ Motivo: NOUS-022 terminou só com o levantamento ("quer que eu siga?"), mas cont
   - O sistema grava um `.md` **novo** em `docs/roadmaps/` (nunca sobrescreve) e não cria tarefa nem execução.
   - O dono revisa e manda "siga". Gerar e executar ficam separados de propósito, para um roadmap gerado nunca rodar sem o dono ler.
   - Teto de contexto novo: `atlasRoadmap` 34_000, igual ao do planejamento, porque o prompt tem o mesmo tamanho.
+
+## Transcrição local de áudio do WhatsApp (NOUS-031, 22/12/2026)
+
+- **Ferramenta: whisper.cpp (`whisper-cli`) com ffmpeg.** Roda na máquina, então o áudio não sai dela, como o pedido exige. O ffmpeg converte ogg/opus, mp3 e m4a para o WAV que o whisper espera. O modelo padrão é o `ggml-small.bin`, em português.
+- **Falha vira aviso fixo ao remetente.** O James não é chamado. O motivo vai só para o log (`audio.transcription.failed`), que nunca leva o áudio nem o texto.
+- **Download com tempo limite e recusa por tamanho antes de baixar.** Sem o tempo limite, um download travado prendia as mensagens seguintes, inclusive as de texto.
+- **Para revisão:** o limite de tamanho fica em duas variáveis, `WHATSAPP_AUDIO_MAX_BYTES` e `AUDIO_TRANSCRIPTION_MAX_BYTES`, porque o módulo `whatsapp` não lê a configuração do módulo `transcription`. As duas têm o mesmo padrão (16 MiB) e precisam ser mantidas iguais à mão.
+
+## Restart confirmado e instância de teste (NOUS-032, 23/12/2026)
+
+- **Sucesso só com confirmação.** O `scripts/restart.sh` só imprime `OK` (código 0) quando há um único pid novo no pm2, ele é o único escutando na porta, responde HTTP e continua vivo depois de 12s. Senão imprime `FALHA: <motivo>` (código 1). Argumento inválido sai com 2. Antes, o script dizia "restart agendado" e saía com 0 sem conferir nada.
+- **Contrato com o app mantido.** Chamado pelo app (`pm_id` no ambiente) ou com `--detach`, o script continua respondendo `Build ok; restart agendado.` e grava o `OK`/`FALHA` em `storage/logs/restart.log`. O adapter do módulo `system` não mudou.
+- **Nunca mata quem ocupa a porta.** Se outro processo estiver na porta, o script avisa e para. Uma trava `flock` por instância recusa duas execuções ao mesmo tempo.
+- **Instância de teste isolada** (`scripts/restart-test-instance.sh`): cópia do código fora do repositório, porta 3100, daemon pm2 próprio, Postgres e Redis próprios e WhatsApp, Trello, Slack e workers desligados. O script recusa o pm2 padrão, o nome `thiago-agent` e a porta da principal. Resultados em `docs/validacao/nous-032-restart.md`.
+- **Para revisão:** nos testes, a principal estava rodando fora do pm2 (`nest start`), e nesse estado o restart pelo WhatsApp é recusado de propósito. Para voltar ao pm2, siga a "Migração inicial" do README.

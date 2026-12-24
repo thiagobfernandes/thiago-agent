@@ -1,6 +1,8 @@
 import { isLidUser, isPnUser, jidDecode } from '@whiskeysockets/baileys'
 import type { WAMessage, WAMessageKey } from '@whiskeysockets/baileys'
 
+export type WhatsAppBaileysAudioType = { mimetype?: string; declaredBytes?: number }
+
 export class WhatsAppBaileysMessageMapper {
   // Só conversas individuais: grupos, status e canais não viram task.
   static isProcessableMessage(waMessage: WAMessage): boolean {
@@ -12,6 +14,15 @@ export class WhatsAppBaileysMessageMapper {
   static extractText(waMessage: WAMessage): string | undefined {
     const text = waMessage.message?.conversation ?? waMessage.message?.extendedTextMessage?.text
     return text?.trim() || undefined
+  }
+
+  // Nota de voz e áudio encaminhado chegam como audioMessage; em conversa temporária, dentro de ephemeralMessage.
+  // fileLength vem como number ou Long (protobuf).
+  static extractAudio(waMessage: WAMessage): WhatsAppBaileysAudioType | undefined {
+    const audioMessage = waMessage.message?.audioMessage ?? waMessage.message?.ephemeralMessage?.message?.audioMessage
+    if (!audioMessage) return undefined
+    const declaredBytes = Number(audioMessage.fileLength ?? 0)
+    return { mimetype: audioMessage.mimetype ?? undefined, declaredBytes: declaredBytes > 0 ? declaredBytes : undefined }
   }
 
   // messageTimestamp vem em segundos, como number ou Long (protobuf).

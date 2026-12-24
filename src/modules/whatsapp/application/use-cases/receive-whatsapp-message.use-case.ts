@@ -5,12 +5,14 @@ import { ConversationActionEnum } from '../../../agents/index.js'
 import { ConfirmReplySentUseCase, ConversationChannelEnum, HandleConversationMessageUseCase } from '../../../conversations/index.js'
 import type { ConversationReplyDTO } from '../../../conversations/index.js'
 import { RestartApplicationUseCase } from '../../../system/index.js'
+import { AudioTranscriptionException, TranscribeAudioUseCase } from '../../../transcription/index.js'
 import { WhatsAppAccessPolicyPort } from '../../domain/ports/whatsapp-access-policy.port.js'
 import { WhatsAppMessengerPort } from '../../domain/ports/whatsapp-messenger.port.js'
-import type { WhatsAppIncomingMessageType } from '../../domain/types/whatsapp-incoming-message.type.js'
+import type { WhatsAppIncomingAudioType, WhatsAppIncomingMessageType } from '../../domain/types/whatsapp-incoming-message.type.js'
 
 const VISIBLE_PHONE_DIGITS = 4
 const UNAVAILABLE_REPLY_TEXT = 'Opa, tive um problema aqui para processar sua mensagem. Pode mandar de novo daqui a pouco?'
+const AUDIO_NOT_TRANSCRIBED_TEXT = 'Não consegui transcrever seu áudio. Pode mandar de novo ou escrever em texto?'
 const UNEXPECTED_RESTART_FAILURE_REASON = 'deu um erro inesperado antes de reiniciar; dá uma olhada nos logs'
 
 @Injectable()
@@ -23,6 +25,7 @@ export class ReceiveWhatsAppMessageUseCase implements UseCasePort<WhatsAppIncomi
     private readonly handleConversationMessageUseCase: HandleConversationMessageUseCase,
     private readonly restartApplicationUseCase: RestartApplicationUseCase,
     private readonly confirmReplySentUseCase: ConfirmReplySentUseCase,
+    private readonly transcribeAudioUseCase: TranscribeAudioUseCase,
   ) {}
 
   async execute(whatsAppIncomingMessage: WhatsAppIncomingMessageType): Promise<ConversationReplyDTO | undefined> {
@@ -30,7 +33,11 @@ export class ReceiveWhatsAppMessageUseCase implements UseCasePort<WhatsAppIncomi
       this.logRejectedSender(whatsAppIncomingMessage)
       return undefined
     }
-    const conversationReplyDTO = await this.handleConversationMessageOrNotify(whatsAppIncomingMessage)
+    const text = whatsAppIncomingMessage.audio
+      ? await this.transcribeOrNotify(whatsAppIncomingMessage.chatJid, whatsAppIncomingMessage.audio)
+      : whatsAppIncomingMessage.text
+    if (!text) return undefined
+    const conversationReplyDTO = await this.handleConversationMessageOrNotify(whatsAppIncomingMessage, text)
     if (conversationReplyDTO.duplicate) return conversationReplyDTO
     await this.whatsAppMessenger.sendText(whatsAppIncomingMessage.chatJid, conversationReplyDTO.reply)
     await this.confirmReplySent(whatsAppIncomingMessage.chatJid, conversationReplyDTO)
@@ -38,13 +45,29 @@ export class ReceiveWhatsAppMessageUseCase implements UseCasePort<WhatsAppIncomi
     return conversationReplyDTO
   }
 
+  // O texto transcrito segue como mensagem digitada; nem ele nem o áudio vão para o log.
+  private async transcribeOrNotify(chatJid: string, whatsAppIncomingAudio: WhatsAppIncomingAudioType): Promise<string | undefined> {
+    try {
+      const audio = await whatsAppIncomingAudio.download()
+      const audioTranscriptionOutputDTO = await this.transcribeAudioUseCase.execute({ audio, mimetype: whatsAppIncomingAudio.mimetype })
+      return audioTranscriptionOutputDTO.text
+    } catch (error) {
+      // Falha de transcrição já foi registrada pelo TranscribeAudioUseCase; aqui só o download.
+      if (!(error instanceof AudioTranscriptionException)) {
+        this.logger.warn({ event: LogEventEnum.AUDIO_TRANSCRIPTION_FAILED, reason: 'download_failed', errorName: (error as Error)?.name })
+      }
+      await this.whatsAppMessenger.sendText(chatJid, AUDIO_NOT_TRANSCRIBED_TEXT)
+      return undefined
+    }
+  }
+
   // Sem resposta o solicitante fica no vácuo: avisa de forma genérica e relança para o erro ser registrado.
-  private async handleConversationMessageOrNotify(whatsAppIncomingMessage: WhatsAppIncomingMessageType): Promise<ConversationReplyDTO> {
+  private async handleConversationMessageOrNotify(whatsAppIncomingMessage: WhatsAppIncomingMessageType, text: string): Promise<ConversationReplyDTO> {
     try {
       return await this.handleConversationMessageUseCase.execute({
         channel: ConversationChannelEnum.WHATSAPP,
         requesterId: whatsAppIncomingMessage.chatJid,
-        text: whatsAppIncomingMessage.text,
+        text,
         eventId: whatsAppIncomingMessage.messageId,
         sentAt: whatsAppIncomingMessage.sentAt,
         ...(whatsAppIncomingMessage.senderPhone &&
