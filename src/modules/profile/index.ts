@@ -1,0 +1,5 @@
+export { ProfileModule } from './profile.module.js'
+export { FindProfileSummaryUseCase } from './application/use-cases/find-profile-summary.use-case.js'
+export { FindProfileEntriesUseCase, MAX_PROFILE_ENTRIES_PER_READ } from './application/use-cases/find-profile-entries.use-case.js'
+export type { ProfileSummaryOutputDTO } from './application/dtos/profile-summary-output.dto.js'
+export type { ProfileEntryType } from './domain/types/profile-entry.type.js'

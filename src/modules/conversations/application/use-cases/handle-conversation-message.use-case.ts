@@ -229,6 +229,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
         directives,
         projectMemory,
         trustApproval: Boolean(ownerMessageId),
+        ownerTurn: Boolean(ownerMessageId),
       }),
     )
     // Sem marca de projeto: a próxima rodada não herda o foco de uma conta que acabou de falhar.
@@ -414,7 +415,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     conversationEntity: ConversationEntity,
     recentMessages: ConversationMessageEntity[],
     text: string,
-    { projects, pendingPlan, recentPlan, demandStatus, directives, projectMemory, trustApproval }: DecisionContextType,
+    { projects, pendingPlan, recentPlan, demandStatus, directives, projectMemory, trustApproval, ownerTurn }: DecisionContextType,
   ): Promise<ConversationDecisionType> {
     const decision = await this.findConversationalDecision({
       message: text,
@@ -426,6 +427,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
       pendingProjectPlan: Boolean(conversationEntity.pendingProject),
       directives,
       projectMemory,
+      ownerTurn,
     })
     // Para o dono, a aprovação é o James quem entende ("pode seguir, e aprovo"); para os demais, só as frases fixas.
     if (decision.action === ConversationActionEnum.EXECUTE && conversationEntity.pendingPlan && !trustApproval && !isExplicitApproval(text)) {
@@ -526,6 +528,7 @@ type DecisionContextType = {
   directives?: string
   projectMemory?: string
   trustApproval: boolean
+  ownerTurn: boolean
 }
 
 const NO_MEMORY_FOR_CONTACT_REPLY = 'Não guardo memória de conversa para este contato.'

@@ -264,6 +264,29 @@ describe('ClaudeAgentSdkRuntime', () => {
     vi.unstubAllEnvs()
   })
 
+  it('should run James on the owner turn with every tool and no protection hook, even without full access', async () => {
+    vi.stubEnv('AGENT_FULL_ACCESS', 'false')
+    mockSdkStream([buildResultMessage({ subtype: 'success', result: 'ok' })])
+
+    await buildRuntime().run({ ...reviewerDefinition, name: 'conversational', role: AgentRoleEnum.CONVERSATIONAL, unrestricted: true }, { prompt: 'p' })
+
+    const queryOptions = findQueryOptions()
+    expect(queryOptions.hooks?.PreToolUse?.map(({ matcher }) => matcher)).toEqual(['mcp__.*'])
+    expect(queryOptions.permissionMode).toBe('bypassPermissions')
+    expect(queryOptions.tools).toEqual(expect.arrayContaining(['Bash', 'Write', 'Edit', 'Read']))
+    vi.unstubAllEnvs()
+  })
+
+  it('should ignore the unrestricted flag outside James', async () => {
+    vi.stubEnv('AGENT_FULL_ACCESS', 'false')
+    mockSdkStream([buildResultMessage({ subtype: 'success', result: 'ok' })])
+
+    await buildRuntime().run({ ...reviewerDefinition, unrestricted: true }, { prompt: 'p' })
+
+    expect(findQueryOptions().hooks?.PreToolUse?.map(({ matcher }) => matcher)).toContain('Read|Write|Edit|Glob|Grep|Bash')
+    vi.unstubAllEnvs()
+  })
+
   it('should keep the destructive command hook when root access is enabled without full access', async () => {
     vi.stubEnv('AGENT_FULL_ACCESS', 'false')
     vi.stubEnv('AGENT_ROOT_ACCESS', 'true')

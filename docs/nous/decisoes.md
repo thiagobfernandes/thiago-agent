@@ -742,3 +742,8 @@ Correções:
 - **Falhas:** o `DomainException` não é mais falha transitória. O `error_max_turns` vira `turn_limit`, sem retentativa automática, com a mensagem "o agente usou todos os passos permitidos sem terminar".
 - **Supervisor com `maxTurns` 25:** com 15 ele não terminava o plano de uma demanda que exige ler muito código.
 
+## James irrestrito e plano pessoal sem RAG (24/12/2026)
+
+- **James irrestrito na rodada do dono.** O dono pediu, ciente dos riscos, que o James pudesse fazer qualquer coisa na máquina, e que isso fosse regra fixa (`.claude/rules/09-james-acesso-irrestrito.md`). Na conversa individual com o dono, o James recebe todas as ferramentas e roda sem os hooks de comando destrutivo, de segredo e de operação. A decisão vale só para o dono: outro contato continua com o James só de leitura, porque a decisão foi sobre o que o dono pede.
+- **Plano pessoal sem RAG.** O plano tem uns 31 mil tokens em 61 blocos já etiquetados, o que cabe com folga no contexto. O agente lê um sumário (cerca de 4 mil tokens) e abre os blocos que quiser, e essa escolha feita pelo modelo vale mais que busca vetorial nesse volume. O arquivo fica em `storage/profile/` (fora do Git) e é lido sem cache. RAG volta à mesa se o perfil passar de uns 100 mil tokens (ver `docs/relatorios/NOUS-014-rag.md`).
+

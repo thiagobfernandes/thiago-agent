@@ -135,6 +135,7 @@ describe('HandleConversationMessageUseCase', () => {
       ],
       pendingPlan: undefined,
       pendingProjectPlan: false,
+      ownerTurn: false,
     })
     expect(createTaskUseCase.execute).not.toHaveBeenCalled()
     expect(conversationReplyDTO).toMatchObject({ reply: 'Opa, tudo certo por aqui!', taskId: undefined, conversationStatus: ConversationStatusEnum.IDLE })

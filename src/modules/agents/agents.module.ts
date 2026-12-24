@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common'
 import { AgentKitModule } from '../../shared/agent-kit/agent-kit.module.js'
 import { KnowledgeModule } from '../knowledge/index.js'
+import { ProfileModule } from '../profile/index.js'
 import { ConversationalAgent } from './conversational/conversational.agent.js'
 import { DebateOpinionAgent } from './debate/debate-opinion.agent.js'
 import { DebateSynthesisAgent } from './debate/debate-synthesis.agent.js'
@@ -10,6 +11,7 @@ import { ConversationSummarizerAgent } from './conversation-summarizer/conversat
 import { FinalizerAgent } from './finalizer/finalizer.agent.js'
 import { LearningPathArchitectAgent } from './learning-path-architect/learning-path-architect.agent.js'
 import { LibraryAgentKnowledgeAdapter } from './knowledge/library-agent-knowledge.adapter.js'
+import { PersonalProfileTools } from './profile/personal-profile.tools.js'
 import { MastersAdvisorAgent } from './masters-advisor/masters-advisor.agent.js'
 import { ProjectManagerAgent } from './project-manager/project-manager.agent.js'
 import { ReviewerAgent } from './reviewer/reviewer.agent.js'
@@ -33,8 +35,8 @@ const agents = [
 ]
 
 @Module({
-  imports: [AgentKitModule.register({ imports: [KnowledgeModule], agentKnowledgeAdapter: LibraryAgentKnowledgeAdapter })],
-  providers: agents,
+  imports: [AgentKitModule.register({ imports: [KnowledgeModule], agentKnowledgeAdapter: LibraryAgentKnowledgeAdapter }), ProfileModule],
+  providers: [...agents, PersonalProfileTools],
   exports: agents,
 })
 export class AgentsModule {}

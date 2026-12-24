@@ -12,6 +12,20 @@ function buildConversationalAgent(conversationDecision: ConversationIntentOutput
 }
 
 describe('ConversationalAgent', () => {
+  it('should give James unrestricted access and the personal plan only on the owner turn', async () => {
+    const { run, conversationalAgent } = buildConversationalAgent({ intent: ConversationIntentEnum.CHAT, reply: 'Feito.' })
+    const profileTool = { name: 'perfil_sumario', description: 'd', input: {}, handle: vi.fn() }
+    const ownerAgent = new ConversationalAgent({ run } as unknown as AgentRuntimePort, { build: () => [profileTool] } as never)
+
+    await ownerAgent.execute({ message: 'limpa o cache', history: [], ownerTurn: true })
+    await conversationalAgent.execute({ message: 'limpa o cache', history: [] })
+
+    const [[ownerDefinition], [otherDefinition]] = run.mock.calls as unknown as [[typeof ConversationalDefinition], [typeof ConversationalDefinition]]
+    expect(ownerDefinition).toMatchObject({ unrestricted: true, maxTurns: 40, customTools: [profileTool] })
+    expect(ownerDefinition.systemPrompt).toContain('Acesso total à máquina')
+    expect(otherDefinition).toBe(ConversationalDefinition)
+  })
+
   it('should send the history, the pending plan and the new message in the prompt when executed', async () => {
     const conversationDecision: ConversationIntentOutputType = { intent: ConversationIntentEnum.APPROVE, reply: 'Fechado, vou começar!' }
     const { run, conversationalAgent } = buildConversationalAgent(conversationDecision)

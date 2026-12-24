@@ -15,6 +15,7 @@ const VALIDATION_WRITE_TOOLS = VALIDATION_WRITE_DIRS.flatMap((dir): AgentToolRul
 
 export function applyPolicy<T>(definition: AgentDefinitionType<T>, scope: CorrelationContextType, taskId?: string, fullAccess = false): AgentDefinitionType<T> {
   const { role, allowedTools } = definition
+  if (definition.unrestricted && role === Role.CONVERSATIONAL) return { ...definition, allowedTools: [...FULL_ACCESS_TOOLS] }
   const writes =
     role === Role.DOCUMENTATION || allowedTools.some((tool) => /^(Write|Edit)(\(|$)/.test(tool) || (role === Role.DEVELOPER && tool.startsWith('Bash')))
   if ((writes || scope.projectId || scope.policy) && (!scope.projectId || !scope.trelloCardId || !taskId || taskId !== scope.taskId))
