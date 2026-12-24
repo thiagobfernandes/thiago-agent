@@ -1,5 +1,5 @@
 import { Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common'
-import { DisconnectReason, isLidUser, isPnUser, makeCacheableSignalKeyStore, makeWASocket, useMultiFileAuthState } from '@whiskeysockets/baileys'
+import { DisconnectReason, downloadMediaMessage, isLidUser, isPnUser, makeCacheableSignalKeyStore, makeWASocket, useMultiFileAuthState } from '@whiskeysockets/baileys'
 import type { BaileysEventMap, ConnectionState, WAMessage, WASocket } from '@whiskeysockets/baileys'
 import qrcodeTerminal from 'qrcode-terminal'
 import { ExceptionStatusEnum } from '../../../../shared/domain/enums/exception-status.enum.js'
@@ -183,14 +183,17 @@ export class WhatsAppBaileysMessengerAdapter extends WhatsAppMessengerPort imple
     }
   }
 
+  // Texto ou áudio; o resto (imagem, figurinha...) não é entregue.
   private mapIncomingMessage(waMessage: WAMessage, senderPhone?: string): WhatsAppIncomingMessageType | undefined {
     const text = WhatsAppBaileysMessageMapper.extractText(waMessage)
-    if (!text) return undefined
+    const whatsAppBaileysAudio = text ? undefined : WhatsAppBaileysMessageMapper.extractAudio(waMessage)
+    if (!text && !whatsAppBaileysAudio) return undefined
     return {
       messageId: waMessage.key.id as string,
       chatJid: waMessage.key.remoteJid as string,
       senderPhone,
-      text,
+      ...(text ? { text } : {}),
+      ...(whatsAppBaileysAudio ? { audio: { ...whatsAppBaileysAudio, download: () => this.downloadAudio(waMessage, whatsAppBaileysAudio.declaredBytes) } } : {}),
       sentAt: WhatsAppBaileysMessageMapper.extractSentAt(waMessage),
     }
   }
@@ -206,6 +209,15 @@ export class WhatsAppBaileysMessengerAdapter extends WhatsAppMessengerPort imple
   private async sendDocumentRejection(chatJid: string, fileName: string, rejectionReason: WhatsAppDocumentRejectionEnum): Promise<void> {
     this.logger.warn({ event: LogEventEnum.WHATSAPP_DOCUMENT_REJECTED, rejectionReason })
     await this.sendText(chatJid, buildDocumentRejectedText(fileName, rejectionReason))
+  }
+
+  // Baixa e decifra em memória: nada vai para o disco nesta etapa. O Baileys resolve ephemeralMessage sozinho.
+  // O signal encerra um download travado; a rejeição vira o aviso de áudio não transcrito.
+  private async downloadAudio(waMessage: WAMessage, declaredBytes?: number): Promise<Buffer> {
+    if (declaredBytes && declaredBytes > this.environment.WHATSAPP_AUDIO_MAX_BYTES) {
+      throw new DomainException('download-whatsapp-audio', 'audio too large', 'declared audio size is above the limit', ExceptionStatusEnum.BAD_REQUEST)
+    }
+    return downloadMediaMessage(waMessage, 'buffer', { options: { signal: AbortSignal.timeout(this.environment.WHATSAPP_AUDIO_DOWNLOAD_TIMEOUT_MS) } })
   }
 
   private getOpenSocketOrFail(): WASocket {

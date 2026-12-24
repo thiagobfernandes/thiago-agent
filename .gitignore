@@ -22,3 +22,6 @@ storage/evals/
 library/*/sources/
 
 projects.local.json
+
+# Modelos locais do whisper.cpp (transcrição de áudio)
+models/

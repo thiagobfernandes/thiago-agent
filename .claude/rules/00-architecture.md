@@ -67,6 +67,8 @@ Exceções aceitas e explícitas:
 
 ```
 WhatsApp                                (whatsapp/infrastructure → ReceiveWhatsAppMessageUseCase)
+  áudio (após a allowlist)              → TranscribeAudioUseCase (transcription, local: ffmpeg + whisper.cpp) → texto segue no mesmo HandleConversationMessageUseCase;
+                                          falha → aviso fixo ao remetente, sem chamar o agente
   → HandleConversationMessageUseCase    (conversations/application) → histórico + ConversationalAgent
        reply / propose_plan / discard_plan → responde e guarda o plano em discussão
        execute (plano aprovado)            → CreateTaskUseCase com o pedido consolidado

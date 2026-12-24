@@ -45,6 +45,10 @@ export enum LogEventEnum {
   WHATSAPP_STARTUP_ANNOUNCED = 'whatsapp.startup.announced',
   WHATSAPP_STARTUP_ANNOUNCEMENT_FAILED = 'whatsapp.startup.announcement_failed',
   WHATSAPP_STARTUP_PHONE_UNCONFIRMED = 'whatsapp.startup.phone_unconfirmed',
+
+  AUDIO_TRANSCRIPTION_FINISHED = 'audio.transcription.finished',
+  AUDIO_TRANSCRIPTION_FAILED = 'audio.transcription.failed',
+
   TASK_NOTIFICATION_FAILED = 'task.notification.failed',
   TASK_ATTACHMENT_FAILED = 'task.attachment.failed',
   TASK_MESSAGE_FAILED = 'task.message.failed',

@@ -423,7 +423,7 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
       hooks: {
         PreToolUse: [
           ...buildUndeclaredMcpToolHooks(allowedTools),
-          ...buildDestructiveCommandHooks(),
+          ...(this.hasRootAccess(definition) ? [] : buildDestructiveCommandHooks()),
           ...buildSecretFileHooks(),
           ...buildOperationAccessHooks(undefined, this.hasFullAccess(definition)),
         ],
@@ -465,6 +465,12 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
   // especialistas presos a uma pasta (confinedTo) e o Atlas, que só planeja.
   private hasFullAccess<Output>(definition: AgentDefinitionType<Output>): boolean {
     return this.environment.AGENT_FULL_ACCESS && !definition.confinedTo && definition.role !== 'project_manager'
+  }
+
+  // Acesso root (AGENT_ROOT_ACCESS, decisão do dono em 23/12/2026): quem já tem acesso total roda sem o hook de comando
+  // destrutivo (sudo, rm -r, git push...). O hook de arquivo de segredo continua valendo.
+  private hasRootAccess<Output>(definition: AgentDefinitionType<Output>): boolean {
+    return this.environment.AGENT_ROOT_ACCESS && this.hasFullAccess(definition)
   }
 
   // Cada conta (pessoal x trabalho) é um login diferente do Claude, guardado no CLAUDE_CONFIG_DIR, como nos aliases claude-dev/claude-work.
