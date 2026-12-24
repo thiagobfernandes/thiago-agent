@@ -253,6 +253,28 @@ describe('ClaudeAgentSdkRuntime', () => {
     vi.unstubAllEnvs()
   })
 
+  it('should drop only the destructive command hook when root access is enabled on top of full access', async () => {
+    vi.stubEnv('AGENT_FULL_ACCESS', 'true')
+    vi.stubEnv('AGENT_ROOT_ACCESS', 'true')
+    mockSdkStream([buildResultMessage({ subtype: 'success', result: 'ok' })])
+
+    await buildRuntime().run(reviewerDefinition, { prompt: 'p' })
+
+    expect(findQueryOptions().hooks?.PreToolUse?.map(({ matcher }) => matcher)).toEqual(['mcp__.*', 'Read|Write|Edit|Glob|Grep|Bash'])
+    vi.unstubAllEnvs()
+  })
+
+  it('should keep the destructive command hook when root access is enabled without full access', async () => {
+    vi.stubEnv('AGENT_FULL_ACCESS', 'false')
+    vi.stubEnv('AGENT_ROOT_ACCESS', 'true')
+    mockSdkStream([buildResultMessage({ subtype: 'success', result: 'ok' })])
+
+    await buildRuntime().run(reviewerDefinition, { prompt: 'p' })
+
+    expect(findQueryOptions().hooks?.PreToolUse?.map(({ matcher }) => matcher)).toContain('Bash')
+    vi.unstubAllEnvs()
+  })
+
   it('should send the definition maxTurns to the SDK and record the same value on the execution', async () => {
     const agentExecutionTracker = buildTracker()
     mockSdkStream([buildResultMessage({ subtype: 'success', result: 'ok' })])

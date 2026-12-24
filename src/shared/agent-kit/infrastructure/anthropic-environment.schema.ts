@@ -12,6 +12,7 @@ export type AnthropicEnvironmentType = {
   ANTHROPIC_MODEL: string
   AGENT_WORKSPACE_PATH?: string
   AGENT_FULL_ACCESS: boolean
+  AGENT_ROOT_ACCESS: boolean
   AGENT_ADDITIONAL_DIRECTORIES: string
   AGENT_PERSONAL_CLAUDE_CONFIG_DIR?: string
   AGENT_WORK_CLAUDE_CONFIG_DIR?: string
@@ -37,6 +38,7 @@ export const AnthropicEnvironmentSchema = Joi.object<AnthropicEnvironmentType>({
   ANTHROPIC_MODEL: Joi.string().default('claude-opus-5-5'),
   AGENT_WORKSPACE_PATH: Joi.string(),
   AGENT_FULL_ACCESS: Joi.boolean().default(false),
+  AGENT_ROOT_ACCESS: Joi.boolean().empty('').default(false),
   AGENT_ADDITIONAL_DIRECTORIES: Joi.string().default('/'),
   AGENT_PERSONAL_CLAUDE_CONFIG_DIR: Joi.string().allow(''),
   AGENT_WORK_CLAUDE_CONFIG_DIR: Joi.string().allow(''),

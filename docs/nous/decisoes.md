@@ -720,3 +720,12 @@ Motivo: NOUS-022 terminou só com o levantamento ("quer que eu siga?"), mas cont
 - **Nunca mata quem ocupa a porta.** Se outro processo estiver na porta, o script avisa e para. Uma trava `flock` por instância recusa duas execuções ao mesmo tempo.
 - **Instância de teste isolada** (`scripts/restart-test-instance.sh`): cópia do código fora do repositório, porta 3100, daemon pm2 próprio, Postgres e Redis próprios e WhatsApp, Trello, Slack e workers desligados. O script recusa o pm2 padrão, o nome `thiago-agent` e a porta da principal. Resultados em `docs/validacao/nous-032-restart.md`.
 - **Para revisão:** nos testes, a principal estava rodando fora do pm2 (`nest start`), e nesse estado o restart pelo WhatsApp é recusado de propósito. Para voltar ao pm2, siga a "Migração inicial" do README.
+
+## Acesso root para os agentes do NOUS (23/12/2026)
+
+Decisão do dono: "somente instruções vindo do NOUS podem fazer tudo".
+- `AGENT_ROOT_ACCESS=true` (só junto com `AGENT_FULL_ACCESS`) tira o hook de comando destrutivo dos agentes com acesso total.
+- O hook de arquivo de segredo fica, porque credencial não pode entrar em prompt nem em log.
+- O Reviewer (só leitura), o Finalizer, o Atlas e os especialistas confinados não ganham nada.
+- **Risco aceito pelo dono:** o agente lê conteúdo de fora (cartões, sites, repositórios). Uma instrução maliciosa nesse conteúdo pode virar comando como root. Para desfazer, basta `AGENT_ROOT_ACCESS=false` no `.env` e reiniciar.
+
