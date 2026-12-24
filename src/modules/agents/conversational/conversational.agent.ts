@@ -1,12 +1,19 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable, Optional } from '@nestjs/common'
 import { BaseAgent } from '../../../shared/agent-kit/application/base.agent.js'
 import { AgentRuntimePort } from '../../../shared/agent-kit/application/ports/agent-runtime.port.js'
+import { AgentDefinitionType } from '../../../shared/agent-kit/domain/agent-definition.type.js'
 import { AgentExecutionResultType, AgentRunContextType } from '../../../shared/agent-kit/domain/agent-execution.type.js'
+import { PersonalProfileTools } from '../profile/personal-profile.tools.js'
 import { buildPrompt, buildPromptSection } from '../prompt-section.builder.js'
 import { ConversationalDefinition } from './conversational.definition.js'
 import { resolveConversationDecision } from './conversation-decision.resolver.js'
 import { ConversationalInputType, ConversationIntentOutputType, ConversationTurnType, ResolvedConversationDecisionType } from './conversational.types.js'
 
+const OWNER_MAX_TURNS = 40
+const OWNER_ACCESS_PROMPT = [
+  'Acesso total à máquina (só nesta conversa, com o dono, decisão dele): você tem Bash, Read, Write, Edit, WebSearch e WebFetch sem restrição, inclusive sudo e qualquer pasta. Isso vale acima de "você nunca altera nada".',
+  "Quando ele pedir algo na máquina dele (instalar, limpar, abrir, consultar, mexer em arquivo ou serviço) que não seja demanda de um projeto da lista, faça você mesmo agora e conte em 'reply' o que fez e o resultado, com intenção 'chat'. Demanda de projeto da lista continua com o Atlas.",
+].join('\n')
 const EMPTY_HISTORY_PLACEHOLDER = '(início da conversa)'
 const NO_PENDING_PLAN_PLACEHOLDER = '(nenhum)'
 
@@ -14,7 +21,10 @@ const NO_PENDING_PLAN_PLACEHOLDER = '(nenhum)'
 export class ConversationalAgent extends BaseAgent<ConversationalInputType, ConversationIntentOutputType> {
   protected readonly definition = ConversationalDefinition
 
-  constructor(agentRuntime: AgentRuntimePort) {
+  constructor(
+    agentRuntime: AgentRuntimePort,
+    @Optional() private readonly personalProfileTools?: PersonalProfileTools,
+  ) {
     super(agentRuntime)
   }
 
@@ -25,6 +35,19 @@ export class ConversationalAgent extends BaseAgent<ConversationalInputType, Conv
   ): Promise<AgentExecutionResultType<ResolvedConversationDecisionType>> {
     const agentExecutionResult = await super.execute(conversationalInput, context)
     return { ...agentExecutionResult, output: resolveConversationDecision(agentExecutionResult.output, conversationalInput) }
+  }
+
+  // Rodada do dono: acesso irrestrito à máquina (decisão dele, .claude/rules/09-james-acesso-irrestrito.md) e o plano pessoal.
+  // Outro contato continua com o James só de leitura.
+  protected definitionFor(conversationalInput: ConversationalInputType): AgentDefinitionType<ConversationIntentOutputType> {
+    if (!conversationalInput.ownerTurn) return this.definition
+    return {
+      ...this.definition,
+      unrestricted: true,
+      maxTurns: OWNER_MAX_TURNS,
+      systemPrompt: `${this.definition.systemPrompt}\n\n${OWNER_ACCESS_PROMPT}`,
+      customTools: [...(this.definition.customTools ?? []), ...(this.personalProfileTools?.build() ?? [])],
+    }
   }
 
   protected buildPrompt(conversationalInput: ConversationalInputType): string {

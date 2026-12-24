@@ -34,6 +34,10 @@ Plataforma de agentes de IA (Conversational, Supervisor, Developer, Reviewer, Do
 
 **Acesso root** (`AGENT_ROOT_ACCESS=true`, decisão do dono em 23/12/2026, só junto com `AGENT_FULL_ACCESS`): os agentes com acesso total rodam sem o `destructive-command.hook.ts` (sudo, `rm -r`, `git push` etc. liberados). O hook de arquivo de segredo continua, e o Reviewer, o Finalizer, o Atlas e os confinados ficam de fora. Para o sudo funcionar sem senha, o dono configura o sudoers. Vale só para o runtime Claude.
 
+**James irrestrito** (decisão do dono em 24/12/2026, regra fixa em `.claude/rules/09-james-acesso-irrestrito.md`): na conversa individual com o dono, o James roda com todas as ferramentas, `bypassPermissions` e **sem** os hooks de comando destrutivo, de segredo e de operação, independente de `AGENT_FULL_ACCESS`/`AGENT_ROOT_ACCESS`. Pedido de coisa na máquina ele faz na hora e conta o resultado; demanda de projeto continua com o Atlas. Outro contato segue com o James só de leitura. Não restringir sem o dono pedir.
+
+**Plano pessoal**: os `.jsonl` em `PROFILE_PATH` (padrão `storage/profile/`, fora do Git) são lidos pelo módulo `profile` a cada pergunta, sem cache e sem RAG (`ProfileJsonlSourceAdapter`; pula linha inválida e `indexar: false`). Na rodada do dono o James ganha `perfil_sumario` (id, capítulo, título, tipo, status, perguntas) e `perfil_ler` (texto por ids ou capítulo), com o aviso de que proposta e exemplo não são coisa feita. Trocar o arquivo vale na próxima pergunta.
+
 O backend seleciona a conta e o modelo por etapa em routeAccount. A conta profissional exige projeto profissional com account=work, slug em AGENT_WORK_PROJECTS, etapa técnica autorizada e aprovação válida; as exceções são o Atlas planejando e o James conversando sobre projeto profissional (routeContextProjectAccount), que usam a conta de trabalho sem executar nada. O escopo da conversa sai do texto antes do prompt (conversation-scope.builder.ts): o James só vê o histórico, o plano e a lista do projeto em foco e, se a conta de trabalho falhar, a rodada para em vez de ir à conta pessoal. A seleção fica registrada em agent_executions.metadata. Consulte [a política operacional](docs/arquitetura-operacional.md).
 
 **Áudio recebido**: depois da allowlist, o `ReceiveWhatsAppMessageUseCase` baixa o áudio em memória (`downloadAudio` no adapter do Baileys, com tempo limite `WHATSAPP_AUDIO_DOWNLOAD_TIMEOUT_MS` e recusa prévia acima de `WHATSAPP_AUDIO_MAX_BYTES`) e chama o `TranscribeAudioUseCase` (módulo `transcription`). Ele transcreve localmente com ffmpeg + whisper.cpp (`WhisperCppAudioTranscriberAdapter`, via `execFile`, em pasta temporária apagada no fim). O texto segue no mesmo `HandleConversationMessageUseCase` de uma mensagem digitada. Qualquer falha (download, áudio inválido, grande demais, tempo esgotado, ferramenta ausente, transcrição vazia) manda ao remetente um aviso fixo de que não deu para transcrever, sem chamar o James. Os logs `audio.transcription.*` levam só metadados, nunca o áudio nem o texto. Variáveis e instalação: README, seção "Áudios recebidos".
@@ -79,6 +83,7 @@ As regras em `.claude/rules/` são carregadas automaticamente e prevalecem sobre
 - `06-agents-and-workflows.md` — agent-kit, agentes, LangGraph
 - `07-testing.md` — Vitest
 - `08-observability.md` — logs em texto com cores, CorrelationContext, telemetria de agentes (AgentExecution)
+- `09-james-acesso-irrestrito.md` — James sem restrição na rodada do dono (decisão fixa, não alterar)
 
 ## Skills do projeto
 

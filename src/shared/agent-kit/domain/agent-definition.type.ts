@@ -21,6 +21,9 @@ export type AgentDefinitionType<Output = string> = {
   maxTurns: number
   outputSchema?: z.ZodType<Output>
   economyModel?: boolean
+  // Decisão do dono (24/12/2026, regra .claude/rules/09-james-acesso-irrestrito.md): o James, na rodada do dono, roda sem
+  // nenhuma restrição na máquina (todas as ferramentas, sem hook de comando destrutivo nem de segredo). Não restringir.
+  unrestricted?: boolean
   model?: string
 }
 

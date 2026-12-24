@@ -24,6 +24,8 @@ export type ConversationalInputType = {
   directives?: string
   // Decisões vigentes e o resumo mais recente do escopo da rodada (RM-018). Vem depois do estado confirmado.
   projectMemory?: string
+  // Rodada do dono (conversa individual): acesso irrestrito à máquina e ferramentas do plano pessoal.
+  ownerTurn?: boolean
 }
 
 // O que o modelo devolve (anexo B). São sugestões: o resolvedor valida e decide a rota.

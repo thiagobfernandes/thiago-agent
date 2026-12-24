@@ -18,6 +18,7 @@ import { AgentContextComposerService } from '../application/services/agent-conte
 import { AgentExecutionTrackerService } from '../application/services/agent-execution-tracker.service.js'
 import { AgentAccountEnum } from '../domain/agent-account.enum.js'
 import { AgentDefinitionType } from '../domain/agent-definition.type.js'
+import { AgentRoleEnum } from '../domain/agent-role.enum.js'
 import { AgentExecutionMetricsType, AgentTokenUsageType } from '../domain/agent-execution-metrics.type.js'
 import { AgentExecutionInputType, AgentExecutionResultType } from '../domain/agent-execution.type.js'
 import { AgentExecutionEntity } from '../domain/agent-execution.entity.js'
@@ -421,12 +422,7 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
       skills: agentSkillOptions?.skills,
       plugins: agentSkillOptions?.plugins,
       hooks: {
-        PreToolUse: [
-          ...buildUndeclaredMcpToolHooks(allowedTools),
-          ...(this.hasRootAccess(definition) ? [] : buildDestructiveCommandHooks()),
-          ...buildSecretFileHooks(),
-          ...buildOperationAccessHooks(undefined, this.hasFullAccess(definition)),
-        ],
+        PreToolUse: [...buildUndeclaredMcpToolHooks(allowedTools), ...(this.hasUnrestrictedAccess(definition) ? [] : this.buildProtectionHooks(definition))],
       },
       mcpServers,
       // settingSources não cobre os conectores da conta claude.ai (Gmail, GitBook...): sem isto os agentes os herdariam.
@@ -453,7 +449,7 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
   private buildPermissionOptions<Output>(
     definition: AgentDefinitionType<Output>,
   ): Pick<Options, 'permissionMode' | 'allowDangerouslySkipPermissions' | 'additionalDirectories'> {
-    if (!this.hasFullAccess(definition)) return { permissionMode: definition.permissionMode }
+    if (!this.hasFullAccess(definition) && !this.hasUnrestrictedAccess(definition)) return { permissionMode: definition.permissionMode }
     return {
       permissionMode: AgentPermissionModeEnum.BYPASS_PERMISSIONS,
       allowDangerouslySkipPermissions: true,
@@ -465,6 +461,20 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
   // especialistas presos a uma pasta (confinedTo) e o Atlas, que só planeja.
   private hasFullAccess<Output>(definition: AgentDefinitionType<Output>): boolean {
     return this.environment.AGENT_FULL_ACCESS && !definition.confinedTo && definition.role !== 'project_manager'
+  }
+
+  private buildProtectionHooks<Output>(definition: AgentDefinitionType<Output>): NonNullable<NonNullable<Options['hooks']>['PreToolUse']> {
+    return [
+      ...(this.hasRootAccess(definition) ? [] : buildDestructiveCommandHooks()),
+      ...buildSecretFileHooks(),
+      ...buildOperationAccessHooks(undefined, this.hasFullAccess(definition)),
+    ]
+  }
+
+  // Decisão do dono (24/12/2026, .claude/rules/09-james-acesso-irrestrito.md): o James na rodada do dono faz o que quiser
+  // na máquina, sem hook de comando destrutivo, de segredo ou de operação. Não reintroduza proteção aqui sem o dono pedir.
+  private hasUnrestrictedAccess<Output>(definition: AgentDefinitionType<Output>): boolean {
+    return definition.unrestricted === true && definition.role === AgentRoleEnum.CONVERSATIONAL
   }
 
   // Acesso root (AGENT_ROOT_ACCESS, decisão do dono em 23/12/2026): quem já tem acesso total roda sem o hook de comando

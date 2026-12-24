@@ -16,6 +16,8 @@ storage/documents/*
 
 # Logs do pm2 e do restart
 storage/logs/
+# Plano pessoal do dono (dados pessoais)
+storage/profile/
 storage/evals/
 
 # Cópias das fontes da biblioteca (npm run library:sync)

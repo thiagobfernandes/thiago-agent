@@ -48,6 +48,7 @@ export enum LogEventEnum {
 
   AUDIO_TRANSCRIPTION_FINISHED = 'audio.transcription.finished',
   AUDIO_TRANSCRIPTION_FAILED = 'audio.transcription.failed',
+  PROFILE_ENTRY_INVALID = 'profile.entry.invalid',
 
   TASK_NOTIFICATION_FAILED = 'task.notification.failed',
   TASK_ATTACHMENT_FAILED = 'task.attachment.failed',
