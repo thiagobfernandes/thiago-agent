@@ -13,6 +13,10 @@ describe('classifyTaskFailure', () => {
     [new DomainException('run-agent-developer', 'invalid structured output', 'x', ExceptionStatusEnum.INTERNAL), TaskFailureKindEnum.INVALID_OUTPUT],
     [new Error('[\n  {\n    "code": "invalid_type",\n    "path": ["result"]\n  }\n]'), TaskFailureKindEnum.INVALID_OUTPUT],
     [new DomainException('run-agent-developer', 'error_max_budget_usd', 'x', ExceptionStatusEnum.INTERNAL), TaskFailureKindEnum.BUDGET_EXCEEDED],
+    [
+      new DomainException('run-agent-supervisor', 'error_max_turns', 'Reached maximum number of turns (15)', ExceptionStatusEnum.INTERNAL),
+      TaskFailureKindEnum.TURN_LIMIT,
+    ],
     [new Error('Execução fora do escopo aprovado'), TaskFailureKindEnum.CONFIGURATION],
     [new Error('Claude Code process exited with code 1'), TaskFailureKindEnum.AGENT_ERROR],
   ])('should classify %s', (error, kind) => {
@@ -23,6 +27,7 @@ describe('classifyTaskFailure', () => {
     expect(AUTO_RETRYABLE_FAILURES.has(TaskFailureKindEnum.CONFIGURATION)).toBe(false)
     expect(AUTO_RETRYABLE_FAILURES.has(TaskFailureKindEnum.INTERRUPTED)).toBe(false)
     expect(AUTO_RETRYABLE_FAILURES.has(TaskFailureKindEnum.BUDGET_EXCEEDED)).toBe(false)
+    expect(AUTO_RETRYABLE_FAILURES.has(TaskFailureKindEnum.TURN_LIMIT)).toBe(false)
     expect(AUTO_RETRYABLE_FAILURES.has(TaskFailureKindEnum.INVALID_OUTPUT)).toBe(true)
   })
 })

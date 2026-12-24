@@ -1,3 +1,4 @@
+import { ExceptionStatusEnum } from '../../../../shared/domain/enums/exception-status.enum.js'
 import { DomainException } from '../../../../shared/domain/exceptions/domain.exception.js'
 import { HandleConversationMessageUseCase, ConversationChannelEnum } from '../../../conversations/index.js'
 import { ConversationEntity } from '../../../conversations/domain/entities/conversation.entity.js'
@@ -396,6 +397,36 @@ it('escalates a final rejection and keeps dependent work on hold', async () => {
   expect(next.executionTaskIds).toHaveLength(0)
   expect(create.execute).toHaveBeenCalledTimes(1)
   expect(messages.execute).toHaveBeenCalledWith(expect.objectContaining({ type: 'ESCALATION', recipientAgentId: 'conversational', requiresResponse: true }))
+})
+
+it('unblocks a task stopped by a question with the owner answer, as a new execution of the same task and never a new demand', async () => {
+  const { atlas, rows, executions, create, requeue } = setup()
+  await atlas.handle('Atlas planeje login Contexty', 'plan', 'owner')
+  await atlas.handle('aprovo CTX-001', 'approval', 'owner')
+  const [first] = [...rows.values()]
+  const executionTaskId = first.executionTaskIds[0]
+  await executions.record({ executionTaskId, stage: Stage.PLANNED })
+  await executions.record({ executionTaskId, stage: Stage.BLOCKED, failureReason: 'Posso mudar o formato da chave active_flow?' }, 'owner')
+  expect(first.status).toBe(Status.BLOCKED)
+  requeue.execute.mockRejectedValueOnce(new DomainException('requeue-task', 'invalid status', 'task is COMPLETED', ExceptionStatusEnum.CONFLICT))
+  const demandsBefore = rows.size
+
+  expect(await atlas.handle('retoma CTX-001', 'resume-q', 'owner')).toContain('Posso mudar o formato da chave active_flow?')
+  const reply = await atlas.handle('responde CTX-001: decida por mim e analise', 'answer', 'owner')
+
+  expect(reply).toContain('CTX-001 destravada')
+  expect(rows.size).toBe(demandsBefore)
+  expect(first.status).toBe(Status.IN_DEVELOPMENT)
+  expect(first.executionTaskIds).toHaveLength(2)
+  expect(create.execute).toHaveBeenLastCalledWith(
+    expect.objectContaining({ request: expect.stringContaining('Resposta do proprietário: decida por mim e analise') }),
+    'after-card',
+  )
+  expect(create.execute).toHaveBeenLastCalledWith(
+    expect.objectContaining({ request: expect.stringContaining('Posso mudar o formato da chave active_flow?') }),
+    'after-card',
+  )
+  expect(await atlas.handle('responde CTX-001: de novo', 'answer-2', 'owner')).toContain('não está parada')
 })
 
 it('resumes the same execution of a blocked task when the owner asks, without creating another task', async () => {

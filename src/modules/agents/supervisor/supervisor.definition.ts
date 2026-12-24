@@ -27,7 +27,7 @@ export const SupervisorDefinition = defineAgent({
   role: AgentRoleEnum.SUPERVISOR,
   allowedTools: AgentToolPresets.READ_ONLY,
   permissionMode: AgentPermissionModeEnum.DONT_ASK,
-  maxTurns: 15,
+  maxTurns: 25,
   outputSchema: ExecutionPlanSchema,
   knowledge: ['global/security', 'global/grounding', 'global/behavior', 'engineering/architecture-decisions'],
   systemPrompt: [

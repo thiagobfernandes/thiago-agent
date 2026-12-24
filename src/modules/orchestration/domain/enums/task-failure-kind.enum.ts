@@ -5,6 +5,7 @@ export enum TaskFailureKindEnum {
   INTEGRATION = 'integration',
   CONFIGURATION = 'configuration',
   BUDGET_EXCEEDED = 'budget_exceeded',
+  TURN_LIMIT = 'turn_limit',
   REVIEW_EXHAUSTED = 'review_exhausted',
   AGENT_ERROR = 'agent_error',
 }

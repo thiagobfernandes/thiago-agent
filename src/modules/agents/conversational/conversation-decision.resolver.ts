@@ -9,10 +9,12 @@ import type {
 } from './conversational.types.js'
 import { ProjectIntentEnum } from './project-intent.enum.js'
 
+const NOTE_INTENTS: readonly Intent[] = [Intent.REFINE, Intent.APPROVE, Intent.ANSWER]
 const DEMAND_CODE_FORMAT = /^[A-Z][A-Z0-9]{1,5}-\d{3,}$/
 
 export const UNKNOWN_PROJECT_REPLY = 'Não achei esse projeto entre os cadastrados. De qual deles você está falando?'
 export const MISSING_TARGET_REPLY = 'De qual demanda você está falando? Me passa o código (tipo ORB-001) ou o nome do projeto.'
+export const MISSING_ANSWER_TARGET_REPLY = 'Essa resposta é pra qual demanda parada? Me passa o código (tipo ORB-003) que eu sigo com ela.'
 export const NOTHING_TO_APPROVE_REPLY = 'Não tem nenhum plano esperando aprovação agora. Se for uma demanda específica, me passa o código.'
 
 type ResolutionContextType = {
@@ -26,6 +28,8 @@ type ResolutionContextType = {
 // Os campos do modelo são sugestões: projeto e código só passam se o backend os conhece ou se têm o formato certo, e uma
 // intenção sem alvo confiável vira pergunta sem efeito. A existência do código na demanda é conferida pelo Atlas.
 export function resolveConversationDecision(intentOutput: ConversationIntentOutputType, input: ConversationalInputType): ResolvedConversationDecisionType {
+  // A resposta a uma demanda parada é o texto dele; sem nota do modelo, vale a mensagem inteira.
+  if (intentOutput.intent === Intent.ANSWER && !intentOutput.note?.trim()) intentOutput = { ...intentOutput, note: input.message }
   const knownSlugs = (input.projects ?? []).map((projectLine) => projectLine.split(':')[0].trim())
   const suggestedSlug = intentOutput.projectSlug?.trim().toLowerCase() || undefined
   if (suggestedSlug && knownSlugs.length && !knownSlugs.includes(suggestedSlug)) return clarify(intentOutput, UNKNOWN_PROJECT_REPLY)
@@ -51,9 +55,12 @@ function routeIntent(context: ResolutionContextType): Partial<ConversationDecisi
     case Intent.APPROVE:
       return context.hasPendingPlan ? { action: Action.EXECUTE } : routeTargeted(context, NOTHING_TO_APPROVE_REPLY)
     case Intent.CANCEL:
+      if (normalizeDemandCodes(intentOutput.demandCodes)) return toProject(ProjectIntentEnum.PLAN)
       return context.hasPendingPlan && !context.demandCode ? { action: Action.DISCARD_PLAN } : routeTargeted(context, MISSING_TARGET_REPLY)
     case Intent.RESUME:
       return routeTargeted(context, MISSING_TARGET_REPLY)
+    case Intent.ANSWER:
+      return context.demandCode ? toProject(ProjectIntentEnum.PLAN) : { action: Action.REPLY, reply: MISSING_ANSWER_TARGET_REPLY }
     case Intent.CONSULT:
       return intentOutput.specialist || intentOutput.consultMode === ConsultModeEnum.DEBATE ? { action: Action.CONSULT } : { action: Action.REPLY }
     case Intent.RESTART:
@@ -86,7 +93,8 @@ function baseDecision({ intentOutput, projectSlug, demandCode }: ResolutionConte
     projectSlug,
     demandCode,
     // Nota só existe em ajuste ou aprovação; numa pergunta o plano fica intacto.
-    note: intentOutput.intent === Intent.REFINE || intentOutput.intent === Intent.APPROVE ? intentOutput.note?.trim() || undefined : undefined,
+    note: NOTE_INTENTS.includes(intentOutput.intent) ? intentOutput.note?.trim() || undefined : undefined,
+    demandCodes: intentOutput.intent === Intent.CANCEL ? normalizeDemandCodes(intentOutput.demandCodes) : undefined,
     // Só a preferência declarada como duradoura segue para o registro; o resto vale apenas para esta resposta.
     preference: intentOutput.intent === Intent.PREFERENCE && intentOutput.preference?.durable ? intentOutput.preference : undefined,
     memoryRequest: intentOutput.intent === Intent.MEMORY ? intentOutput.memoryRequest : undefined,
@@ -97,6 +105,11 @@ function baseDecision({ intentOutput, projectSlug, demandCode }: ResolutionConte
 
 function clarify(intentOutput: ConversationIntentOutputType, reply: string): ResolvedConversationDecisionType {
   return { intent: intentOutput.intent, action: Action.REPLY, reply }
+}
+
+function normalizeDemandCodes(demandCodes: string[] | undefined): string[] | undefined {
+  const normalized = [...new Set((demandCodes ?? []).map(normalizeDemandCode).filter((demandCode) => demandCode !== undefined))]
+  return normalized.length ? normalized : undefined
 }
 
 function normalizeDemandCode(demandCode: string | undefined): string | undefined {

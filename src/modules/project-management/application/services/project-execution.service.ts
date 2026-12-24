@@ -68,6 +68,23 @@ function isApprovalOlderThan(sentAt: Date | undefined, planRevision: PlanRevisio
   return sentAt.getTime() < planRevision.shownAt.getTime() - APPROVAL_CLOCK_TOLERANCE_MS
 }
 
+const ANSWER_LIMIT = 1500
+
+function buildAnsweredRequest(baseRequest: string, question: string | undefined, answerText: string): string {
+  return [
+    baseRequest,
+    '',
+    'A execução anterior desta tarefa parou com uma pergunta ao proprietário' + (question ? ': ' + question : '.'),
+    'Resposta do proprietário: ' + answerText.slice(0, ANSWER_LIMIT),
+    'Siga com essa resposta. Se ele delegou a decisão, decida você pelo caminho mais seguro e registre a escolha no resumo; não repita a pergunta. O que já foi feito está no workspace.',
+  ].join('\n')
+}
+
+function buildAwaitingAnswerReply(task: ProjectTaskEntity): string {
+  const question = task.blockedReason ? ':\n' + task.blockedReason : '.'
+  return task.code + ' parou esperando uma decisão sua' + question + '\n\nMe responde aqui (pode ser "decida você") que eu sigo com a resposta.'
+}
+
 export type DemandCompletedListenerType = (demandRoot: ProjectTaskEntity, requesterId: string) => Promise<void>
 
 // Projeto com outra tarefa em andamento ou parada: a demanda aprovada espera a vez.
@@ -112,7 +129,7 @@ export class ProjectExecutionService {
       const executionId = task.executionTaskIds.at(-1)
       if (!executionId || !this.requeueTask) return task.code + ' não tem execução para retomar. A tarefa continua bloqueada.'
       const requeued = await this.requeueExecution(executionId)
-      if (!requeued) return task.code + ' está esperando resposta às perguntas do plano, não uma retomada. Responde as perguntas que eu sigo.'
+      if (!requeued) return buildAwaitingAnswerReply(task)
       await this.tracker.transition([task], {
         actor: 'owner',
         targetStatus: Status.IN_DEVELOPMENT,
@@ -126,6 +143,34 @@ export class ProjectExecutionService {
         'resume:' + executionId + ':v' + task.version,
       )
       return task.code + ' retomada. Assim que o cartão chegar em Desenvolvimento eu continuo de onde parou.'
+    })
+  }
+
+  // Resposta do dono à pergunta que parou a tarefa: uma execução nova da MESMA tarefa, com a resposta no pedido.
+  // O trabalho já feito continua no workspace; a tarefa segue segurando a fila do projeto.
+  async answer(blocked: ProjectTaskEntity, answerText: string, requesterId: string): Promise<string> {
+    return this.unit.run(async () => {
+      const demand = await this.tasks.lockDemand(blocked.demandId)
+      const task = demand.find((demandTask) => demandTask.id === blocked.id)
+      if (!task || task.projectId !== blocked.projectId) return 'Não encontrei ' + blocked.code + ' neste projeto.'
+      const notResumable = await this.describeNotResumable(task)
+      if (notResumable) return notResumable
+      const request = buildAnsweredRequest(describeTask(task, demand), task.blockedReason, answerText)
+      const execution = await this.create.execute({ request, origin: TaskOriginEnum.WHATSAPP, requesterId }, 'after-card')
+      task.linkExecution(execution.id)
+      await this.tracker.transition([task], {
+        actor: 'owner',
+        targetStatus: Status.IN_DEVELOPMENT,
+        summary: 'Pergunta respondida pelo proprietário',
+        withoutComment: true,
+      })
+      await this.tracker.recordActivity(task, TaskActivityTypeEnum.EXECUTION_LINKED, 'owner', 'Resposta do proprietário · execução ' + execution.id)
+      await this.tracker.enqueueCardComment(
+        task,
+        task.code + ' · Pergunta respondida pelo proprietário. Continua com a decisão dele.',
+        'answer:' + execution.id,
+      )
+      return task.code + ' destravada com a sua resposta. Sigo assim que o cartão estiver em Desenvolvimento, sem abrir demanda nova.'
     })
   }
 

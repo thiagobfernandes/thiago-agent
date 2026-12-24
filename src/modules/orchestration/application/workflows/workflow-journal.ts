@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common'
 import { TransactionalManager } from '../../../../shared/infrastructure/database/transactions/transactional-manager.js'
+import { DomainException } from '../../../../shared/domain/exceptions/domain.exception.js'
 import { redactSecretText } from '../../../../shared/application/secret-text.redactor.js'
 import type { TaskExecutionStateType } from './task-execution.state.js'
 
@@ -32,7 +33,12 @@ export class WorkflowJournal {
       await db.query('DELETE FROM workflow_steps WHERE task_id=$1 AND node_key=$2 AND result IS NULL', args)
       markFailedNode(error, key)
       const failure = error as { status?: number; code?: string }
-      if (!mayWrite && (failure?.status === 429 || Number(failure?.status) >= 500 || ['EAI_AGAIN', 'ECONNRESET', 'ETIMEDOUT'].includes(failure?.code ?? '')))
+      // Erro do próprio agente (limite de passos, orçamento, saída inválida) também tem status 500, mas não é integração.
+      if (
+        !mayWrite &&
+        !(error instanceof DomainException) &&
+        (failure?.status === 429 || Number(failure?.status) >= 500 || ['EAI_AGAIN', 'ECONNRESET', 'ETIMEDOUT'].includes(failure?.code ?? ''))
+      )
         throw markFailedNode(new TransientStepError('Integração temporariamente indisponível'), key)
       throw error
     }

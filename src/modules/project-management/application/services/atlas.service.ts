@@ -94,6 +94,8 @@ const roadmapCommand = /^(?:siga|seguir|segue|execute|executar|implemente|implem
 const approval = /^(?:aprovo|aprovar|aprovado)\s+["'“”‘’]?([A-Z][A-Z0-9]{1,5}-\d{3,})["'“”‘’]?[.!]?["'“”‘’]?$/i
 // Retomada exige o código da tarefa e um verbo de retomar; pergunta ("retomou a NOUS-003?") não conta.
 // Comando completo: a mensagem inteira começa com o verbo, sem pergunta nem aspas (citação não retoma nada, RM-012).
+// Montado pelo roteador quando o James reconhece a resposta do dono a uma demanda parada: "responde ORB-003: decida você".
+const answerCommand = /^responde\s+([A-Z][A-Z0-9]{1,5}-\d{3,})\s*:\s*(\S[\s\S]*)$/i
 const resumeCommand = /^(?:retom[ae]r?|continu[ae]r?|tent[ae]r? (?:de novo|novamente))\b[^?"“”'‘’\n]*?\b([A-Z][A-Z0-9]{1,5}-\d{3,})\b[^?"“”'‘’\n]*$/i
 const planning =
   /\b(?:planeje|planeja|planejar|crie|cria|criar|implemente|implementa|implementar|organize|organizar|corrija|corrige|corrigir|adicione|adiciona|adicionar|desenvolva|desenvolver|ajuste|ajusta|conserte|faça|faz)\b/i
@@ -261,6 +263,7 @@ export class AtlasService implements OnModuleInit {
     )
   }
 
+  // Sem helper assíncrono a mais de propósito: cancelar e retomar ao mesmo tempo disputam o lock da demanda na ordem de chegada (C31).
   private async resume(code: string): Promise<string> {
     const prefix = code.split('-')[0]
     const project = (await this.projects.findAllActive()).find((activeProject) => activeProject.taskPrefix.toUpperCase() === prefix)
@@ -268,6 +271,21 @@ export class AtlasService implements OnModuleInit {
     const [[task]] = await this.tasks.findMany({ filter: { projectId: project.id, code } })
     if (!task || task.projectId !== project.id || task.code !== code) return 'Não encontrei ' + code + ' no projeto ' + project.name + '.'
     return this.executions.resume(task)
+  }
+
+  // A resposta do dono destrava a mesma tarefa: nunca vira demanda nova.
+  private async answer(code: string, answerText: string, requesterId: string): Promise<string> {
+    const task = await this.findTaskByCode(code)
+    return typeof task === 'string' ? task : this.executions.answer(task, answerText, requesterId)
+  }
+
+  private async findTaskByCode(code: string): Promise<ProjectTaskEntity | string> {
+    const prefix = code.split('-')[0]
+    const project = (await this.projects.findAllActive()).find((activeProject) => activeProject.taskPrefix.toUpperCase() === prefix)
+    if (!project) return 'Não achei projeto ativo com o código ' + code + '.'
+    const [[task]] = await this.tasks.findMany({ filter: { projectId: project.id, code } })
+    if (!task || task.projectId !== project.id || task.code !== code) return 'Não encontrei ' + code + ' no projeto ' + project.name + '.'
+    return task
   }
 
   private async cancelDemands(codes: string[], requesterId: string): Promise<string> {
@@ -450,6 +468,7 @@ export class AtlasService implements OnModuleInit {
     const shortcut = !directCode && pending && turn?.approval
     const historyCode = historyQuery.exec(request)?.[1].toUpperCase()
     const resumeCode = resumeCommand.exec(request)?.[1].toUpperCase()
+    const answered = answerCommand.exec(request)
     const cancelCodes =
       cancelCommand
         .exec(request)?.[1]
@@ -460,9 +479,10 @@ export class AtlasService implements OnModuleInit {
     if (!directCode && /^(?:aprovo|aprovar|aprovado)\b.*\b[A-Z][A-Z0-9]{1,5}-\d{3,}\b/is.test(request))
       return 'Nenhum plano foi aprovado. Para confirmar, envie só “aprovo” e o código da tarefa principal.'
     if (!this.enabled || !ownerMessageId)
-      return routed || explicit || directCode || historyCode || resumeCode || cancelCodes.length || pending
+      return routed || explicit || directCode || historyCode || resumeCode || answered || cancelCodes.length || pending
         ? 'Gestão de projetos disponível somente para o proprietário autorizado.'
         : undefined
+    if (answered) return this.answer(answered[1].toUpperCase(), answered[2].trim(), requesterId)
     if (resumeCode && !directCode) return this.resume(resumeCode)
     if (cancelCodes.length) return this.cancelDemands(cancelCodes, requesterId)
     if (roadmapGeneration.test(request) && (explicit || routed)) return this.generateRoadmap(request, turn)

@@ -11,6 +11,7 @@ export enum ConversationIntentEnum {
   PREFERENCE = 'preference',
   MEMORY = 'memory',
   RESUME = 'resume',
+  ANSWER = 'answer',
   CONSULT = 'consult',
   RESTART = 'restart',
 }

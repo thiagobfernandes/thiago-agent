@@ -1,6 +1,8 @@
 import { AgentUsageLimitError } from '../../../../shared/agent-kit/domain/agent-usage-limit.error.js'
 import type { TransactionalManager } from '../../../../shared/infrastructure/database/transactions/transactional-manager.js'
-import { WorkflowJournal, findFailedNode } from './workflow-journal.js'
+import { ExceptionStatusEnum } from '../../../../shared/domain/enums/exception-status.enum.js'
+import { DomainException } from '../../../../shared/domain/exceptions/domain.exception.js'
+import { TransientStepError, WorkflowJournal, findFailedNode } from './workflow-journal.js'
 
 function buildJournal() {
   const query = vi.fn(async (sql: string) => (sql.startsWith('INSERT') ? [{ node_key: 'developer' }] : []))
@@ -22,6 +24,16 @@ describe('WorkflowJournal', () => {
     await expect(journal.run('task', 'developer', true, () => Promise.reject(new Error('boom')))).rejects.toThrow('boom')
 
     expect(query).toHaveBeenLastCalledWith('DELETE FROM workflow_steps WHERE task_id=$1 AND node_key=$2 AND result IS NULL', ['task', 'developer'])
+  })
+
+  it('should treat only provider and network errors as a temporary integration failure, never an error of the agent itself', async () => {
+    const { journal } = buildJournal()
+    const maxTurns = new DomainException('run-agent-supervisor', 'error_max_turns', 'Reached maximum number of turns (15)', ExceptionStatusEnum.INTERNAL)
+
+    await expect(journal.run('task', 'supervisor', false, () => Promise.reject(maxTurns))).rejects.toBe(maxTurns)
+    await expect(
+      journal.run('task', 'supervisor', false, () => Promise.reject(Object.assign(new Error('overloaded'), { status: 529 }))),
+    ).rejects.toBeInstanceOf(TransientStepError)
   })
 
   it('should tag the error with the failed step for the failure history', async () => {

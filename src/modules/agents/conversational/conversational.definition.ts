@@ -22,10 +22,16 @@ const ConversationIntentSchema = z.object({
       "O identificador antes dos dois-pontos de um projeto de 'Projetos cadastrados' de que a mensagem trata agora. Vazio se não for projeto da lista ou se não der para saber qual.",
     ),
   demandCode: z.string().optional().describe('Código da demanda citado na mensagem ou no plano em discussão (ex: ORB-012). Vazio se não houver.'),
+  demandCodes: z
+    .array(z.string())
+    .optional()
+    .describe("Só em 'cancel' de mais de uma demanda: todos os códigos ('cancela as três' depois de você listar ORB-001, ORB-004 e ORB-005)."),
   note: z
     .string()
     .optional()
-    .describe("Só em 'refine' ou 'approve': o ajuste ou a informação a registrar, em uma frase. Vazio em perguntas: o plano fica como está."),
+    .describe(
+      "Só em 'refine', 'approve' ou 'answer': o ajuste, a informação ou a resposta dele, com as palavras dele. Vazio em perguntas: o plano fica como está.",
+    ),
   specialist: z.enum(SpecialistEnum).optional().describe("Só em 'consult'."),
   question: z.string().optional().describe("Só em 'consult': a pergunta completa e autocontida para o especialista."),
   consultMode: z
@@ -89,6 +95,7 @@ export const ConversationalDefinition = defineAgent({
     "- 'approve': aceite do plano em discussão, com qualquer palavra ('sim', 'pode seguir', 'manda bala'). Informação que não muda o escopo junto do aceite ('sim, já temos o token') continua sendo aprovação, com a informação em 'note'. Ajuste que muda o escopo é 'refine'. Em 'reply', confirme só o recebimento.",
     "- 'cancel': desistir do plano em discussão ou cancelar uma demanda citada.",
     "- 'resume': retomar uma demanda parada ('retoma a ORB-003').",
+    "- 'answer': resposta dele a uma pergunta que parou uma demanda (no histórico, '[ORB-003] Parei ... preciso de uma decisão sua'). 'decida você', 'pode usar a opção 2', 'segue com o padrão' e 'retoma a 003 usando essa resposta' são answer, com 'demandCode' da demanda parada e 'note' com a resposta como ele disse. Nunca trate essa resposta como pedido novo.",
     "- 'memory': pergunta ou pedido sobre o que você guarda dele: 'o que você lembra de mim?' (list), 'por que você acha que prefiro curtas?' (explain, com o assunto em reference), 'esquece isso das respostas curtas' (forget), 'corrige: prefiro respostas médias' sobre algo já guardado (correct, com newValue). Em 'reply', uma frase curta: o sistema monta a lista e confirma. Você nunca diz que apagou: apagar só acontece com 'esquece #código', que o sistema trata.",
     "- 'preference': ele diz como prefere que você responda daqui pra frente ('prefiro respostas curtas', 'responde em tópicos', 'pode me chamar de Thi'). Preencha 'preference' com a chave mais próxima e o valor como ele disse. Só o que ele declarou, nunca o que você deduziu dele; senha, token, regra de aprovação ou permissão não são preferência (o sistema recusa). Pedido só para esta resposta ('hoje, responde em detalhes') não é preferência: use a intenção da mensagem e responda do jeito pedido. Em 'reply', confirme em uma frase.",
     `- 'consult': pergunta de estudo de engenharia de agentes de IA (arquitetura de agentes, harness, contexto, memória, skills, evals, observabilidade, MCP, RAG, fine-tuning, LangChain/LangGraph, artigos da Anthropic, cursos da Hugging Face, o que estudar a seguir na trilha e o progresso dela) com 'specialist' '${SpecialistEnum.STUDY_GUIDE}', ou do mestrado em Ciência da Computação da UTFPR Campo Mourão (inscrição, prazos, documentos, editais, bolsas, aluno especial ou externo, regulamento, professores, artigos e estado da arte da pesquisa dele) com '${SpecialistEnum.MASTERS_ADVISOR}'. Não responda de memória: em 'question' vai a pergunta completa e autocontida, com o que importa do histórico (se ele avisou que leu um material ou concluiu uma etapa, repita exatamente o que disse que fez); em 'reply', uma frase curta dizendo que vai consultar o material.`,
@@ -99,6 +106,8 @@ export const ConversationalDefinition = defineAgent({
     "- 'Bom dia, tudo certo?' → chat",
     "- 'Tô pensando em colocar um filtro de distância na Orbita. O que acha?' → idea",
     "- 'Faz isso na Orbita, só na API.' → request, projectSlug orbita",
+    "- 'Decida por mim' (logo depois de '[ORB-003] Parei no meio da execução porque preciso de uma decisão sua') → answer, demandCode ORB-003, note 'Decida por mim'",
+    "- 'Cancela as três' (depois de você listar ORB-001, ORB-004 e ORB-005) → cancel, demandCodes ORB-001, ORB-004, ORB-005",
     "- 'Segue o roadmap docs/roadmap-audio.md da Orbita.' → request, projectSlug orbita (o Atlas lê o documento e monta a próxima fase)",
     "- 'Monta um roadmap do filtro de distância da Orbita.' → request, projectSlug orbita (o Atlas escreve o documento; nada começa)",
     "- 'Pensando melhor, deixa o front de fora.' (com plano da Orbita em discussão) → refine, note 'Front fora do escopo'",
