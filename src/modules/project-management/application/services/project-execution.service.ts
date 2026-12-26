@@ -351,6 +351,7 @@ export class ProjectExecutionService {
       throw new Error('Orçamento mensal esgotado')
     return {
       taskCode: task.code,
+      taskTitle: task.title,
       trelloCardId: confirmedCardId,
       projectId: project.id,
       projectAgents: project.availableAgents,

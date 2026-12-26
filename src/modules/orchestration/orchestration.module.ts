@@ -16,6 +16,8 @@ import { WhatsAppModule } from '../whatsapp/index.js'
 import { ExecuteTaskUseCase } from './application/use-cases/execute-task.use-case.js'
 import { TaskExecutionWorkflow } from './application/workflows/task-execution.workflow.js'
 import { WorkspaceSnapshotPort } from './domain/ports/workspace-snapshot.port.js'
+import { TaskWorkspacePort } from './domain/ports/task-workspace.port.js'
+import { GitWorktreeTaskWorkspaceAdapter } from './infrastructure/workspace/git-worktree.task-workspace.adapter.js'
 import { WorkspaceSnapshotFsAdapter } from './infrastructure/workspace/workspace-snapshot.fs.adapter.js'
 import { TaskNotifierPort } from './domain/ports/task-notifier.port.js'
 import { ChannelTaskNotifierAdapter } from './infrastructure/notification/channel-task-notifier.adapter.js'
@@ -42,6 +44,7 @@ import { TaskExecutionProcessor } from './infrastructure/queue/task-execution.pr
     TaskExecutionProcessor,
     { provide: TaskNotifierPort, useClass: ChannelTaskNotifierAdapter },
     { provide: WorkspaceSnapshotPort, useClass: WorkspaceSnapshotFsAdapter },
+    { provide: TaskWorkspacePort, useClass: GitWorktreeTaskWorkspaceAdapter },
   ],
   exports: [ExecuteTaskUseCase],
 })
