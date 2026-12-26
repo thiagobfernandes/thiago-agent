@@ -2,8 +2,14 @@ import { Injectable } from '@nestjs/common'
 import { BaseAgent } from '../../../shared/agent-kit/application/base.agent.js'
 import { AgentRuntimePort } from '../../../shared/agent-kit/application/ports/agent-runtime.port.js'
 import { AgentDefinitionType } from '../../../shared/agent-kit/domain/agent-definition.type.js'
+import { AgentExecutionResultType, AgentRunContextType } from '../../../shared/agent-kit/domain/agent-execution.type.js'
 import { buildPrompt, buildPromptList, buildPromptSection } from '../prompt-section.builder.js'
-import { ProjectManagerAnswerDefinition, ProjectManagerPlanningDefinition, ProjectManagerRoadmapDefinition } from './project-manager.definition.js'
+import {
+  PLANNING_MAX_TURNS,
+  ProjectManagerAnswerDefinition,
+  ProjectManagerPlanningDefinition,
+  ProjectManagerRoadmapDefinition,
+} from './project-manager.definition.js'
 import { ProjectManagerModeEnum } from './project-manager.enums.js'
 import { ProjectManagerInputType, ProjectManagerOutputType, ProjectSnapshotType, ProjectTaskSnapshotType } from './project-manager.types.js'
 
@@ -15,12 +21,18 @@ export class ProjectManagerAgent extends BaseAgent<ProjectManagerInputType, Proj
     super(agentRuntime)
   }
 
+  async execute(projectManagerInput: ProjectManagerInputType, context: AgentRunContextType = {}): Promise<AgentExecutionResultType<ProjectManagerOutputType>> {
+    return super.execute(projectManagerInput, { ...context, workspacePath: projectManagerInput.workspacePath ?? context.workspacePath })
+  }
+
   // Planejar pede o modelo principal; consultar status cabe num modelo econômico.
   protected definitionFor(projectManagerInput: ProjectManagerInputType): AgentDefinitionType<ProjectManagerOutputType> {
     const definition = DEFINITIONS[projectManagerInput.mode]
+    // Sem diretório do projeto, o cwd seria o do NOUS: nada de leitura, para o plano não se basear no repositório errado.
+    const readable = projectManagerInput.workspacePath ? definition : { ...definition, allowedTools: [] }
     return projectManagerInput.tools?.length
-      ? { ...definition, customTools: projectManagerInput.tools, maxTurns: TOOL_TURNS[projectManagerInput.mode] }
-      : definition
+      ? { ...readable, customTools: projectManagerInput.tools, maxTurns: Math.max(readable.maxTurns, TOOL_TURNS[projectManagerInput.mode]) }
+      : readable
   }
 
   protected buildPrompt(projectManagerInput: ProjectManagerInputType): string {
@@ -40,7 +52,11 @@ const DEFINITIONS = {
   [ProjectManagerModeEnum.ROADMAP]: ProjectManagerRoadmapDefinition,
 } as const
 // O roadmap consulta mais o quadro e os repositórios antes de montar várias fases.
-const TOOL_TURNS = { [ProjectManagerModeEnum.PLAN]: 5, [ProjectManagerModeEnum.ANSWER]: 5, [ProjectManagerModeEnum.ROADMAP]: 8 } as const
+const TOOL_TURNS = {
+  [ProjectManagerModeEnum.PLAN]: PLANNING_MAX_TURNS,
+  [ProjectManagerModeEnum.ANSWER]: 5,
+  [ProjectManagerModeEnum.ROADMAP]: PLANNING_MAX_TURNS,
+} as const
 const MODE_NAMES = {
   [ProjectManagerModeEnum.PLAN]: 'planejamento',
   [ProjectManagerModeEnum.ANSWER]: 'consulta',

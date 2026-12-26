@@ -31,6 +31,8 @@ export type ProjectManagerInputType = {
   projects: ProjectSnapshotType[]
   tasks: ProjectTaskSnapshotType[]
   recentActivities: string[]
+  // Diretório do projeto: o Atlas lê o código e as regras dele antes de planejar. Sem ele, planeja sem ferramentas de leitura.
+  workspacePath?: string
 }
 
 export type ProjectManagerOutputType = AgentOutputType<typeof ProjectManagerPlanningDefinition>
