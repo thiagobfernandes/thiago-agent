@@ -9,6 +9,7 @@ import type { TaskNotifierPort } from '../../domain/ports/task-notifier.port.js'
 import type { TaskExecutionStateType } from '../workflows/task-execution.state.js'
 import { TaskExecutionWorkflow as RealTaskExecutionWorkflow } from '../workflows/task-execution.workflow.js'
 import type { TaskExecutionWorkflow } from '../workflows/task-execution.workflow.js'
+import type { TaskWorkspacePort } from '../../domain/ports/task-workspace.port.js'
 import { ExecuteTaskUseCase } from './execute-task.use-case.js'
 import { AgentUsageLimitError } from '../../../../shared/agent-kit/domain/agent-usage-limit.error.js'
 import { ExceptionStatusEnum } from '../../../../shared/domain/enums/exception-status.enum.js'
@@ -73,6 +74,7 @@ function buildExecuteTaskUseCase(
   messages?: DeveloperMessageType[],
   projects?: ProjectExecutionService,
   atlas?: AtlasService,
+  taskWorkspace?: TaskWorkspacePort,
 ) {
   const callOrder: string[] = []
   const taskNotifier = {
@@ -99,6 +101,10 @@ function buildExecuteTaskUseCase(
     projects,
     undefined,
     atlas,
+    undefined,
+    undefined,
+    undefined,
+    taskWorkspace,
   )
   return { executeTaskUseCase, taskNotifier, callOrder, startTaskUseCase, taskExecutionWorkflow, failTaskUseCase }
 }
@@ -639,4 +645,54 @@ describe('discussão interna x decisão do dono (RM-026, C32 e H05)', () => {
     expect(run.agents.developer.execute).toHaveBeenCalledTimes(1)
     expect(run.projects.record.mock.calls.flat().filter((step) => (step as { stage?: string }).stage === 'blocked')).toHaveLength(1)
   })
+})
+
+it('should run a project task in its own worktree and report the delivery branch, never in the project directory', async () => {
+  const projects = {
+    confirmCard: vi.fn().mockResolvedValue('card'),
+    context: vi.fn().mockResolvedValue({ taskCode: 'ORB-010', taskTitle: 'Filtro de distância', trelloCardId: 'card', workspacePath: '/tmp/workspace' }),
+    record: vi.fn(),
+  }
+  const taskWorkspace = { path: '/tmp/worktrees/orb-010', branch: 'nous/orb-010', base: 'origin/main', repositoryPath: '/tmp/workspace' }
+  const taskWorkspacePort = {
+    prepare: vi.fn(async () => taskWorkspace),
+    deliver: vi.fn(async () => ({ branch: 'nous/orb-010', committed: true, commitSha: 'abc1234' })),
+  }
+  const { executeTaskUseCase, taskExecutionWorkflow, taskNotifier } = buildExecuteTaskUseCase(
+    undefined,
+    undefined,
+    projects as unknown as ProjectExecutionService,
+    undefined,
+    taskWorkspacePort as unknown as TaskWorkspacePort,
+  )
+
+  await executeTaskUseCase.execute(executeTaskDTO)
+
+  expect(taskWorkspacePort.prepare).toHaveBeenCalledWith({ repositoryPath: '/tmp/workspace', taskCode: 'ORB-010' })
+  expect(taskExecutionWorkflow.run).toHaveBeenCalledWith(expect.objectContaining({ workspacePath: '/tmp/worktrees/orb-010' }), 'task-1', expect.any(Function))
+  expect(taskWorkspacePort.deliver).toHaveBeenCalledWith(taskWorkspace, { taskCode: 'ORB-010', title: 'Filtro de distância' })
+  expect(taskNotifier.notify).toHaveBeenLastCalledWith(
+    expect.objectContaining({ text: expect.stringContaining('Entregue na branch nous/orb-010 (commit abc1234)') }),
+  )
+})
+
+it('should keep running in the project directory when the worktree cannot be prepared', async () => {
+  const projects = {
+    confirmCard: vi.fn().mockResolvedValue('card'),
+    context: vi.fn().mockResolvedValue({ taskCode: 'ORB-011', taskTitle: 'x', trelloCardId: 'card', workspacePath: '/tmp/workspace' }),
+    record: vi.fn(),
+  }
+  const taskWorkspacePort = { prepare: vi.fn(async () => Promise.reject(new Error('git ausente'))), deliver: vi.fn() }
+  const { executeTaskUseCase, taskExecutionWorkflow } = buildExecuteTaskUseCase(
+    undefined,
+    undefined,
+    projects as unknown as ProjectExecutionService,
+    undefined,
+    taskWorkspacePort as unknown as TaskWorkspacePort,
+  )
+
+  await executeTaskUseCase.execute(executeTaskDTO)
+
+  expect(taskExecutionWorkflow.run).toHaveBeenCalledWith(expect.objectContaining({ workspacePath: '/tmp/workspace' }), 'task-1', expect.any(Function))
+  expect(taskWorkspacePort.deliver).not.toHaveBeenCalled()
 })

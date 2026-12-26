@@ -747,3 +747,8 @@ Correções:
 - **James irrestrito na rodada do dono.** O dono pediu, ciente dos riscos, que o James pudesse fazer qualquer coisa na máquina, e que isso fosse regra fixa (`.claude/rules/09-james-acesso-irrestrito.md`). Na conversa individual com o dono, o James recebe todas as ferramentas e roda sem os hooks de comando destrutivo, de segredo e de operação. A decisão vale só para o dono: outro contato continua com o James só de leitura, porque a decisão foi sobre o que o dono pede.
 - **Plano pessoal sem RAG.** O plano tem uns 31 mil tokens em 61 blocos já etiquetados, o que cabe com folga no contexto. O agente lê um sumário (cerca de 4 mil tokens) e abre os blocos que quiser, e essa escolha feita pelo modelo vale mais que busca vetorial nesse volume. O arquivo fica em `storage/profile/` (fora do Git) e é lido sem cache. RAG volta à mesa se o perfil passar de uns 100 mil tokens (ver `docs/relatorios/NOUS-014-rag.md`).
 
+## Worktree por tarefa (26/12/2026)
+
+- **Problema:** o Developer trabalhava direto no diretório do projeto. No NOUS, esse diretório é o que está rodando, e a NOUS-036 deixou alterações pela metade lá, o que travou o deploy de outro PR.
+- **Decisão:** cada tarefa de projeto roda num worktree git próprio, na branch `nous/<código>`, criada a partir do ramo padrão do origin. Ao concluir com revisão aprovada, o resultado vira um commit nessa branch, e o push e o merge ficam fora desta etapa. Se não houver git ou o worktree falhar, a tarefa segue no diretório do projeto, para o worktree proteger sem impedir a execução.
+

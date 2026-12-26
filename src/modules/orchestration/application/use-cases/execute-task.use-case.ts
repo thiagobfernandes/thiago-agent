@@ -25,6 +25,8 @@ import type { DeveloperAttachmentType, DeveloperMessageType } from '../../../age
 import { FindTaskByIdUseCase, TaskStatusEnum, CompleteTaskUseCase, FailTaskUseCase, StartTaskUseCase } from '../../../tasks/index.js'
 import type { TaskOutputDTO } from '../../../tasks/index.js'
 import { TaskNotifierPort } from '../../domain/ports/task-notifier.port.js'
+import { TaskWorkspacePort } from '../../domain/ports/task-workspace.port.js'
+import type { TaskWorkspaceType } from '../../domain/types/task-workspace.type.js'
 import { ExecuteTaskDTO } from '../dtos/execute-task.dto.js'
 import { TaskExecutionOutputDTO } from '../dtos/task-execution-output.dto.js'
 import { MAX_REVIEW_ROUNDS, TaskExecutionWorkflow } from '../workflows/task-execution.workflow.js'
@@ -69,6 +71,7 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
     private readonly findTask?: FindTaskByIdUseCase,
     private readonly journal?: WorkflowJournal,
     private readonly failureLog?: TaskFailureLogService,
+    private readonly taskWorkspace?: TaskWorkspacePort,
   ) {}
 
   async execute(executeTaskDTO: ExecuteTaskDTO): Promise<TaskExecutionOutputDTO> {
@@ -231,6 +234,7 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
       await this.projects?.record({ executionTaskId: taskOutputDTO.id, stage: Stage.STARTED })
       await this.notifyRequesterSafely(taskOutputDTO, '[' + project.taskCode + '] Cartão confirmado no Trello. Execução iniciada no NOUS.')
     }
+    const taskWorkspace = project?.workspacePath ? await this.prepareWorkspaceSafely(project.workspacePath, project.taskCode) : undefined
     let track: ExecutionTrackEnum | undefined
     let round = 0
     let spent = 0
@@ -251,7 +255,7 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
             trelloCardId: project?.trelloCardId,
             taskId: taskOutputDTO.id,
             request: [project?.request ?? taskOutputDTO.request, project?.context].filter(Boolean).join('\n'),
-            workspacePath: project?.workspacePath ?? executeTaskDTO.workspacePath,
+            workspacePath: taskWorkspace?.path ?? project?.workspacePath ?? executeTaskDTO.workspacePath,
             account,
             reviewRoundLimit,
           },
@@ -337,6 +341,8 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
     ) {
       taskExecutionOutputDTO.finalMessage = await this.atlas.proposeDevelopment(taskOutputDTO.request, taskOutputDTO.id)
     }
+    if (project && taskWorkspace && !taskExecutionOutputDTO.awaitingAnswers && taskExecutionOutputDTO.reviewApproved !== false)
+      taskExecutionOutputDTO.finalMessage += await this.deliverWorkspaceSafely(taskWorkspace, project.taskCode, project.taskTitle)
     if (project) {
       taskExecutionOutputDTO.finalMessage = '[' + project.taskCode + '] ' + taskExecutionOutputDTO.finalMessage
       if (taskExecutionOutputDTO.reviewApproved === false && !taskExecutionOutputDTO.awaitingAnswers)
@@ -376,6 +382,29 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
     else await finish()
     this.logWorkflowFinished(taskExecutionOutputDTO, Date.now() - startedAt)
     return taskExecutionOutputDTO
+  }
+
+  // Sem worktree (repositório inválido, git ausente) a tarefa segue no diretório do projeto, como antes: o worktree protege,
+  // mas não pode impedir a execução.
+  private async prepareWorkspaceSafely(repositoryPath: string, taskCode: string): Promise<TaskWorkspaceType | undefined> {
+    try {
+      return await this.taskWorkspace?.prepare({ repositoryPath, taskCode })
+    } catch (error) {
+      this.logger.warn({ event: LogEventEnum.TASK_WORKSPACE_FAILED, message: 'task worktree unavailable, using project directory', error })
+      return undefined
+    }
+  }
+
+  private async deliverWorkspaceSafely(taskWorkspace: TaskWorkspaceType, taskCode: string, title: string): Promise<string> {
+    if (!this.taskWorkspace) return ''
+    try {
+      const taskDelivery = await this.taskWorkspace.deliver(taskWorkspace, { taskCode, title })
+      if (!taskDelivery.committed) return ''
+      return `\n\nEntregue na branch ${taskDelivery.branch} (commit ${taskDelivery.commitSha}), em ${taskWorkspace.path}.`
+    } catch (error) {
+      this.logger.warn({ event: LogEventEnum.TASK_WORKSPACE_FAILED, message: 'task worktree commit failed', error })
+      return `\n\nAs alterações ficaram sem commit em ${taskWorkspace.path} (branch ${taskWorkspace.branch}).`
+    }
   }
 
   private async notifyProgress(taskOutputDTO: TaskOutputDTO, workflowStep: WorkflowStepType<TaskExecutionStateType>, taskCode?: string): Promise<void> {
