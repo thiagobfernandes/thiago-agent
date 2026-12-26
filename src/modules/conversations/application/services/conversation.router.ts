@@ -78,6 +78,7 @@ function buildControlCommand(decision: ConversationDecisionType, context: Conver
   if (!context.isOwner) return undefined
   if (decision.intent === Intent.ANSWER && decision.demandCode && decision.note) return 'responde ' + decision.demandCode + ': ' + decision.note
   if (decision.intent === Intent.RESUME && decision.demandCode) return 'retoma ' + decision.demandCode
+  if (decision.intent === Intent.DEPLOY && decision.demandCode) return 'sobe ' + decision.demandCode
   if (decision.intent === Intent.CANCEL && decision.demandCodes?.length) return 'cancela ' + decision.demandCodes.join(' ')
   if (decision.intent === Intent.CANCEL && decision.demandCode) return 'cancela ' + decision.demandCode
   if (decision.intent === Intent.CANCEL && context.hasPendingProjectPlan) return 'cancela'

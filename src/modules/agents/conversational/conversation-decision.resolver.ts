@@ -58,6 +58,7 @@ function routeIntent(context: ResolutionContextType): Partial<ConversationDecisi
       if (normalizeDemandCodes(intentOutput.demandCodes)) return toProject(ProjectIntentEnum.PLAN)
       return context.hasPendingPlan && !context.demandCode ? { action: Action.DISCARD_PLAN } : routeTargeted(context, MISSING_TARGET_REPLY)
     case Intent.RESUME:
+    case Intent.DEPLOY:
       return routeTargeted(context, MISSING_TARGET_REPLY)
     case Intent.ANSWER:
       return context.demandCode ? toProject(ProjectIntentEnum.PLAN) : { action: Action.REPLY, reply: MISSING_ANSWER_TARGET_REPLY }

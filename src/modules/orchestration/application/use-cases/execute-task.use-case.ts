@@ -400,7 +400,8 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
     try {
       const taskDelivery = await this.taskWorkspace.deliver(taskWorkspace, { taskCode, title })
       if (!taskDelivery.committed) return ''
-      return `\n\nEntregue na branch ${taskDelivery.branch} (commit ${taskDelivery.commitSha}), em ${taskWorkspace.path}.`
+      const deliveryText = `\n\nEntregue na branch ${taskDelivery.branch} (commit ${taskDelivery.commitSha}), em ${taskWorkspace.path}.`
+      return taskDelivery.selfRepository ? `${deliveryText} Para colocar no ar, responde *sobe ${taskCode}*.` : deliveryText
     } catch (error) {
       this.logger.warn({ event: LogEventEnum.TASK_WORKSPACE_FAILED, message: 'task worktree commit failed', error })
       return `\n\nAs alterações ficaram sem commit em ${taskWorkspace.path} (branch ${taskWorkspace.branch}).`

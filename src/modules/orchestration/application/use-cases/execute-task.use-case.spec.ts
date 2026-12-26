@@ -656,7 +656,7 @@ it('should run a project task in its own worktree and report the delivery branch
   const taskWorkspace = { path: '/tmp/worktrees/orb-010', branch: 'nous/orb-010', base: 'origin/main', repositoryPath: '/tmp/workspace' }
   const taskWorkspacePort = {
     prepare: vi.fn(async () => taskWorkspace),
-    deliver: vi.fn(async () => ({ branch: 'nous/orb-010', committed: true, commitSha: 'abc1234' })),
+    deliver: vi.fn(async () => ({ branch: 'nous/orb-010', committed: true, commitSha: 'abc1234', selfRepository: true })),
   }
   const { executeTaskUseCase, taskExecutionWorkflow, taskNotifier } = buildExecuteTaskUseCase(
     undefined,
@@ -672,7 +672,11 @@ it('should run a project task in its own worktree and report the delivery branch
   expect(taskExecutionWorkflow.run).toHaveBeenCalledWith(expect.objectContaining({ workspacePath: '/tmp/worktrees/orb-010' }), 'task-1', expect.any(Function))
   expect(taskWorkspacePort.deliver).toHaveBeenCalledWith(taskWorkspace, { taskCode: 'ORB-010', title: 'Filtro de distância' })
   expect(taskNotifier.notify).toHaveBeenLastCalledWith(
-    expect.objectContaining({ text: expect.stringContaining('Entregue na branch nous/orb-010 (commit abc1234)') }),
+    expect.objectContaining({
+      text: expect.stringContaining(
+        'Entregue na branch nous/orb-010 (commit abc1234), em /tmp/worktrees/orb-010. Para colocar no ar, responde *sobe ORB-010*.',
+      ),
+    }),
   )
 })
 

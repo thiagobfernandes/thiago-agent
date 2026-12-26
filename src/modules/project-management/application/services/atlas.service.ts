@@ -5,7 +5,7 @@ import { AgentRoleEnum } from '../../../../shared/agent-kit/domain/agent-role.en
 import { AgentAccountEnum } from '../../../../shared/agent-kit/domain/agent-account.enum.js'
 import { classifyRequest, policies, Operation } from '../../../../shared/agent-kit/domain/operation-policy.js'
 import { createHash } from 'node:crypto'
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common'
+import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common'
 import { OutboxService } from '../../../../shared/outbox/index.js'
 import { UnitOfWorkPort } from '../../../../shared/application/ports/unit-of-work.port.js'
 import { redactSecretText } from '../../../../shared/application/secret-text.redactor.js'
@@ -25,6 +25,7 @@ import type { ProjectEntity } from '../../domain/entities/project.entity.js'
 import type { OperationalRecord, ProjectTaskEntity } from '../../domain/entities/project-task.entity.js'
 import { PlanRevisionReasonEnum } from '../../domain/enums/plan-revision-reason.enum.js'
 import { ProjectCategoryEnum } from '../../domain/enums/project-category.enum.js'
+import { DeploySelfUseCase } from '../../../system/index.js'
 import { ProjectTaskStatusEnum as Status } from '../../domain/enums/project-task-status.enum.js'
 import type { PlanRevisionDetailsType, PlanRevisionType } from '../../domain/types/plan-revision.type.js'
 import { TaskActivityTypeEnum } from '../../domain/enums/task-activity-type.enum.js'
@@ -96,6 +97,7 @@ const approval = /^(?:aprovo|aprovar|aprovado)\s+["'“”‘’]?([A-Z][A-Z0-9]
 // Comando completo: a mensagem inteira começa com o verbo, sem pergunta nem aspas (citação não retoma nada, RM-012).
 // Montado pelo roteador quando o James reconhece a resposta do dono a uma demanda parada: "responde ORB-003: decida você".
 const answerCommand = /^responde\s+([A-Z][A-Z0-9]{1,5}-\d{3,})\s*:\s*(\S[\s\S]*)$/i
+const deployCommand = /^sobe\s+([A-Z][A-Z0-9]{1,5}-\d{3,})\s*$/i
 const resumeCommand = /^(?:retom[ae]r?|continu[ae]r?|tent[ae]r? (?:de novo|novamente))\b[^?"“”'‘’\n]*?\b([A-Z][A-Z0-9]{1,5}-\d{3,})\b[^?"“”'‘’\n]*$/i
 const planning =
   /\b(?:planeje|planeja|planejar|crie|cria|criar|implemente|implementa|implementar|organize|organizar|corrija|corrige|corrigir|adicione|adiciona|adicionar|desenvolva|desenvolver|ajuste|ajusta|conserte|faça|faz)\b/i
@@ -121,6 +123,7 @@ export class AtlasService implements OnModuleInit {
     private readonly resolver: ProjectResolver,
     private readonly gateway: McpGateway,
     private readonly roadmapDocuments?: RoadmapDocumentPort,
+    @Optional() private readonly deploySelf?: DeploySelfUseCase,
   ) {}
   onModuleInit() {
     this.executions.onDemandCompleted((demandRoot, requesterId) => this.continueRoadmap(demandRoot, requesterId))
@@ -277,6 +280,23 @@ export class AtlasService implements OnModuleInit {
   private async answer(code: string, answerText: string, requesterId: string): Promise<string> {
     const task = await this.findTaskByCode(code)
     return typeof task === 'string' ? task : this.executions.answer(task, answerText, requesterId)
+  }
+
+  // Só a entrega concluída sobe; o script confere que a branch é do próprio NOUS (worktree do repositório que está rodando),
+  // testa e compila antes do merge e volta para a versão anterior se o restart falhar.
+  private async deploy(code: string): Promise<string> {
+    const task = await this.findTaskByCode(code)
+    if (typeof task === 'string') return task
+    if (task.status !== Status.DONE) return code + ' ainda não foi concluída. Só subo uma entrega concluída e revisada.'
+    if (!this.deploySelf) return 'Deploy automático indisponível nesta instância.'
+    const applicationRestartOutputDTO = await this.deploySelf.execute('nous/' + code.toLowerCase())
+    if (!applicationRestartOutputDTO.restartScheduled)
+      return 'Não consegui iniciar o deploy da ' + code + ':\n' + (applicationRestartOutputDTO.failureReason ?? '')
+    return (
+      'Subindo a ' +
+      code +
+      ': testo e compilo a branch, faço o merge e reinicio. Se o restart falhar, volto para a versão anterior. O resultado vem junto do aviso de on-line.'
+    )
   }
 
   private async findTaskByCode(code: string): Promise<ProjectTaskEntity | string> {
@@ -470,6 +490,7 @@ export class AtlasService implements OnModuleInit {
     const historyCode = historyQuery.exec(request)?.[1].toUpperCase()
     const resumeCode = resumeCommand.exec(request)?.[1].toUpperCase()
     const answered = answerCommand.exec(request)
+    const deployCode = deployCommand.exec(request)?.[1].toUpperCase()
     const cancelCodes =
       cancelCommand
         .exec(request)?.[1]
@@ -480,10 +501,11 @@ export class AtlasService implements OnModuleInit {
     if (!directCode && /^(?:aprovo|aprovar|aprovado)\b.*\b[A-Z][A-Z0-9]{1,5}-\d{3,}\b/is.test(request))
       return 'Nenhum plano foi aprovado. Para confirmar, envie só “aprovo” e o código da tarefa principal.'
     if (!this.enabled || !ownerMessageId)
-      return routed || explicit || directCode || historyCode || resumeCode || answered || cancelCodes.length || pending
+      return routed || explicit || directCode || historyCode || resumeCode || answered || deployCode || cancelCodes.length || pending
         ? 'Gestão de projetos disponível somente para o proprietário autorizado.'
         : undefined
     if (answered) return this.answer(answered[1].toUpperCase(), answered[2].trim(), requesterId)
+    if (deployCode) return this.deploy(deployCode)
     if (resumeCode && !directCode) return this.resume(resumeCode)
     if (cancelCodes.length) return this.cancelDemands(cancelCodes, requesterId)
     if (roadmapGeneration.test(request) && (explicit || routed)) return this.generateRoadmap(request, turn)

@@ -74,6 +74,13 @@ describe('routeConversation', () => {
     })
   })
 
+  it('should turn the owner deploy request into the Atlas deploy command', () => {
+    expect(routeConversation(decision({ action: Action.PROJECT, intent: Intent.DEPLOY, demandCode: 'NOUS-040' }), OWNER)).toEqual({
+      kind: Route.ATLAS_COMMAND,
+      command: 'sobe NOUS-040',
+    })
+  })
+
   it('should send the owner answer to a stopped demand and a multi cancel as Atlas commands', () => {
     expect(routeConversation(decision({ action: Action.PROJECT, intent: Intent.ANSWER, demandCode: 'ORB-003', note: 'decida você' }), OWNER)).toEqual({
       kind: Route.ATLAS_COMMAND,
