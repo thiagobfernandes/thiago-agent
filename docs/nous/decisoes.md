@@ -752,3 +752,9 @@ Correções:
 - **Problema:** o Developer trabalhava direto no diretório do projeto. No NOUS, esse diretório é o que está rodando, e a NOUS-036 deixou alterações pela metade lá, o que travou o deploy de outro PR.
 - **Decisão:** cada tarefa de projeto roda num worktree git próprio, na branch `nous/<código>`, criada a partir do ramo padrão do origin. Ao concluir com revisão aprovada, o resultado vira um commit nessa branch, e o push e o merge ficam fora desta etapa. Se não houver git ou o worktree falhar, a tarefa segue no diretório do projeto, para o worktree proteger sem impedir a execução.
 
+## Atlas investiga antes de planejar (26/12/2026)
+
+- **Problema:** o Atlas planejava sem ferramentas (`allowedTools: NONE`, 2 passos), só com nome e descrição do projeto. O plano saía às cegas, e daí vinham as perguntas ao dono e as lacunas que o Supervisor transformava em `blockingQuestions`.
+- **Decisão:** no planejamento e no roadmap o Atlas lê o projeto (Read/Glob/Grep, só no diretório do projeto, até 20 passos), começando pelas regras do projeto alvo. Pergunta só quando há efeito irreversível ou externo não autorizado, decisão de produto sem pista ou credencial; o resto ele decide e registra em `assumptions`. O Supervisor segue a mesma política. A consulta de status continua barata, sem ferramentas e com 2 passos.
+- **Fica como está:** o cartão do Trello continua obrigatório para executar. A exigência está no `applyPolicy`, que é a garantia de escopo das tarefas de projeto, e o problema relatado eram as perguntas, não o cartão.
+

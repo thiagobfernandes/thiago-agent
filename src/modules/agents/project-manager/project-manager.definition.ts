@@ -2,12 +2,20 @@ import { z } from 'zod'
 import { defineAgent } from '../../../shared/agent-kit/domain/agent-definition.type.js'
 import { AgentPermissionModeEnum } from '../../../shared/agent-kit/domain/agent-permission-mode.enum.js'
 import { AgentRoleEnum } from '../../../shared/agent-kit/domain/agent-role.enum.js'
-import { AgentToolPresets } from '../../../shared/agent-kit/domain/agent-tool.js'
+import { AgentToolPresets, WORKSPACE_READ_TOOLS } from '../../../shared/agent-kit/domain/agent-tool.js'
 import { createEnvironment } from '../../../shared/infrastructure/configuration/environment.configuration.js'
 import { PlannedTaskAgentEnum, PlannedTaskPriorityEnum, PlannedTaskTypeEnum, TaskDecompositionEnum } from './project-manager.enums.js'
 import { ProjectManagerEnvironmentSchema } from './project-manager-environment.schema.js'
 
 export const PROJECT_MANAGER_NAME = 'Atlas'
+export const PLANNING_MAX_TURNS = 20
+
+// Planejar às cegas era a origem das perguntas ao dono: primeiro o Atlas lê o projeto e as regras dele.
+const INVESTIGATION_RULES = [
+  '- Antes de planejar, investigue o projeto no diretório de trabalho com Read, Glob e Grep: leia CLAUDE.md, AGENTS.md e .claude/rules/ quando existirem, e depois o código que a demanda toca. Sem diretório ou sem acesso, planeje com o que recebeu.',
+  '- Resolva suas dúvidas pelo que leu: onde fica o código, que padrão seguir, que comando de teste rodar. Em technicalRequirements cite as regras do projeto que se aplicam (arquivo e regra) e os arquivos prováveis.',
+  "- O que você decidir sozinho vai em assumptions, no formato 'decidi X porque Y (arquivo)'.",
+]
 
 const PlannedTaskSchema = z.object({
   ref: z.string().describe('Identificador local da tarefa neste plano, ex: t1'),
@@ -85,15 +93,17 @@ export const ProjectManagerPlanningDefinition = defineAgent({
   name: 'project-manager',
   role: AgentRoleEnum.PROJECT_MANAGER,
   model: environment.AGENT_PROJECT_MANAGER_PLANNING_MODEL || undefined,
-  allowedTools: AgentToolPresets.NONE,
+  // Planejar exige ler o projeto: só leitura e só dentro do diretório do projeto (cwd).
+  allowedTools: WORKSPACE_READ_TOOLS,
   permissionMode: AgentPermissionModeEnum.DONT_ASK,
-  maxTurns: 2,
+  maxTurns: PLANNING_MAX_TURNS,
   outputSchema: ProjectManagerOutputSchema,
   knowledge: KNOWLEDGE,
   systemPrompt: [
     ...SHARED_RULES,
     '',
     'Modo planejamento: transforme a demanda num plano de tarefas para o dono aprovar.',
+    ...INVESTIGATION_RULES,
     '- projectSlug: use o slug do único projeto selecionado pelo sistema. Preserve decisões, limites de diretório e proibições de commit da demanda nos requisitos técnicos.',
     '- decomposition: single (uma entrega pequena), checklist (uma entrega com passos verificáveis), parent_with_subtasks (uma entrega grande com partes que dependem entre si) ou related_set (entregas independentes que podem andar em paralelo). Prefira a menor que cubra a demanda.',
     '- tasks: no máximo 6. Cada tarefa é uma entrega que dá para revisar sozinha, nunca uma chamada de ferramenta ou um passo interno de agente. Em parent_with_subtasks a primeira tarefa é a principal e as outras têm parentRef apontando para ela.',
@@ -106,7 +116,7 @@ export const ProjectManagerPlanningDefinition = defineAgent({
     '- Cada tarefa tem checklist com os passos e pelo menos um critério de aceite observável.',
     '- risks: riscos reais da demanda (dados, segurança, dependência externa, escopo aberto). Vazio se não houver.',
     '- Delegue à equipe a comparação de ferramentas instaladas, a descoberta de arquivos e decisões técnicas reversíveis. Nunca peça ao dono para verificar configuração do Trello ou escolher uma ferramenta que pode ser avaliada na execução.',
-    '- questions: só o que impede planejar e não dá para assumir. Prefira uma única pergunta objetiva; no máximo 2 se forem independentes. Se houver pergunta bloqueante, devolva tasks vazio.',
+    '- questions: só em três casos, depois de investigar: efeito irreversível ou externo sem autorização clara na demanda (apagar dados, publicar, produção), decisão de produto sem nenhuma pista no código nem nos documentos, ou credencial que falta. Todo o resto você assume e registra em assumptions. No máximo uma pergunta objetiva; com pergunta, devolva tasks vazio.',
     "- reply: a mensagem que o dono vai ler no WhatsApp, curta e formatada: uma frase de abertura, '*Tarefas:*' com uma linha por tarefa (título, prioridade, responsável), '*Riscos:*' se houver, '*Preciso saber:*' se houver e, por último, o pedido de aprovação. Não use os códigos das tarefas: eles são gerados depois.",
     'Responda somente com o objeto estruturado.',
   ].join('\n'),
@@ -114,6 +124,8 @@ export const ProjectManagerPlanningDefinition = defineAgent({
 
 export const ProjectManagerAnswerDefinition = defineAgent({
   ...ProjectManagerPlanningDefinition,
+  allowedTools: AgentToolPresets.NONE,
+  maxTurns: 2,
   economyModel: true,
   model: environment.AGENT_PROJECT_MANAGER_MODEL || undefined,
   knowledge: ['global/security', 'global/grounding', 'global/communication', 'project-management/kanban', 'project-management/agent-collaboration'],
