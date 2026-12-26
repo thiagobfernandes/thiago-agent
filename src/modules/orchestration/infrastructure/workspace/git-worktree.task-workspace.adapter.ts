@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { access, appendFile, mkdir, readFile, symlink } from 'node:fs/promises'
+import { access, appendFile, mkdir, readFile, realpath, symlink } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { Injectable, Logger } from '@nestjs/common'
@@ -37,10 +37,11 @@ export class GitWorktreeTaskWorkspaceAdapter extends TaskWorkspacePort {
 
   async deliver(taskWorkspace: TaskWorkspaceType, { taskCode, title }: DeliverTaskWorkspacePropsType): Promise<TaskDeliveryType> {
     await git(taskWorkspace.path, ['add', '-A'])
-    if (!(await this.hasStagedChanges(taskWorkspace.path))) return { branch: taskWorkspace.branch, committed: false }
+    const selfRepository = await isSameDirectory(taskWorkspace.repositoryPath, process.cwd())
+    if (!(await this.hasStagedChanges(taskWorkspace.path))) return { branch: taskWorkspace.branch, committed: false, selfRepository }
     await git(taskWorkspace.path, ['commit', '-q', '-m', buildCommitMessage(taskCode, title)])
     const commitSha = (await git(taskWorkspace.path, ['rev-parse', '--short', 'HEAD'])).trim()
-    return { branch: taskWorkspace.branch, committed: true, commitSha }
+    return { branch: taskWorkspace.branch, committed: true, commitSha, selfRepository }
   }
 
   private async findRepositoryRoot(repositoryPath: string): Promise<string | undefined> {
@@ -107,6 +108,11 @@ export function buildCommitMessage(taskCode: string, title: string): string {
 async function git(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await runFile('git', args, { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 })
   return stdout
+}
+
+async function isSameDirectory(firstPath: string, secondPath: string): Promise<boolean> {
+  const [firstRealPath, secondRealPath] = await Promise.all([realpath(firstPath).catch(() => firstPath), realpath(secondPath).catch(() => secondPath)])
+  return firstRealPath === secondRealPath
 }
 
 async function exists(candidatePath: string): Promise<boolean> {

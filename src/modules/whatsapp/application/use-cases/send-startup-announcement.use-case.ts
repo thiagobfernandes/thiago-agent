@@ -1,6 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common'
+import { Injectable, Logger, Optional } from '@nestjs/common'
 import { UseCasePort } from '../../../../shared/application/ports/use-case.port.js'
 import { LogEventEnum } from '../../../../shared/observability/logger/log-event.enum.js'
+import { ConsumeSelfDeployResultUseCase } from '../../../system/index.js'
 import { WhatsAppMessengerPort } from '../../domain/ports/whatsapp-messenger.port.js'
 import { buildStartupAnnouncementText } from '../builders/startup-announcement-message.builder.js'
 
@@ -11,17 +12,27 @@ const PHONE_JID_SUFFIX = '@s.whatsapp.net'
 export class SendStartupAnnouncementUseCase implements UseCasePort<string, void> {
   private readonly logger = new Logger(SendStartupAnnouncementUseCase.name)
 
-  constructor(private readonly whatsAppMessenger: WhatsAppMessengerPort) {}
+  constructor(
+    private readonly whatsAppMessenger: WhatsAppMessengerPort,
+    @Optional() private readonly consumeSelfDeployResult?: ConsumeSelfDeployResultUseCase,
+  ) {}
 
   // O aviso é best-effort: falhar ao avisar não pode derrubar a subida do app.
   async execute(phone: string): Promise<void> {
     try {
       const chatJid = await this.resolveChatJidOrDefault(phone)
-      await this.whatsAppMessenger.sendText(chatJid, buildStartupAnnouncementText(new Date()))
+      await this.whatsAppMessenger.sendText(chatJid, await this.buildAnnouncementText())
       this.logger.log({ event: LogEventEnum.WHATSAPP_STARTUP_ANNOUNCED, phoneSuffix: extractPhoneSuffix(phone), message: 'startup announcement sent' })
     } catch (error) {
       this.logger.error({ event: LogEventEnum.WHATSAPP_STARTUP_ANNOUNCEMENT_FAILED, phoneSuffix: extractPhoneSuffix(phone), error })
     }
+  }
+
+  // Depois de um deploy pedido pelo dono, o resultado vai junto: é assim que ele sabe se a versão nova subiu.
+  private async buildAnnouncementText(): Promise<string> {
+    const startupAnnouncementText = buildStartupAnnouncementText(new Date())
+    const selfDeployResult = await this.consumeSelfDeployResult?.execute().catch(() => undefined)
+    return selfDeployResult ? `${startupAnnouncementText}\n\nDeploy: ${selfDeployResult}` : startupAnnouncementText
   }
 
   // O número pode estar registrado com ou sem o nono dígito: vale o JID que o WhatsApp confirmar.

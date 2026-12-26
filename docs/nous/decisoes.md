@@ -758,3 +758,9 @@ Correções:
 - **Decisão:** no planejamento e no roadmap o Atlas lê o projeto (Read/Glob/Grep, só no diretório do projeto, até 20 passos), começando pelas regras do projeto alvo. Pergunta só quando há efeito irreversível ou externo não autorizado, decisão de produto sem pista ou credencial; o resto ele decide e registra em `assumptions`. O Supervisor segue a mesma política. A consulta de status continua barata, sem ferramentas e com 2 passos.
 - **Fica como está:** o cartão do Trello continua obrigatório para executar. A exigência está no `applyPolicy`, que é a garantia de escopo das tarefas de projeto, e o problema relatado eram as perguntas, não o cartão.
 
+## Deploy do próprio NOUS pelo WhatsApp (26/12/2026)
+
+- **Fluxo:** a tarefa do NOUS termina num commit na branch `nous/<código>`, e o James sugere "sobe <código>". Com o pedido do dono, o `scripts/self-deploy.sh` testa e compila no worktree, mergeia o PR, atualiza a pasta principal e reinicia.
+- **Segurança da operação:** nada muda se a pasta principal tiver alteração sem commit ou não estiver na main. Build ou teste quebrado na branch para antes do merge. Restart que falha volta sozinho para a versão anterior: revert do merge na main e restart. O resultado chega no aviso de on-line, porque o processo que recebeu o pedido morre no restart.
+- **Só tarefa concluída e só do próprio NOUS:** o Atlas recusa tarefa não concluída, e o script só acha worktree de branch do repositório que está rodando.
+

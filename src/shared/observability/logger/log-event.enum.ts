@@ -52,6 +52,8 @@ export enum LogEventEnum {
   TASK_WORKSPACE_PREPARED = 'task.workspace.prepared',
   TASK_WORKSPACE_FETCH_FAILED = 'task.workspace.fetch_failed',
   TASK_WORKSPACE_FAILED = 'task.workspace.failed',
+  SELF_DEPLOY_SCHEDULED = 'self_deploy.scheduled',
+  SELF_DEPLOY_REFUSED = 'self_deploy.refused',
 
   TASK_NOTIFICATION_FAILED = 'task.notification.failed',
   TASK_ATTACHMENT_FAILED = 'task.attachment.failed',

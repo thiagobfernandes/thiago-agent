@@ -42,3 +42,18 @@ describe('SendStartupAnnouncementUseCase', () => {
     expect(sendText).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('SendStartupAnnouncementUseCase after a deploy', () => {
+  it('should append the last deploy result to the on-line announcement', async () => {
+    const whatsAppMessenger = { sendText: vi.fn(async () => undefined), resolveChatJid: vi.fn(async () => '5500000000000@s.whatsapp.net') }
+    const consumeSelfDeployResult = { execute: vi.fn(async () => 'OK: nous/nous-040 no ar (versão abc1234, antes def5678).') }
+    const useCase = new SendStartupAnnouncementUseCase(whatsAppMessenger as never, consumeSelfDeployResult as never)
+
+    await useCase.execute('5500000000000')
+
+    expect(whatsAppMessenger.sendText).toHaveBeenCalledWith(
+      '5500000000000@s.whatsapp.net',
+      expect.stringMatching(/on-line[\s\S]*\n\nDeploy: OK: nous\/nous-040 no ar/),
+    )
+  })
+})

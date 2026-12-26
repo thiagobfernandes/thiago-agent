@@ -177,6 +177,7 @@ function setup() {
   const mentions = new AgentMentionSubscriptionService()
   const gateway = new McpGateway(mock({ read: async () => [] }))
   const resolver = new ProjectResolver(mock({ findMany: async () => [await projects.findAllActive()] }), { entries: async () => [] }, gateway)
+  const deploySelf = { execute: vi.fn(async (_branch: string) => ({ restartScheduled: true })) }
   const atlas = new AtlasService(
     mock(unit),
     mock(projects),
@@ -192,6 +193,7 @@ function setup() {
     resolver,
     gateway,
     roadmapDocuments,
+    deploySelf as never,
   )
   atlas.onModuleInit()
   const events = new TrelloEventService(mock(unit), mock(projects), mock(tasks), mock(activities), mock(outbox))
@@ -199,6 +201,7 @@ function setup() {
   new TrelloCardOutboxHandler(registry, board, mock(projects), mock(tasks), mock(outbox), mock(activities), planRevisions).onModuleInit()
   return {
     atlas,
+    deploySelf,
     board,
     provision,
     project,
@@ -397,6 +400,25 @@ it('escalates a final rejection and keeps dependent work on hold', async () => {
   expect(next.executionTaskIds).toHaveLength(0)
   expect(create.execute).toHaveBeenCalledTimes(1)
   expect(messages.execute).toHaveBeenCalledWith(expect.objectContaining({ type: 'ESCALATION', recipientAgentId: 'conversational', requiresResponse: true }))
+})
+
+it('deploys only a finished task of the platform, through its nous/<code> branch', async () => {
+  const { atlas, rows, executions, deploySelf } = setup()
+  await atlas.handle('Atlas planeje login Contexty', 'plan', 'owner')
+  await atlas.handle('aprovo CTX-001', 'approval', 'owner')
+  const [first] = [...rows.values()]
+
+  expect(await atlas.handle('sobe CTX-001', 'deploy-early', 'owner')).toContain('ainda não foi concluída')
+  expect(deploySelf.execute).not.toHaveBeenCalled()
+
+  const executionTaskId = first.executionTaskIds[0]
+  for (const stage of [Stage.PLANNED, Stage.DEVELOPED, Stage.REVIEW_APPROVED, Stage.DOCUMENTED, Stage.COMPLETED])
+    await executions.record({ executionTaskId, stage, goesToReview: true, reviewRound: 1 }, 'owner')
+  expect(first.status).toBe(Status.DONE)
+
+  expect(await atlas.handle('sobe CTX-001', 'deploy', 'owner')).toContain('Subindo a CTX-001')
+  expect(deploySelf.execute).toHaveBeenCalledWith('nous/ctx-001')
+  expect(await atlas.handle('sobe CTX-001', undefined, 'other')).toContain('somente para o proprietário')
 })
 
 it('unblocks a task stopped by a question with the owner answer, as a new execution of the same task and never a new demand', async () => {

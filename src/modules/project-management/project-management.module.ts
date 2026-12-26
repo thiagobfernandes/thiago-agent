@@ -1,3 +1,4 @@
+import { SystemModule } from '../system/index.js'
 import { ProjectResolver } from './application/services/project-resolver.service.js'
 import { McpGateway } from './application/services/mcp-gateway.service.js'
 import { RepositoryHostToolsService } from './application/services/repository-host-tools.service.js'
@@ -42,6 +43,7 @@ import { TrelloBoardAdapter } from './infrastructure/trello/trello-board.adapter
   controllers: [TrelloWebhookController],
   imports: [
     AgentsModule,
+    SystemModule,
     TasksModule,
     AgentCommunicationModule,
     TypeOrmModule.forFeature([
