@@ -24,6 +24,8 @@ export type ExecutionSnapshotType = {
   title?: string
   taskStatus?: string
   blockedReason?: string
+  taskType?: string
+  operationCategory?: string
   projectId?: string
   projectName?: string
   account?: string

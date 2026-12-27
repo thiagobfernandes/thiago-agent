@@ -53,6 +53,7 @@ import { OutboxStatusEnum } from '../../src/shared/outbox/index.js'
 import { resolveConversationDecision } from '../../src/modules/agents/conversational/conversation-decision.resolver.js'
 import { InMemoryProjectBoardAdapter } from '../../src/modules/project-management/infrastructure/trello/in-memory-project-board.adapter.js'
 import { AtlasService } from '../../src/modules/project-management/application/services/atlas.service.js'
+import type { OperationalQueryService } from '../../src/modules/conversations/application/services/operational-query.service.js'
 import type { TechnicalDebateService } from '../../src/modules/conversations/application/services/technical-debate.service.js'
 import { McpGateway } from '../../src/modules/project-management/application/services/mcp-gateway.service.js'
 import { ProjectExecutionService } from '../../src/modules/project-management/application/services/project-execution.service.js'
@@ -170,7 +171,9 @@ const asPort = <T>(value: unknown) => value as T
 
 export type PlannerCallType = { request: string; account?: AgentAccountEnum; contextProject?: { slug: string; professional: boolean } }
 
-export function createNousScenario(options: { plannedTasks?: PlannedTaskType[]; technicalDebate?: TechnicalDebateService } = {}) {
+export function createNousScenario(
+  options: { plannedTasks?: PlannedTaskType[]; technicalDebate?: TechnicalDebateService; operationalQueries?: OperationalQueryService } = {},
+) {
   const projects = PROJECT_SEEDS.map(buildProject)
   const reservedNumbers = new Map<string, number>()
   const projectRepository = {
@@ -388,6 +391,7 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[]; 
         asPort(unit),
       ),
       options.technicalDebate,
+      options.operationalQueries,
     )
   let useCase = buildUseCase()
   const sentReplies: string[] = []

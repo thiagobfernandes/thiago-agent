@@ -133,6 +133,8 @@ function mapSnapshot(row: RowType): ExecutionSnapshotType {
     title: row.title ?? undefined,
     taskStatus: row.task_status ?? undefined,
     blockedReason: row.blocked_reason ?? undefined,
+    taskType: row.task_type ?? undefined,
+    operationCategory: row.operation_category ?? undefined,
     projectId: row.project_id ?? undefined,
     projectName: row.project_name ?? undefined,
     account: row.account ?? undefined,

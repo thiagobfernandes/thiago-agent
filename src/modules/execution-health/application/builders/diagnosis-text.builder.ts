@@ -1,3 +1,4 @@
+import { type Operation, policies } from '../../../../shared/agent-kit/domain/operation-policy.js'
 import { TaskJobStateEnum } from '../../../tasks/index.js'
 import { ExecutionConditionEnum as Condition } from '../../domain/enums/execution-condition.enum.js'
 import type {
@@ -22,7 +23,7 @@ const CONDITION_TEXT: Record<Condition, string> = {
   [Condition.NO_PROGRESS]: 'rodando, mas sem avanço recente',
   [Condition.ORPHAN]: 'travada: nada está rodando e não há nada na fila',
   [Condition.ANSWER_INCOMPLETE]: 'parada: sua resposta foi gravada cortada',
-  [Condition.INCONSISTENT]: 'divergente: o cartão está em andamento, mas a execução terminou',
+  [Condition.INCONSISTENT]: 'divergente: a tarefa consta em andamento, mas a execução terminou',
   [Condition.FINISHED]: 'encerrada',
 }
 
@@ -33,6 +34,31 @@ const NEXT_CHECKS: Partial<Record<Condition, string>> = {
   [Condition.ORPHAN]: 'o vigia recoloca na fila na próxima varredura, até o limite de tentativas',
   [Condition.INCONSISTENT]: 'conferir o resultado da execução antes de repetir',
 }
+
+// Chave de deduplicação gravada no começo de algumas atividades (<execução>:<etapa>:<n> · texto).
+const ACTIVITY_KEY = /^[0-9a-f-]{36}:[\w:.-]+ · /
+
+const TASK_STATUS_TEXT: Record<string, string> = {
+  backlog: 'no backlog',
+  planning: 'em planejamento',
+  awaiting_approval: 'aguardando aprovação',
+  todo: 'a fazer',
+  in_development: 'em desenvolvimento',
+  in_review: 'em revisão',
+  documentation: 'em documentação',
+  blocked: 'bloqueada',
+  done: 'concluída',
+  canceled: 'cancelada',
+}
+
+const EXECUTION_STATUS_TEXT: Record<string, string> = {
+  QUEUED: 'criada, ainda não começou',
+  RUNNING: 'iniciada e não encerrada',
+  COMPLETED: 'encerrada',
+  FAILED: 'falhou',
+}
+
+const READ_ONLY_CONFLICT = 'a tarefa é de documentação, mas foi aprovada como só leitura: se precisar gravar arquivo, vai ser recusada; replanejar resolve'
 
 const JOB_TEXT: Record<TaskJobStateEnum, string> = {
   [TaskJobStateEnum.ACTIVE]: 'em execução na fila',
@@ -65,7 +91,7 @@ export function buildTaskDiagnosis(taskDiagnosisInput: TaskDiagnosisInputType): 
     ...buildSection('Sem informação', buildUnavailable(taskDiagnosisInput)),
     ...buildSection(
       'Linha do tempo',
-      timeline.map((timelineEntry) => `${formatTime(timelineEntry.at, now)} ${timelineEntry.summary}`),
+      timeline.map((timelineEntry) => `${formatTime(timelineEntry.at, now)} ${timelineEntry.summary.replace(ACTIVITY_KEY, '')}`),
     ),
     ...(nextCheck ? ['', `Próxima checagem: ${nextCheck}.`] : []),
     ...(taskDiagnosisInput.pendingQuestion ? ['', '*Preciso de você:*', taskDiagnosisInput.pendingQuestion] : []),
@@ -75,9 +101,11 @@ export function buildTaskDiagnosis(taskDiagnosisInput: TaskDiagnosisInputType): 
 function buildFacts({ executionSnapshot, jobState, costs, tools, now }: TaskDiagnosisInputType): string[] {
   const { agent, executionTaskId } = executionSnapshot
   return [
-    `cartão: ${executionSnapshot.taskStatus}`,
+    `situação da tarefa no NOUS (não é prova de atividade): ${TASK_STATUS_TEXT[executionSnapshot.taskStatus ?? ''] ?? executionSnapshot.taskStatus}`,
     ...(executionTaskId
-      ? [`execução ${executionSnapshot.attempt} (${executionTaskId.slice(0, 8)}): ${executionSnapshot.executionStatus}`]
+      ? [
+          `execução ${executionSnapshot.attempt} (${executionTaskId.slice(0, 8)}): ${EXECUTION_STATUS_TEXT[executionSnapshot.executionStatus ?? ''] ?? executionSnapshot.executionStatus}`,
+        ]
       : ['nenhuma execução criada']),
     ...(jobState && isOpen(executionSnapshot) ? [`fila: ${JOB_TEXT[jobState]}`] : []),
     ...(agent ? [describeAgent(agent, now)] : executionTaskId ? ['nenhum agente rodou nesta execução'] : []),
@@ -91,7 +119,19 @@ function buildFacts({ executionSnapshot, jobState, costs, tools, now }: TaskDiag
   ]
 }
 
-function buildHypotheses(condition: Condition, { attempt, taskStatus }: ExecutionSnapshotType): string[] {
+function buildHypotheses(condition: Condition, executionSnapshot: ExecutionSnapshotType): string[] {
+  return [
+    ...buildConditionHypotheses(condition, executionSnapshot),
+    ...(condition !== Condition.FINISHED && hasReadOnlyConflict(executionSnapshot) ? [READ_ONLY_CONFLICT] : []),
+  ]
+}
+
+// Tarefa de documentação aprovada como só leitura para no fim, depois de gastar: o Developer altera o arquivo e o escopo recusa.
+function hasReadOnlyConflict({ taskType, operationCategory }: ExecutionSnapshotType): boolean {
+  return taskType === 'documentation' && policies[operationCategory as Operation]?.access === 'read'
+}
+
+function buildConditionHypotheses(condition: Condition, { attempt, taskStatus }: ExecutionSnapshotType): string[] {
   if (condition === Condition.ORPHAN && attempt > 1 && taskStatus !== 'todo') return ['a execução criada pela sua resposta não chegou a entrar na fila']
   if (condition === Condition.ORPHAN) return ['o app reiniciou ou a fila perdeu o job']
   if (condition === Condition.NO_PROGRESS) return ['comando demorado, espera da API do modelo ou agente preso']

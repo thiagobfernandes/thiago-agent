@@ -9,6 +9,7 @@ const LEGACY_ANSWER_SQL = `(t.request LIKE '%parou com uma pergunta ao propriet�
 const SNAPSHOT_COLUMNS = `t.id AS execution_task_id, t.status::text AS execution_status, t.created_at, t.started_at, t.updated_at,
   coalesce(jsonb_array_length(pt.execution_task_ids), 1) AS attempt,
   pt.id AS project_task_id, pt.code, pt.title, pt.status::text AS task_status, pt.blocked_reason, pt.project_id,
+  pt.type::text AS task_type, pt.operation->>'category' AS operation_category,
   p.name AS project_name, p.account::text AS account,
   card.id IS NOT NULL AS card_sync_pending, card.last_error AS card_sync_error,
   step.node_key AS last_step_key, step.created_at AS last_step_at,
@@ -57,7 +58,7 @@ SELECT * FROM (
   UNION ALL SELECT created_at, 'pergunta ' || question_version || ' ao dono' FROM human_decisions WHERE project_task_id = $1
   UNION ALL SELECT answered_at, 'resposta do dono à pergunta ' || question_version FROM human_decisions WHERE project_task_id = $1 AND answered_at IS NOT NULL
   UNION ALL SELECT f.created_at, 'falha: ' || f.kind FROM task_failures f JOIN task_executions e ON e.id = f.task_id::text
-  UNION ALL SELECT r.created_at, 'vigia: ' || r.action FROM execution_recoveries r JOIN task_executions e ON e.id = r.execution_task_id::text
+  UNION ALL SELECT r.created_at, 'vigia ' || CASE r.action WHEN 'requeued' THEN 'recolocou na fila' WHEN 'escalated' THEN 'avisou você: não dava para resolver sozinho' ELSE 'avisou você: sem avanço' END FROM execution_recoveries r JOIN task_executions e ON e.id = r.execution_task_id::text
 ) timeline ORDER BY at DESC LIMIT $2`
 
 export const TOOL_USAGE_SQL = `SELECT e.metadata->>'toolName' AS tool_name, count(*)::int AS calls

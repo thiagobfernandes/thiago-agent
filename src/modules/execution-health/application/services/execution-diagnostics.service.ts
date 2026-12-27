@@ -6,6 +6,7 @@ import { buildQuestionPreview, HumanDecisionService } from '../../../project-man
 import { FindTaskJobStateUseCase, TaskJobStateEnum } from '../../../tasks/index.js'
 import { ExecutionConditionEnum as Condition } from '../../domain/enums/execution-condition.enum.js'
 import { ExecutionRecoveryActionEnum as Action } from '../../domain/enums/execution-recovery-action.enum.js'
+import { buildResendRequest } from '../builders/execution-alert.builder.js'
 import { ExecutionHealthRepositoryPort } from '../../domain/ports/execution-health.repository.port.js'
 import { CostDimensionEnum, type ExecutionHealthType, type ExecutionSnapshotType } from '../../domain/types/execution-health.type.js'
 import { buildExecutionHealthLimits, ExecutionHealthEnvironmentSchema } from '../../infrastructure/execution-health-environment.schema.js'
@@ -55,8 +56,7 @@ export class ExecutionDiagnosticsService {
       executionSnapshot.executionTaskId ? this.executionHealthRepository.findToolUsage(executionSnapshot.executionTaskId) : [],
       this.humanDecisions.findPendingByTask(executionSnapshot.projectTaskId),
     ])
-    const waitingHuman = executionStatus.executionHealth.condition === Condition.WAITING_HUMAN
-    const pendingQuestion = waitingHuman ? (pendingDecision?.question ?? executionSnapshot.blockedReason) : undefined
+    const pendingQuestion = findOwnerRequest(executionStatus, pendingDecision?.question)
     return redactSecretText(buildTaskDiagnosis({ ...executionStatus, timeline, costs, tools, pendingQuestion, now }))
   }
 
@@ -218,6 +218,11 @@ export class ExecutionDiagnosticsService {
       return undefined
     }
   }
+}
+
+function findOwnerRequest({ executionSnapshot, executionHealth }: ExecutionStatusType, question?: string): string | undefined {
+  if (executionHealth.condition === Condition.ANSWER_INCOMPLETE) return buildResendRequest(executionSnapshot.code as string)
+  return executionHealth.condition === Condition.WAITING_HUMAN ? (question ?? executionSnapshot.blockedReason) : undefined
 }
 
 const DIMENSION_LABELS: Record<CostDimensionEnum, string> = {
