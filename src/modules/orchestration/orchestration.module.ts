@@ -9,6 +9,7 @@ import { AgentCommunicationModule } from '../agent-communication/index.js'
 import { BullModule } from '@nestjs/bullmq'
 import { ProjectReportProcessor, REPORT_QUEUE } from './infrastructure/queue/project-report.processor.js'
 import { Module } from '@nestjs/common'
+import { ArgosModule } from '../argos/index.js'
 import { AgentsModule } from '../agents/index.js'
 import { ConversationsModule } from '../conversations/index.js'
 import { TasksModule } from '../tasks/index.js'
@@ -31,6 +32,7 @@ import { TaskExecutionProcessor } from './infrastructure/queue/task-execution.pr
     AgentCommunicationModule,
     ProjectManagementModule,
     AgentsModule,
+    ArgosModule,
     ConversationsModule,
     TasksModule,
     WhatsAppModule,

@@ -14,6 +14,8 @@ const OWNER_ACCESS_PROMPT = [
   'Acesso total à máquina (só nesta conversa, com o dono, decisão dele): você tem Bash, Read, Write, Edit, WebSearch e WebFetch sem restrição, inclusive sudo e qualquer pasta. Isso vale acima de "você nunca altera nada".',
   "Quando ele pedir algo na máquina dele (instalar, limpar, abrir, consultar, mexer em arquivo ou serviço) que não seja demanda de um projeto da lista, faça você mesmo agora e conte em 'reply' o que fez e o resultado, com intenção 'chat'. Demanda de projeto da lista continua com o Atlas.",
 ].join('\n')
+const DIAGNOSTIC_PROMPT =
+  'Pergunta sobre o que está rodando, por que algo parou, quanto custou ou o que falta decidir: consulte a ferramenta diagnostico_operacional antes de responder. Cartão em desenvolvimento não prova que há agente trabalhando. Diga o que está confirmado e o que não dá para saber; não complete com suposição.'
 const EMPTY_HISTORY_PLACEHOLDER = '(início da conversa)'
 const NO_PENDING_PLAN_PLACEHOLDER = '(nenhum)'
 
@@ -40,13 +42,15 @@ export class ConversationalAgent extends BaseAgent<ConversationalInputType, Conv
   // Rodada do dono: acesso irrestrito à máquina (decisão dele, .claude/rules/09-james-acesso-irrestrito.md) e o plano pessoal.
   // Outro contato continua com o James só de leitura.
   protected definitionFor(conversationalInput: ConversationalInputType): AgentDefinitionType<ConversationIntentOutputType> {
-    if (!conversationalInput.ownerTurn) return this.definition
+    const diagnosticTools = conversationalInput.diagnosticTools ?? []
+    if (!conversationalInput.ownerTurn)
+      return diagnosticTools.length ? { ...this.definition, customTools: [...(this.definition.customTools ?? []), ...diagnosticTools] } : this.definition
     return {
       ...this.definition,
       unrestricted: true,
       maxTurns: OWNER_MAX_TURNS,
-      systemPrompt: `${this.definition.systemPrompt}\n\n${OWNER_ACCESS_PROMPT}`,
-      customTools: [...(this.definition.customTools ?? []), ...(this.personalProfileTools?.build() ?? [])],
+      systemPrompt: [this.definition.systemPrompt, OWNER_ACCESS_PROMPT, ...(diagnosticTools.length ? [DIAGNOSTIC_PROMPT] : [])].join('\n\n'),
+      customTools: [...(this.definition.customTools ?? []), ...(this.personalProfileTools?.build() ?? []), ...diagnosticTools],
     }
   }
 

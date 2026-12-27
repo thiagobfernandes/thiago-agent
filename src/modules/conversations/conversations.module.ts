@@ -2,6 +2,8 @@ import { ProjectManagementModule } from '../project-management/index.js'
 import { Module } from '@nestjs/common'
 import { TypeOrmModule } from '@nestjs/typeorm'
 import { AgentsModule } from '../agents/index.js'
+import { ArgosModule } from '../argos/index.js'
+import { ExecutionHealthModule } from '../execution-health/index.js'
 import { TasksModule } from '../tasks/index.js'
 import { ConversationHistoryService } from './application/services/conversation-history.service.js'
 import { InboundEventService } from './application/services/inbound-event.service.js'
@@ -9,6 +11,8 @@ import { UserDirectiveService } from './application/services/user-directive.serv
 import { ConversationSummaryService } from './application/services/conversation-summary.service.js'
 import { TechnicalDebateService } from './application/services/technical-debate.service.js'
 import { ProjectMemoryService } from './application/services/project-memory.service.js'
+import { OperationalQueryService } from './application/services/operational-query.service.js'
+import { ReplyReviewService } from './application/services/reply-review.service.js'
 import { MemoryControlService } from './application/services/memory-control.service.js'
 import { ConfirmReplySentUseCase } from './application/use-cases/confirm-reply-sent.use-case.js'
 import { HandleConversationMessageUseCase } from './application/use-cases/handle-conversation-message.use-case.js'
@@ -51,6 +55,8 @@ const useCases = [HandleConversationMessageUseCase, RecordAssistantMessageUseCas
     ]),
     AgentsModule,
     TasksModule,
+    ExecutionHealthModule,
+    ArgosModule,
   ],
   providers: [
     ...useCases,
@@ -61,6 +67,8 @@ const useCases = [HandleConversationMessageUseCase, RecordAssistantMessageUseCas
     ConversationSummaryService,
     TechnicalDebateService,
     MemoryControlService,
+    OperationalQueryService,
+    ReplyReviewService,
     { provide: ConversationRepositoryPort, useClass: ConversationTypeormRepository },
     { provide: ConversationMessageRepositoryPort, useClass: ConversationMessageTypeormRepository },
     { provide: InboundEventRepositoryPort, useClass: InboundEventTypeormRepository },

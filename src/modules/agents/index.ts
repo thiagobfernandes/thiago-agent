@@ -67,3 +67,6 @@ export type { ReviewerInputType, ReviewIssueType, ReviewVerdictType } from './re
 export type { DocumentationInputType, DocumentationReportType } from './documentation/documentation.types.js'
 export type { FinalizerInputType } from './finalizer/finalizer.types.js'
 export type { LearningPathArchitectInputType, LearningRoadmapReportType } from './learning-path-architect/learning-path-architect.types.js'
+export { ArgosAgent } from './argos/argos.agent.js'
+export { ArgosActionEnum, ArgosVerdictEnum } from './argos/argos.enums.js'
+export type { ArgosInputType, ArgosOutputType } from './argos/argos.types.js'

@@ -12,6 +12,7 @@ import type { ProjectHandoffStepType } from '../../../project-management/index.j
 import { ExecutionTrackEnum, requiresProjectCard } from '../../../agents/index.js'
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
 import { Injectable, Logger } from '@nestjs/common'
+import { ArgosModeEnum, ArgosService, ArgosSubjectKindEnum } from '../../../argos/index.js'
 import { AgentUsageLimitError } from '../../../../shared/agent-kit/domain/agent-usage-limit.error.js'
 import { buildUsageLimitPauseText } from '../builders/usage-limit-pause-message.builder.js'
 import { AgentAccountEnum } from '../../../../shared/agent-kit/domain/agent-account.enum.js'
@@ -56,9 +57,17 @@ function buildCanceledExecutionText(taskCode: string): string {
 // Execução criada antes do registro de decisões: a resposta do dono só existe no pedido da própria execução.
 const LEGACY_ANSWER_MARK = 'A execução anterior desta tarefa parou com uma pergunta ao proprietário'
 
-function extractLegacyAnswer(taskRequest: string, projectRequest: string): string {
+function extractLegacyAnswer(taskRequest: string): string {
   const start = taskRequest.indexOf(LEGACY_ANSWER_MARK)
-  return start < 0 || projectRequest.includes('Resposta do proprietário: ') ? '' : '\n\n' + taskRequest.slice(start)
+  return start < 0 ? '' : '\n\n' + taskRequest.slice(start)
+}
+
+function buildDeliveryEvidence({ changedFiles, reviewApproved, reviewRounds, openReviewIssues }: TaskExecutionOutputDTO): string {
+  return [
+    `Arquivos alterados: ${changedFiles.length ? changedFiles.join(', ') : 'nenhum'}`,
+    `Revisão: ${reviewApproved === undefined ? 'não registrada' : reviewApproved ? 'aprovada' : 'não aprovada'} em ${reviewRounds} rodada(s)`,
+    ...openReviewIssues.map((reviewIssue) => 'Ponto em aberto: ' + reviewIssue.detail),
+  ].join('\n')
 }
 
 const UNKNOWN_FAILURE_REASON = 'unknown error'
@@ -80,6 +89,7 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
     private readonly journal?: WorkflowJournal,
     private readonly failureLog?: TaskFailureLogService,
     private readonly taskWorkspace?: TaskWorkspacePort,
+    private readonly argos?: ArgosService,
   ) {}
 
   async execute(executeTaskDTO: ExecuteTaskDTO): Promise<TaskExecutionOutputDTO> {
@@ -129,6 +139,7 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
       if (delivered && taskExecutionOutputDTO.awaitingAnswers) await this.markQuestionSentSafely(taskOutputDTO.id)
       await this.sendMessagesSafely(taskOutputDTO, taskExecutionOutputDTO.messages)
       await this.sendAttachmentsSafely(taskOutputDTO, taskExecutionOutputDTO.attachments)
+      if (this.argos && this.argos.mode !== ArgosModeEnum.OFF) await this.reviewDelivery(this.argos, taskOutputDTO, taskExecutionOutputDTO, confirmedCardId)
       return taskExecutionOutputDTO
     } catch (error) {
       if (error instanceof ExecutionCanceledError) return this.stopCanceledExecution(taskOutputDTO, error)
@@ -263,7 +274,7 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
           {
             trelloCardId: project?.trelloCardId,
             taskId: taskOutputDTO.id,
-            request: [project ? project.request + extractLegacyAnswer(taskOutputDTO.request, project.request) : taskOutputDTO.request, project?.context]
+            request: [project ? project.request + extractLegacyAnswer(taskOutputDTO.request) : taskOutputDTO.request, project?.context]
               .filter(Boolean)
               .join('\n'),
             workspacePath: taskWorkspace?.path ?? project?.workspacePath ?? executeTaskDTO.workspacePath,
@@ -465,6 +476,37 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
       this.logger.error({ event: LogEventEnum.TASK_NOTIFICATION_FAILED, error })
       return false
     }
+  }
+
+  // Depois de tudo entregue: o revisor lê o resultado, não muda a entrega nem reabre a tarefa.
+  private async reviewDelivery(
+    argos: ArgosService,
+    taskOutputDTO: TaskOutputDTO,
+    taskExecutionOutputDTO: TaskExecutionOutputDTO,
+    confirmedCardId?: string,
+  ): Promise<void> {
+    const project = await this.projects?.context(taskOutputDTO.id, confirmedCardId).catch(() => undefined)
+    await argos.reviewDelivery({
+      kind: ArgosSubjectKindEnum.DELIVERY,
+      subjectId: taskOutputDTO.id,
+      budgetKey: project?.taskCode ?? taskOutputDTO.id,
+      author: 'finalizer',
+      // Sem contexto confirmado não dá para saber de quem é o conteúdo: trata como profissional e nenhum modelo vê.
+      professional: project ? Boolean(project.policy?.professional || project.policy?.confidential) : Boolean(confirmedCardId),
+      goal: project?.request ?? taskOutputDTO.request,
+      answer: taskExecutionOutputDTO.finalMessage,
+      evidence: buildDeliveryEvidence(taskExecutionOutputDTO),
+      facts: {
+        taskCode: project?.taskCode,
+        awaitingHuman: taskExecutionOutputDTO.awaitingAnswers,
+        reviewApproved: taskExecutionOutputDTO.reviewApproved,
+        changedFiles: taskExecutionOutputDTO.changedFiles.length,
+        openReviewIssues: taskExecutionOutputDTO.openReviewIssues.map((reviewIssue) => reviewIssue.detail.slice(0, 200)),
+      },
+      round: 1,
+      previousFollowUps: [],
+      previousAnswers: [],
+    })
   }
 
   // A pergunta já foi entregue e a execução já está gravada: falhar aqui só faz o vigia reenviar a pergunta.

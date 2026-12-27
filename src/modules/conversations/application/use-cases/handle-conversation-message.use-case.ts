@@ -35,6 +35,9 @@ import { DirectiveRecordOutcomeEnum, UserDirectiveService, type DirectiveScopeTy
 import { ConversationSummaryService, type ResolvedMemoryScopeType } from '../services/conversation-summary.service.js'
 import { buildMemoryScope, type MemoryScopeType } from '../services/memory-scope.builder.js'
 import { ProjectMemoryService } from '../services/project-memory.service.js'
+import { parseOperationalCommand } from '../services/operational-command.parser.js'
+import { OperationalQueryService } from '../services/operational-query.service.js'
+import { ReplyReviewService } from '../services/reply-review.service.js'
 import { TechnicalDebateService } from '../services/technical-debate.service.js'
 import { buildDebateReply, DEBATE_DISABLED_REPLY, DEBATE_FAILED_REPLY, isExplicitDebateRequest } from '../services/technical-debate-reply.builder.js'
 import { extractForgetCode, MemoryControlService } from '../services/memory-control.service.js'
@@ -56,6 +59,8 @@ const RESTRICTED_CONTEXT_REPLY =
   'Contexto restrito. Para consultar o andamento, informe o projeto e peça o status. Para trabalho técnico, descreva a tarefa no projeto.'
 
 const ONE_PROTECTED_PROJECT_REPLY = 'Essa mensagem fala de mais de um projeto de trabalho. Me manda um assunto por vez, um projeto em cada mensagem.'
+
+const DIAGNOSTIC_UNAVAILABLE_REPLY = 'Não consegui ler o estado da operação agora, então não vou chutar. Tenta de novo daqui a pouco.'
 
 const TASK_ORIGIN_BY_CHANNEL: Record<ConversationChannelEnum, TaskOriginEnum> = {
   [ConversationChannelEnum.WHATSAPP]: TaskOriginEnum.WHATSAPP,
@@ -79,6 +84,8 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     private readonly conversationSummaries?: ConversationSummaryService,
     private readonly memoryControl?: MemoryControlService,
     private readonly technicalDebate?: TechnicalDebateService,
+    private readonly operationalQueries?: OperationalQueryService,
+    private readonly replyReview?: ReplyReviewService,
   ) {}
 
   // Entrega repetida do mesmo evento do canal (reconexão, reinício) não decide de novo nem duplica efeitos.
@@ -211,6 +218,8 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
         })
       : undefined
     if (humanAnswer) return replyManaged(await this.followHumanAnswer(humanAnswer, routeInput))
+    const operationalReply = ownerMessageId && !directRoute ? await this.answerOperationalCommand(text) : undefined
+    if (operationalReply) return replyManaged(operationalReply)
     const managed = directRoute
       ? await this.followRoute(directRoute, routeInput)
       : await this.atlas?.handle(text, ownerMessageId, requesterId, { ...turn, commandsOnly: Boolean(ownerMessageId) })
@@ -233,18 +242,22 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     const projectMemory =
       memoryScope && demandStatus !== DEMAND_STATUS_UNAVAILABLE ? await this.projectMemory?.buildContext(memoryScope, conversationEntity.id) : undefined
     const directives = directiveScope ? await this.userDirectives?.buildContext(directiveScope) : undefined
-    const interpretedDecision = await this.decideInScope(scope, () =>
-      this.decideNextStep(conversationEntity, safeHistory, text, {
-        projects,
-        pendingPlan,
-        recentPlan,
-        demandStatus,
-        directives,
-        projectMemory,
-        trustApproval: Boolean(ownerMessageId),
-        ownerTurn: Boolean(ownerMessageId),
-      }),
-    )
+    const diagnosticTools = ownerMessageId && scope ? this.operationalQueries?.buildTools(scope.isVisible) : undefined
+    const decide = (message: string, ownerTurn: boolean) =>
+      this.decideInScope(scope, () =>
+        this.decideNextStep(conversationEntity, safeHistory, message, {
+          projects,
+          pendingPlan,
+          recentPlan,
+          demandStatus,
+          directives,
+          projectMemory,
+          diagnosticTools,
+          trustApproval: ownerTurn,
+          ownerTurn,
+        }),
+      )
+    const interpretedDecision = await decide(text, Boolean(ownerMessageId))
     // Sem marca de projeto: a próxima rodada não herda o foco de uma conta que acabou de falhar.
     if (!interpretedDecision) return replyManaged(buildWorkAccountUnavailableReply(scope?.project?.name), { ...replyContext, contextProject: undefined })
     if (interpretedDecision.memoryRequest)
@@ -261,9 +274,33 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     const routedReply = await this.followRoute(routeConversation(initialDecision, routeContext), routeInput)
     if (routedReply) return replyManaged(routedReply)
 
-    const conversationDecision = await this.consultSpecialistWhenNeeded(initialDecision, text, scope)
+    const consultedDecision = await this.consultSpecialistWhenNeeded(initialDecision, text, scope)
+    // A rodada pedida pelo revisor não é do dono: roda só de leitura e dela só o texto é aproveitado.
+    const conversationDecision =
+      ownerMessageId && this.replyReview
+        ? await this.replyReview.reviewReply({
+            subjectId: currentRequestMessageId,
+            conversationId: conversationEntity.id,
+            question: text,
+            decision: consultedDecision,
+            professional: Boolean(scope?.project?.professional),
+            askAgain: (reviewNote) => decide(text + '\n\n' + reviewNote, false),
+          })
+        : consultedDecision
     const taskId = await this.unitOfWork.run(() => this.applyDecision(conversationEntity, conversationDecision, replyContext))
     return this.buildReply(conversationEntity, conversationDecision, replyContext, taskId)
+  }
+
+  // Consulta operacional curta do dono: resposta do banco e da fila, sem gastar modelo. Falha volta para o James.
+  private async answerOperationalCommand(text: string): Promise<string | undefined> {
+    const operationalCommand = this.operationalQueries && parseOperationalCommand(text)
+    if (!operationalCommand) return undefined
+    try {
+      return await this.operationalQueries?.answer(operationalCommand)
+    } catch (error) {
+      this.logger.warn({ event: LogEventEnum.DEMAND_STATUS_UNAVAILABLE, error })
+      return DIAGNOSTIC_UNAVAILABLE_REPLY
+    }
   }
 
   private async followHumanAnswer(humanAnswer: HumanAnswerTargetType, routeInput: RouteInputType): Promise<string> {
@@ -439,7 +476,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     conversationEntity: ConversationEntity,
     recentMessages: ConversationMessageEntity[],
     text: string,
-    { projects, pendingPlan, recentPlan, demandStatus, directives, projectMemory, trustApproval, ownerTurn }: DecisionContextType,
+    { projects, pendingPlan, recentPlan, demandStatus, directives, projectMemory, diagnosticTools, trustApproval, ownerTurn }: DecisionContextType,
   ): Promise<ConversationDecisionType> {
     const decision = await this.findConversationalDecision({
       message: text,
@@ -452,6 +489,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
       directives,
       projectMemory,
       ownerTurn,
+      diagnosticTools,
     })
     // Para o dono, a aprovação é o James quem entende ("pode seguir, e aprovo"); para os demais, só as frases fixas.
     if (decision.action === ConversationActionEnum.EXECUTE && conversationEntity.pendingPlan && !trustApproval && !isExplicitApproval(text)) {
@@ -544,7 +582,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
 
 type RouteInputType = { text: string; ownerMessageId?: string; requesterId: string; turn: AtlasTurn; legacyPlan?: string }
 
-type DecisionContextType = {
+type DecisionContextType = Pick<ConversationalInputType, 'diagnosticTools'> & {
   projects?: string[]
   pendingPlan?: string
   recentPlan?: string
