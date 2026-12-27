@@ -283,7 +283,9 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
             conversationId: conversationEntity.id,
             question: text,
             decision: consultedDecision,
-            professional: Boolean(scope?.project?.professional),
+            // Sem escopo não dá para afirmar que o conteúdo é pessoal.
+            professional: !scope || Boolean(scope.project?.professional),
+            isVisible: (evidence) => Boolean(scope?.isVisible(evidence)),
             askAgain: (reviewNote) => decide(text + '\n\n' + reviewNote, false),
           })
         : consultedDecision
@@ -291,7 +293,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     return this.buildReply(conversationEntity, conversationDecision, replyContext, taskId)
   }
 
-  // Consulta operacional curta do dono: resposta do banco e da fila, sem gastar modelo. Falha volta para o James.
+  // Consulta operacional curta do dono: resposta do banco e da fila, sem gastar modelo. Na falha diz que não leu, em vez de deixar o James supor.
   private async answerOperationalCommand(text: string): Promise<string | undefined> {
     const operationalCommand = this.operationalQueries && parseOperationalCommand(text)
     if (!operationalCommand) return undefined

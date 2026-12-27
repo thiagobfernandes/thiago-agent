@@ -14,6 +14,7 @@ export type ReplyReviewType = {
   question: string
   decision: ConversationDecisionType
   professional: boolean
+  isVisible: (evidence: string) => boolean
   // Rodada extra do James, só leitura: recebe o pedido do revisor e devolve uma decisão nova.
   askAgain: (reviewNote: string) => Promise<ConversationDecisionType | undefined>
 }
@@ -53,7 +54,7 @@ export class ReplyReviewService {
   }
 
   private async reviewRound(
-    { subjectId, conversationId, question, professional }: ReplyReviewType,
+    { subjectId, conversationId, question, professional, isVisible }: ReplyReviewType,
     answer: string,
     round: number,
     previousFollowUps: string[],
@@ -65,7 +66,8 @@ export class ReplyReviewService {
       subjectId,
       budgetKey: facts.taskCode ?? 'conversation:' + conversationId,
       author: 'conversational',
-      professional,
+      // Tarefa citada de projeto fora do foco: só as regras avaliam, nenhum modelo recebe a evidência.
+      professional: professional || !isVisible(evidence),
       goal: question,
       answer,
       evidence,

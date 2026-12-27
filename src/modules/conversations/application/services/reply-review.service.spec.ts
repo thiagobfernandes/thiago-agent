@@ -3,6 +3,7 @@ import { ArgosService } from '../../../argos/index.js'
 import { ArgosReviewInMemoryRepository } from '../../../argos/infrastructure/persistence/argos-review.in-memory.repository.js'
 import type { ExecutionDiagnosticsService } from '../../../execution-health/index.js'
 import type { OutboxService } from '../../../../shared/outbox/index.js'
+import type { ReviewProviderPort } from '../../../argos/domain/ports/review-provider.port.js'
 import { ReplyReviewService } from './reply-review.service.js'
 
 const statusReply = (reply: string): ConversationDecisionType => ({ action: ConversationActionEnum.REPLY, intent: ConversationIntentEnum.STATUS, reply })
@@ -12,10 +13,16 @@ function setup(mode: string) {
   vi.stubEnv('ARGOS_MODE', mode)
   const repository = new ArgosReviewInMemoryRepository()
   const diagnostics = { findCondition: async () => 'orphan', describeTask: async () => 'ORB-045 travada' } as unknown as ExecutionDiagnosticsService
-  const service = new ReplyReviewService(new ArgosService(repository, {} as OutboxService), diagnostics)
-  const review = (askAgain: (note: string) => Promise<ConversationDecisionType | undefined>, decision = statusReply(VAGUE)) =>
-    service.reviewReply({ subjectId: 'm1', conversationId: 'c1', question: 'como está a ORB-045?', decision, professional: false, askAgain })
-  return { review, repository }
+  const evaluate = vi.fn(async () => Promise.reject(new Error('not expected')))
+  const provider = {
+    name: 'claude',
+    capabilities: { evaluatesContent: true, reportsCostUsd: true, cancelable: true },
+    evaluate,
+  } as unknown as ReviewProviderPort
+  const service = new ReplyReviewService(new ArgosService(repository, {} as OutboxService, provider), diagnostics)
+  const review = (askAgain: (note: string) => Promise<ConversationDecisionType | undefined>, decision = statusReply(VAGUE), isVisible = () => true) =>
+    service.reviewReply({ subjectId: 'm1', conversationId: 'c1', question: 'como está a ORB-045?', decision, professional: false, isVisible, askAgain })
+  return { review, repository, evaluate }
 }
 
 describe('ReplyReviewService', () => {
@@ -43,6 +50,14 @@ describe('ReplyReviewService', () => {
     const decision = await review(async () => ({ action: ConversationActionEnum.EXECUTE, intent: ConversationIntentEnum.APPROVE, reply: 'Aprovado' }))
     expect(decision.action).toBe(ConversationActionEnum.REPLY)
     expect(decision.reply).toContain(VAGUE)
+  })
+
+  it('never sends evidence from outside the conversation scope to a model', async () => {
+    const { review, evaluate, repository } = setup('AUTO_REVIEW')
+    const reply = statusReply('Nada rodando na ORB-045: ficou sem job às 02:17.')
+    await review(vi.fn(), reply, () => false)
+    expect(evaluate).not.toHaveBeenCalled()
+    expect(repository.reviews).toMatchObject([{ provider: 'deterministic' }])
   })
 
   it('only records in shadow mode', async () => {
