@@ -4,12 +4,12 @@ Branch `feat/autonomia-nous`, criada de `1f1a4f1`. Só commits locais: push, mer
 
 | Fatia | Objetivo | Situação |
 |---|---|---|
-| A | Causa raiz da NOUS-045, resposta inteira no contexto, retomada durável | feita, testes unitários e de cenário |
-| B | Decisões humanas persistentes | feita, falta teste com Postgres |
-| C/D | Vigia, sinal de vida, recuperação | em andamento |
-| E | Diagnóstico pelo WhatsApp | pendente |
-| F | Argos (desligado por padrão) | pendente |
-| G | Custos por escopo | pendente |
-| H | Instância isolada, documentação, relatório | pendente |
+| A | Causa raiz da NOUS-045, resposta inteira, retomada durável | feita e testada |
+| B | Decisões humanas persistentes | feita, testada também no Postgres |
+| C/D | Vigia, sinal de vida, recuperação | feita, verificada na instância isolada |
+| E | Diagnóstico pelo WhatsApp | feita; WhatsApp real não testado |
+| F | Argos (desligado por padrão) | feita; modelo real não testado |
+| G | Custos por escopo | feita; custo por ferramenta não é medido |
+| H | Instância isolada, documentação, relatório | feita |
 
-Linha de base antes da mudança: 1142 testes passando, 24 pulados (integração sem banco).
+Próxima ação: decisão do dono sobre subir a versão. Pendências em [18-roadmap](18-roadmap.md).
