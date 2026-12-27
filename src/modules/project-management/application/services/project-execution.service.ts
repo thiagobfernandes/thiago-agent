@@ -10,7 +10,7 @@ import { UnitOfWorkPort } from '../../../../shared/application/ports/unit-of-wor
 import { createEnvironment } from '../../../../shared/infrastructure/configuration/environment.configuration.js'
 import { ExceptionStatusEnum } from '../../../../shared/domain/enums/exception-status.enum.js'
 import { DomainException } from '../../../../shared/domain/exceptions/domain.exception.js'
-import { CreateTaskUseCase, RequeueTaskUseCase, TaskOriginEnum } from '../../../tasks/index.js'
+import { CreateTaskUseCase, FindTaskByIdUseCase, RequeueTaskUseCase, TaskOriginEnum, TaskStatusEnum } from '../../../tasks/index.js'
 import type { ProjectEntity } from '../../domain/entities/project.entity.js'
 import type { ProjectTaskEntity } from '../../domain/entities/project-task.entity.js'
 import { ProjectExecutionStageEnum as Stage } from '../../domain/enums/project-execution-stage.enum.js'
@@ -20,9 +20,12 @@ import { ProjectBoardPort } from '../../domain/ports/project-board.port.js'
 import { ProjectRepositoryPort } from '../../domain/ports/project.repository.port.js'
 import { ProjectTaskRepositoryPort } from '../../domain/ports/project-task.repository.port.js'
 import { RoadmapDocumentPort } from '../../domain/ports/roadmap-document.port.js'
+import type { HumanDecisionType } from '../../domain/types/human-decision.type.js'
 import type { PlanRevisionType } from '../../domain/types/plan-revision.type.js'
 import { ProjectManagementEnvironmentSchema } from '../../infrastructure/project-management-environment.schema.js'
 import type { RecordProjectExecutionStepDTO } from '../dtos/record-project-execution-step.dto.js'
+import { findAnswerAmbiguity } from './human-decision.interpreter.js'
+import { HumanDecisionService, buildDecisionHistory } from './human-decision.service.js'
 import { buildApprovalMessages, buildStageMessages, isCardWorthy } from './project-execution-message.builder.js'
 import { describeTask } from './project-plan.builder.js'
 import { buildProjectQueue } from './project-queue.builder.js'
@@ -68,21 +71,30 @@ function isApprovalOlderThan(sentAt: Date | undefined, planRevision: PlanRevisio
   return sentAt.getTime() < planRevision.shownAt.getTime() - APPROVAL_CLOCK_TOLERANCE_MS
 }
 
-const ANSWER_LIMIT = 1500
-
-function buildAnsweredRequest(baseRequest: string, question: string | undefined, answerText: string): string {
-  return [
-    baseRequest,
-    '',
-    'A execução anterior desta tarefa parou com uma pergunta ao proprietário' + (question ? ': ' + question : '.'),
-    'Resposta do proprietário: ' + answerText.slice(0, ANSWER_LIMIT),
-    'Siga com essa resposta. Se ele delegou a decisão, decida você pelo caminho mais seguro e registre a escolha no resumo; não repita a pergunta. O que já foi feito está no workspace.',
-  ].join('\n')
+function buildAwaitingAnswerReply(task: ProjectTaskEntity, pendingQuestion?: string): string {
+  const text = pendingQuestion ?? task.blockedReason
+  const question = text ? ':\n' + text : '.'
+  return task.code + ' parou esperando uma decisão sua' + question + '\n\nMe responde aqui (pode ser "decida você") que eu sigo com a resposta.'
 }
 
-function buildAwaitingAnswerReply(task: ProjectTaskEntity): string {
-  const question = task.blockedReason ? ':\n' + task.blockedReason : '.'
-  return task.code + ' parou esperando uma decisão sua' + question + '\n\nMe responde aqui (pode ser "decida você") que eu sigo com a resposta.'
+// O estado do cartão não prova que há trabalho acontecendo: a resposta aponta para a conferência da execução.
+function buildNotStoppedReply(task: ProjectTaskEntity): string {
+  return (
+    task.code +
+    ' não está parada (agora está ' +
+    describeTaskStatus(task.status) +
+    '). Se parecer travada, manda “diagnóstico ' +
+    task.code +
+    '” que eu confiro.'
+  )
+}
+
+// Mensagem que trouxe a resposta: id no canal e quando foi enviada.
+export type AnswerEventType = { messageId?: string; sentAt?: Date }
+
+// Resposta enviada antes de a pergunta atual existir se referia a outra versão dela.
+function isAnswerOlderThan(sentAt: Date | undefined, humanDecision: HumanDecisionType): boolean {
+  return Boolean(sentAt) && sentAt!.getTime() < humanDecision.createdAt.getTime() - APPROVAL_CLOCK_TOLERANCE_MS
 }
 
 export type DemandCompletedListenerType = (demandRoot: ProjectTaskEntity, requesterId: string) => Promise<void>
@@ -108,6 +120,8 @@ export class ProjectExecutionService {
     private readonly repositoryHostTools?: RepositoryHostToolsService,
     private readonly requeueTask?: RequeueTaskUseCase,
     private readonly roadmapDocuments?: RoadmapDocumentPort,
+    private readonly humanDecisions?: HumanDecisionService,
+    private readonly findTask?: FindTaskByIdUseCase,
   ) {}
 
   // Avisado depois do commit, quando todas as tarefas de uma demanda terminam (o Atlas monta a próxima fase do roadmap).
@@ -129,7 +143,8 @@ export class ProjectExecutionService {
       const executionId = task.executionTaskIds.at(-1)
       if (!executionId || !this.requeueTask) return task.code + ' não tem execução para retomar. A tarefa continua bloqueada.'
       const requeued = await this.requeueExecution(executionId)
-      if (!requeued) return buildAwaitingAnswerReply(task)
+      if (!requeued) return buildAwaitingAnswerReply(task, (await this.humanDecisions?.findPendingByTask(task.id))?.question)
+      await this.humanDecisions?.supersedePending(task.id)
       await this.tracker.transition([task], {
         actor: 'owner',
         targetStatus: Status.IN_DEVELOPMENT,
@@ -146,17 +161,25 @@ export class ProjectExecutionService {
     })
   }
 
-  // Resposta do dono à pergunta que parou a tarefa: uma execução nova da MESMA tarefa, com a resposta no pedido.
+  // Resposta do dono à pergunta que parou a tarefa: uma execução nova da MESMA tarefa, com todas as decisões no contexto.
   // O trabalho já feito continua no workspace; a tarefa segue segurando a fila do projeto.
-  async answer(blocked: ProjectTaskEntity, answerText: string, requesterId: string): Promise<string> {
+  async answer(blocked: ProjectTaskEntity, answerText: string, requesterId: string, answerEvent: AnswerEventType = {}): Promise<string> {
     return this.unit.run(async () => {
       const demand = await this.tasks.lockDemand(blocked.demandId)
       const task = demand.find((demandTask) => demandTask.id === blocked.id)
       if (!task || task.projectId !== blocked.projectId) return 'Não encontrei ' + blocked.code + ' neste projeto.'
+      const complement = await this.complementUnstartedAnswer(task, answerText, requesterId, answerEvent)
+      if (complement) return complement
       const notResumable = await this.describeNotResumable(task)
       if (notResumable) return notResumable
-      const request = buildAnsweredRequest(describeTask(task, demand), task.blockedReason, answerText)
+      const pendingDecision = await this.humanDecisions?.findPendingByTask(task.id)
+      const refusal = pendingDecision && this.describeRefusedAnswer(task, pendingDecision, answerText, answerEvent)
+      if (refusal) return refusal
+      const answeredDecision = await this.registerAnswer(task, pendingDecision, answerText, requesterId, answerEvent)
+      if (pendingDecision && !answeredDecision) return 'A pergunta da ' + task.code + ' já tinha sido respondida. Não repeti nada.'
+      const request = [describeTask(task, demand), await this.findDecisionHistory(task.id)].filter(Boolean).join('\n\n')
       const execution = await this.create.execute({ request, origin: TaskOriginEnum.WHATSAPP, requesterId }, 'after-card')
+      if (answeredDecision) await this.humanDecisions?.linkExecution(answeredDecision, execution.id)
       task.linkExecution(execution.id)
       await this.tracker.transition([task], {
         actor: 'owner',
@@ -172,6 +195,66 @@ export class ProjectExecutionService {
       )
       return task.code + ' destravada com a sua resposta. Sigo assim que o cartão estiver em Desenvolvimento, sem abrir demanda nova.'
     })
+  }
+
+  // A execução com a resposta ainda não começou: o que o dono mandar agora entra nela, sem criar outra.
+  private async complementUnstartedAnswer(
+    task: ProjectTaskEntity,
+    response: string,
+    answeredBy: string,
+    { messageId }: AnswerEventType,
+  ): Promise<string | undefined> {
+    const executionId = task.executionTaskIds.at(-1)
+    if (task.status !== Status.IN_DEVELOPMENT || task.executionTaskIds.length < 2 || !executionId || !this.humanDecisions || !this.findTask) return undefined
+    const execution = await this.findTask.execute(executionId)
+    if (execution.status !== TaskStatusEnum.QUEUED || execution.startedAt) return undefined
+    const answered = (await this.humanDecisions.findManyByTask(task.id)).some((humanDecision) => humanDecision.response === response)
+    if (answered) return 'Essa resposta da ' + task.code + ' já está registrada. A execução ' + executionId.slice(0, 8) + ' leva ela quando começar.'
+    const humanDecision = await this.humanDecisions.recordAnswered(await this.projects.findOneById(task.projectId), task, executionId, {
+      question: 'complemento enviado antes de a execução começar',
+      response,
+      answeredBy,
+      responseMessageId: messageId,
+    })
+    await this.humanDecisions.linkExecution(humanDecision, executionId)
+    return 'Somei à decisão da ' + task.code + '. A execução ainda não começou e vai levar tudo o que você respondeu, inteiro.'
+  }
+
+  private describeRefusedAnswer(
+    task: ProjectTaskEntity,
+    humanDecision: HumanDecisionType,
+    answerText: string,
+    { sentAt }: AnswerEventType,
+  ): string | undefined {
+    if (isAnswerOlderThan(sentAt, humanDecision))
+      return 'Sua mensagem é anterior à pergunta atual da ' + task.code + ', então não apliquei. A que está valendo é:\n' + humanDecision.question
+    const ambiguity = findAnswerAmbiguity(answerText, humanDecision)
+    return ambiguity && 'Não apliquei na ' + task.code + ': ' + ambiguity + '. A pergunta é:\n' + humanDecision.question + '\n\nQual delas?'
+  }
+
+  private async registerAnswer(
+    task: ProjectTaskEntity,
+    pendingDecision: HumanDecisionType | undefined,
+    response: string,
+    answeredBy: string,
+    { messageId }: AnswerEventType,
+  ): Promise<HumanDecisionType | undefined> {
+    if (!this.humanDecisions) return undefined
+    if (pendingDecision) return (await this.humanDecisions.claimAnswer(pendingDecision, response, answeredBy, messageId)) ? pendingDecision : undefined
+    return this.humanDecisions.recordAnswered(await this.projects.findOneById(task.projectId), task, task.executionTaskIds.at(-1)!, {
+      question: task.blockedReason ?? 'não registrada',
+      response,
+      answeredBy,
+      responseMessageId: messageId,
+    })
+  }
+
+  private async findDecisionHistory(projectTaskId: string): Promise<string> {
+    return buildDecisionHistory((await this.humanDecisions?.findManyByTask(projectTaskId)) ?? [])
+  }
+
+  async markQuestionSent(executionTaskId: string): Promise<void> {
+    await this.humanDecisions?.markSent(executionTaskId)
   }
 
   // Só falha ou revisão esgotada voltam para a fila; execução esperando respostas segue pelo fluxo de perguntas.
@@ -250,7 +333,7 @@ export class ProjectExecutionService {
     if (task.status === Status.DONE) return task.code + ' já foi concluída. Não há o que retomar; se precisa de algo novo, me pede um plano.'
     if (task.status === Status.CANCELED) return task.code + ' foi cancelada. Retomar não reabre; se ainda precisa, me pede um plano novo.'
     if (await this.tracker.hasCancelRequest(task)) return task.code + ' está parando a seu pedido. Não retomo uma tarefa com cancelamento pedido.'
-    if (task.status !== Status.BLOCKED) return task.code + ' não está parada (agora está ' + describeTaskStatus(task.status) + ').'
+    if (task.status !== Status.BLOCKED) return buildNotStoppedReply(task)
     return undefined
   }
 
@@ -344,7 +427,7 @@ export class ProjectExecutionService {
     )
       throw new Error('Execução fora do escopo aprovado')
     const policy = TaskManager.policy(project, task)
-    const request = describeTask(task, await this.tasks.findManyByDemand(task.demandId))
+    const request = [describeTask(task, await this.tasks.findManyByDemand(task.demandId)), await this.findDecisionHistory(task.id)].filter(Boolean).join('\n\n')
     const budget = project.findSettingNumber('monthlyBudgetUsd') ?? this.config.PROJECT_MONTHLY_BUDGET_USD
     const now = new Date()
     if (budget && (await this.tasks.sumCostSince(project.id, new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)))) >= budget)
@@ -413,6 +496,9 @@ export class ProjectExecutionService {
               .join(' · '),
           ).slice(0, 1500),
         )
+      if (step.stage === Stage.STARTED) await this.humanDecisions?.markResumed(step.executionTaskId)
+      if (step.stage === Stage.BLOCKED && step.blockingQuestionsCount && step.resultSummary)
+        await this.humanDecisions?.open(project, current, step.executionTaskId, step.resultSummary, step.askedRequesterId)
       const reason = step.failureReason ?? 'Aguardando decisão do proprietário'
       if (step.totalCostUsd || target === Status.DONE) {
         current.recordResult(target === Status.DONE ? 'Execução concluída no NOUS.' : undefined, step.totalCostUsd)

@@ -53,6 +53,14 @@ function buildCanceledExecutionText(taskCode: string): string {
   return taskCode + ' parou, como você pediu. Nada novo começa e nada foi desfeito: o que já estava feito continua lá.'
 }
 
+// Execução criada antes do registro de decisões: a resposta do dono só existe no pedido da própria execução.
+const LEGACY_ANSWER_MARK = 'A execução anterior desta tarefa parou com uma pergunta ao proprietário'
+
+function extractLegacyAnswer(taskRequest: string, projectRequest: string): string {
+  const start = taskRequest.indexOf(LEGACY_ANSWER_MARK)
+  return start < 0 || projectRequest.includes('Resposta do proprietário: ') ? '' : '\n\n' + taskRequest.slice(start)
+}
+
 const UNKNOWN_FAILURE_REASON = 'unknown error'
 
 @Injectable()
@@ -117,7 +125,8 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
       const reviewRoundLimit = await this.prepareResume(taskOutputDTO, executeTaskDTO, confirmedCardId)
       const taskExecutionOutputDTO = await this.runWorkflow(taskOutputDTO, executeTaskDTO, { confirmedCardId, resuming, attempt, reviewRoundLimit })
 
-      await this.notifyRequesterSafely(taskOutputDTO, taskExecutionOutputDTO.finalMessage)
+      const delivered = await this.notifyRequesterSafely(taskOutputDTO, taskExecutionOutputDTO.finalMessage)
+      if (delivered && taskExecutionOutputDTO.awaitingAnswers) await this.markQuestionSentSafely(taskOutputDTO.id)
       await this.sendMessagesSafely(taskOutputDTO, taskExecutionOutputDTO.messages)
       await this.sendAttachmentsSafely(taskOutputDTO, taskExecutionOutputDTO.attachments)
       return taskExecutionOutputDTO
@@ -254,7 +263,9 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
           {
             trelloCardId: project?.trelloCardId,
             taskId: taskOutputDTO.id,
-            request: [project?.request ?? taskOutputDTO.request, project?.context].filter(Boolean).join('\n'),
+            request: [project ? project.request + extractLegacyAnswer(taskOutputDTO.request, project.request) : taskOutputDTO.request, project?.context]
+              .filter(Boolean)
+              .join('\n'),
             workspacePath: taskWorkspace?.path ?? project?.workspacePath ?? executeTaskDTO.workspacePath,
             account,
             reviewRoundLimit,
@@ -282,6 +293,7 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
                   totalCostUsd: count ? spent : undefined,
                   handoff: count ? undefined : buildHandoffStep(update.technicalHandoffs?.find((handoff) => handoff.status === HandoffStatusEnum.ANSWERED)),
                   details: count ? undefined : update.executionPlan.steps.map((planStep) => planStep.title + ' — ' + planStep.detail),
+                  askedRequesterId: count ? taskOutputDTO.requesterId : undefined,
                 })
                 freshStep = recorded === true
                 if (!count && project.policy && recorded !== false) await this.projects?.confirmCard(executionTaskId, recorded === true)
@@ -445,11 +457,22 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
   }
 
   // A task já está gravada como concluída ou falha: um problema no canal de resposta não muda esse resultado.
-  private async notifyRequesterSafely(taskOutputDTO: TaskOutputDTO, text: string): Promise<void> {
+  private async notifyRequesterSafely(taskOutputDTO: TaskOutputDTO, text: string): Promise<boolean> {
     try {
       await this.taskNotifier.notify({ taskId: taskOutputDTO.id, origin: taskOutputDTO.origin, requesterId: taskOutputDTO.requesterId, text })
+      return true
     } catch (error) {
       this.logger.error({ event: LogEventEnum.TASK_NOTIFICATION_FAILED, error })
+      return false
+    }
+  }
+
+  // A pergunta já foi entregue e a execução já está gravada: falhar aqui só faz o vigia reenviar a pergunta.
+  private async markQuestionSentSafely(taskId: string): Promise<void> {
+    try {
+      await this.projects?.markQuestionSent(taskId)
+    } catch (error) {
+      this.logger.warn({ event: LogEventEnum.PROJECT_TRACKING_FAILED, error })
     }
   }
 

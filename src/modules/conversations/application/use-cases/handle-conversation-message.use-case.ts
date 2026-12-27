@@ -1,7 +1,7 @@
 import { redactSecretText } from '../../../../shared/application/secret-text.redactor.js'
 import { classifyRequest, policies } from '../../../../shared/agent-kit/domain/operation-policy.js'
 import { isInvalidStructuredOutput } from '../../../../shared/agent-kit/domain/agent-output.error.js'
-import { AtlasService, type AtlasTurn, type ConversationScopeType } from '../../../project-management/index.js'
+import { AtlasService, type AtlasTurn, type ConversationScopeType, type HumanAnswerTargetType } from '../../../project-management/index.js'
 import { Injectable, Logger } from '@nestjs/common'
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
 import { LogEventEnum } from '../../../../shared/observability/logger/log-event.enum.js'
@@ -14,6 +14,7 @@ import { DomainException } from '../../../../shared/domain/exceptions/domain.exc
 import {
   ConsultModeEnum,
   ConversationActionEnum,
+  ConversationIntentEnum,
   ConversationalAgent,
   MastersAdvisorAgent,
   ProjectIntentEnum,
@@ -45,6 +46,7 @@ import {
   routeConversation,
   type ConversationRouteContextType,
   type ConversationRouteType,
+  buildAnswerCommand,
 } from '../services/conversation.router.js'
 
 const INVALID_DECISION_REPLY = 'Não consegui entender direito o que você quer agora. Me fala de outro jeito?'
@@ -195,9 +197,20 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
       approvalRequestOpen,
       hasLegacyProjectPlan: Boolean(legacyPlan && isLegacyProjectPlan(legacyPlan)),
       explicitApproval: turn.approval,
+      text,
     }
     const routeInput: RouteInputType = { text, ownerMessageId, requesterId, turn, legacyPlan }
     const directRoute = routeBeforeInterpretation(routeContext)
+    // Resposta à pergunta que parou uma tarefa: determinística e antes do modelo, só para o dono.
+    const humanAnswer = ownerMessageId
+      ? await this.atlas?.resolveHumanAnswer({
+          text,
+          quotedText: handleConversationMessageDTO.quotedText,
+          lastAssistantText: recentMessages.findLast((message) => !message.isFromRequester())?.text,
+          approvalRequestOpen,
+        })
+      : undefined
+    if (humanAnswer) return replyManaged(await this.followHumanAnswer(humanAnswer, routeInput))
     const managed = directRoute
       ? await this.followRoute(directRoute, routeInput)
       : await this.atlas?.handle(text, ownerMessageId, requesterId, { ...turn, commandsOnly: Boolean(ownerMessageId) })
@@ -240,12 +253,23 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
         : replyManaged(NO_MEMORY_FOR_CONTACT_REPLY)
     const initialDecision = await this.recordPreferenceWhenDeclared(interpretedDecision, directiveScope, currentRequestMessageId)
     await this.recordFactWhenDeclared(initialDecision, memoryScope, currentRequestMessageId)
+    const untargetedAnswer =
+      ownerMessageId && initialDecision.intent === ConversationIntentEnum.ANSWER && !initialDecision.demandCode
+        ? await this.atlas?.resolveUntargetedAnswer(text)
+        : undefined
+    if (untargetedAnswer) return replyManaged(await this.followHumanAnswer(untargetedAnswer, routeInput))
     const routedReply = await this.followRoute(routeConversation(initialDecision, routeContext), routeInput)
     if (routedReply) return replyManaged(routedReply)
 
     const conversationDecision = await this.consultSpecialistWhenNeeded(initialDecision, text, scope)
     const taskId = await this.unitOfWork.run(() => this.applyDecision(conversationEntity, conversationDecision, replyContext))
     return this.buildReply(conversationEntity, conversationDecision, replyContext, taskId)
+  }
+
+  private async followHumanAnswer(humanAnswer: HumanAnswerTargetType, routeInput: RouteInputType): Promise<string> {
+    if (humanAnswer.kind === 'ask') return humanAnswer.reply
+    const command = buildAnswerCommand(humanAnswer.code, humanAnswer.text)
+    return (await this.followRoute({ kind: ConversationRouteKindEnum.ATLAS_COMMAND, command }, routeInput)) ?? PROJECT_MANAGER_UNAVAILABLE_REPLY
   }
 
   // A preferência declarada passa pela validação do backend; recusa ou falha troca a confirmação do James pela explicação.

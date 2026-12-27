@@ -6,6 +6,11 @@ import { ConversationOrmEntity } from '../../src/modules/conversations/infrastru
 import { AgentAccountEnum } from '../../src/shared/agent-kit/domain/agent-account.enum.js'
 import { AgentRoleEnum } from '../../src/shared/agent-kit/domain/agent-role.enum.js'
 import { CorrelationContext } from '../../src/shared/observability/context/correlation-context.js'
+import { ConversationMessageRoleEnum } from '../../src/modules/conversations/domain/enums/conversation-message-role.enum.js'
+import { HumanDecisionService } from '../../src/modules/project-management/application/services/human-decision.service.js'
+import { ProjectExecutionStageEnum } from '../../src/modules/project-management/domain/enums/project-execution-stage.enum.js'
+import { HumanDecisionInMemoryRepository } from '../../src/modules/project-management/infrastructure/persistence/human-decision.in-memory.repository.js'
+import { TaskStatusEnum } from '../../src/modules/tasks/index.js'
 import { ConversationSummaryService } from '../../src/modules/conversations/application/services/conversation-summary.service.js'
 import { MemoryControlService } from '../../src/modules/conversations/application/services/memory-control.service.js'
 import { ProjectMemoryService } from '../../src/modules/conversations/application/services/project-memory.service.js'
@@ -240,6 +245,10 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[]; 
     planRevisionRepository,
   )
   const jobs: { request: string }[] = []
+  const humanDecisionRepository = new HumanDecisionInMemoryRepository()
+  const humanDecisions = new HumanDecisionService(humanDecisionRepository, asPort(taskRepository))
+  // Situação das execuções que o teste informa; sem registro, a execução consta como iniciada.
+  const executionStates = new Map<string, { status: TaskStatusEnum; startedAt?: Date }>()
   const requeues: string[] = []
   const createTask = { execute: async (input: { request: string }) => (jobs.push(input), { id: crypto.randomUUID() }) }
   const executions = new ProjectExecutionService(
@@ -252,6 +261,9 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[]; 
     undefined,
     undefined,
     asPort({ execute: async (executionId: string) => void requeues.push(executionId) }),
+    undefined,
+    humanDecisions,
+    asPort({ execute: async (id: string) => executionStates.get(id) ?? { status: TaskStatusEnum.RUNNING, startedAt: new Date() } }),
   )
   const plannedTasks = options.plannedTasks ?? [buildPlannedTask()]
   const plannerCalls: PlannerCallType[] = []
@@ -281,6 +293,9 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[]; 
     asPort(agentMessages),
     resolver,
     gateway,
+    undefined,
+    undefined,
+    humanDecisions,
   )
 
   let conversation = ConversationEntity.create({ channel: ConversationChannelEnum.WHATSAPP, requesterId: 'owner-chat' })
@@ -399,11 +414,11 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[]; 
     text: string,
     jamesScript: JamesScriptType = james.reply(),
     messageId: string = crypto.randomUUID(),
-    { deliver = true, sentAt }: { deliver?: boolean; sentAt?: Date } = {},
+    { deliver = true, sentAt, quotedText }: { deliver?: boolean; sentAt?: Date; quotedText?: string } = {},
   ) {
     script = jamesScript
     return receive(
-      { channel: ConversationChannelEnum.WHATSAPP, requesterId: 'owner-chat', text, eventId: messageId, ownerMessageId: messageId, sentAt },
+      { channel: ConversationChannelEnum.WHATSAPP, requesterId: 'owner-chat', text, eventId: messageId, ownerMessageId: messageId, sentAt, quotedText },
       deliver,
     )
   }
@@ -469,6 +484,27 @@ export function createNousScenario(options: { plannedTasks?: PlannedTaskType[]; 
     rows,
     outboxMessages,
     executions,
+    executionStates,
+    humanDecisions: () => humanDecisionRepository.decisions,
+    // A execução parou com uma pergunta: registra o bloqueio e entrega a pergunta na conversa, como o ExecuteTaskUseCase.
+    askOwner: async (task: ProjectTaskEntity, question: string) => {
+      const executionTaskId = task.executionTaskIds.at(-1)!
+      await executions.record({ executionTaskId, stage: ProjectExecutionStageEnum.PLANNED })
+      await executions.record({
+        executionTaskId,
+        stage: ProjectExecutionStageEnum.BLOCKED,
+        resultSummary: question,
+        blockingQuestionsCount: 1,
+        askedRequesterId: 'owner-chat',
+      })
+      history.push(
+        ConversationMessageEntity.create({
+          conversationId: conversation.id,
+          role: ConversationMessageRoleEnum.ASSISTANT,
+          text: `[${task.code}] Parei no meio da execução porque preciso de uma decisão sua:\n- ${question}`,
+        }),
+      )
+    },
     activities: () => activityLog,
     linkTrello: (slug: string) => projects.find((project) => project.slug === slug)!.linkTrelloBoard({ boardId: 'board-' + slug, listIds: {}, labelIds: {} }),
     // Marca a última entrega de sincronização do cartão da tarefa, como o despachante da outbox faria.

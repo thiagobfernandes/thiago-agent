@@ -8,6 +8,8 @@ import { ConversationOrmEntity } from '../../../conversations/infrastructure/per
 import { InboundEventInMemoryRepository } from '../../../conversations/infrastructure/persistence/inbound-event.in-memory.repository.js'
 import { InboundEventService } from '../../../conversations/application/services/inbound-event.service.js'
 import { PlanRevisionInMemoryRepository } from '../../infrastructure/persistence/plan-revision.in-memory.repository.js'
+import { HumanDecisionInMemoryRepository } from '../../infrastructure/persistence/human-decision.in-memory.repository.js'
+import { HumanDecisionService } from './human-decision.service.js'
 import { createHmac } from 'node:crypto'
 import { AgentAccountEnum } from '../../../../shared/agent-kit/domain/agent-account.enum.js'
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
@@ -142,6 +144,7 @@ function setup() {
   const outbox = { enqueue: vi.fn(), findLatestDelivery: vi.fn(async () => undefined) }
   const messages = { execute: vi.fn(), findMany: vi.fn() }
   const planRevisions = new PlanRevisionInMemoryRepository()
+  const humanDecisions = new HumanDecisionInMemoryRepository()
   const tracker = new ProjectTaskTrackerService(mock(tasks), mock(activities), mock(outbox), mock(messages), planRevisions)
   const create = { execute: vi.fn(async () => ({ id: crypto.randomUUID() })) }
   const requeue = { execute: vi.fn() }
@@ -172,6 +175,7 @@ function setup() {
     undefined,
     mock(requeue),
     roadmapDocuments,
+    new HumanDecisionService(humanDecisions, mock(tasks)),
   )
   const agent = { execute: vi.fn(async () => ({ output: { projectSlug: 'contexty', tasks: [plan, second] } })) }
   const mentions = new AgentMentionSubscriptionService()
@@ -219,6 +223,7 @@ function setup() {
     mentions,
     requeue,
     roadmapStore,
+    humanDecisions,
   }
 }
 beforeEach(() => {
@@ -449,6 +454,39 @@ it('unblocks a task stopped by a question with the owner answer, as a new execut
     'after-card',
   )
   expect(await atlas.handle('responde CTX-001: de novo', 'answer-2', 'owner')).toContain('não está parada')
+})
+
+it('puts the answered execution in the queue once the card reaches development, and hands the whole answer to the agents', async () => {
+  const { provision, atlas, outbox, registry, rows, executions } = setup()
+  await provision.execute(false)
+  await atlas.handle('Atlas planeje login Contexty', 'plan', 'owner')
+  await atlas.handle('aprovo CTX-001', 'approval', 'owner')
+  const [task] = [...rows.values()]
+  const queued = () => outbox.enqueue.mock.calls.map(([entry]) => entry).filter((entry) => entry.target === 'task-queue')
+  const sync = () =>
+    registry.find('trello')!(
+      OutboxMessageEntity.create({ target: 'trello', operation: 'card.sync', idempotencyKey: task.id, payload: { projectTaskId: task.id } }),
+    )
+  await sync()
+  const firstExecutionId = task.executionTaskIds[0]
+  await executions.record({ executionTaskId: firstExecutionId, stage: Stage.PLANNED })
+  await executions.record({
+    executionTaskId: firstExecutionId,
+    stage: Stage.BLOCKED,
+    resultSummary: 'Opção A: manter o texto. Opção B: registrar a decisão nova.',
+    blockingQuestionsCount: 1,
+  })
+  const longAnswer = 'Opção B. ' + 'Detalhe importante da decisão. '.repeat(120) + 'FIM-DA-RESPOSTA'
+  await atlas.handle('responde CTX-001: ' + longAnswer, 'answer', 'owner')
+  await sync()
+
+  const answeredExecutionId = task.executionTaskIds.at(-1)!
+  expect(answeredExecutionId).not.toBe(firstExecutionId)
+  expect(queued().map((entry) => entry.idempotencyKey)).toEqual(['task-queue:' + firstExecutionId, 'task-queue:' + answeredExecutionId])
+  const cardId = await executions.confirmCard(answeredExecutionId)
+  const context = await executions.context(answeredExecutionId, cardId)
+  expect(context?.request).toContain('Opção B: registrar a decisão nova.')
+  expect(context?.request).toContain('FIM-DA-RESPOSTA')
 })
 
 it('resumes the same execution of a blocked task when the owner asks, without creating another task', async () => {

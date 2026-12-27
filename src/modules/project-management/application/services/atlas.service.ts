@@ -35,7 +35,8 @@ import { ProjectTaskRepositoryPort } from '../../domain/ports/project-task.repos
 import { TaskActivityRepositoryPort } from '../../domain/ports/task-activity.repository.port.js'
 import { RoadmapDocumentPort } from '../../domain/ports/roadmap-document.port.js'
 import { ProjectManagementEnvironmentSchema } from '../../infrastructure/project-management-environment.schema.js'
-import { buildQueueWaitText, ProjectExecutionService } from './project-execution.service.js'
+import { buildQueueWaitText, ProjectExecutionService, type AnswerEventType } from './project-execution.service.js'
+import { HumanDecisionService, buildChooseDecisionReply, type HumanAnswerMessageType, type HumanAnswerTargetType } from './human-decision.service.js'
 import { findNextRoadmapPhase, parseRoadmapDocument } from './roadmap-document.parser.js'
 import { buildRoadmapFileName, normalizeRoadmapPhases, renderRoadmapDocument, type RoadmapDraftType } from './roadmap-document.renderer.js'
 import { MAX_ROADMAP_PHASE_TASKS, buildRoadmapPhasePlan, buildRoadmapRequest, buildRoadmapTasks, type RoadmapPhasePlanType } from './roadmap-plan.builder.js'
@@ -124,6 +125,7 @@ export class AtlasService implements OnModuleInit {
     private readonly gateway: McpGateway,
     private readonly roadmapDocuments?: RoadmapDocumentPort,
     @Optional() private readonly deploySelf?: DeploySelfUseCase,
+    private readonly humanDecisions?: HumanDecisionService,
   ) {}
   onModuleInit() {
     this.executions.onDemandCompleted((demandRoot, requesterId) => this.continueRoadmap(demandRoot, requesterId))
@@ -277,9 +279,9 @@ export class AtlasService implements OnModuleInit {
   }
 
   // A resposta do dono destrava a mesma tarefa: nunca vira demanda nova.
-  private async answer(code: string, answerText: string, requesterId: string): Promise<string> {
+  private async answer(code: string, answerText: string, requesterId: string, answerEvent: AnswerEventType): Promise<string> {
     const task = await this.findTaskByCode(code)
-    return typeof task === 'string' ? task : this.executions.answer(task, answerText, requesterId)
+    return typeof task === 'string' ? task : this.executions.answer(task, answerText, requesterId, answerEvent)
   }
 
   // Só a entrega concluída sobe; o script confere que a branch é do próprio NOUS (worktree do repositório que está rodando),
@@ -297,6 +299,19 @@ export class AtlasService implements OnModuleInit {
       code +
       ': testo e compilo a branch, faço o merge e reinicio. Se o restart falhar, volto para a versão anterior. O resultado vem junto do aviso de on-line.'
     )
+  }
+
+  // Resposta curta, citada ou com código a uma pergunta que parou uma tarefa. Devolve o comando de resposta ou uma pergunta de volta.
+  async resolveHumanAnswer(message: HumanAnswerMessageType): Promise<HumanAnswerTargetType | undefined> {
+    if (!this.enabled) return undefined
+    return this.humanDecisions?.resolveAnswerTarget(message)
+  }
+
+  // Resposta reconhecida pelo James sem código: só serve a única pergunta aberta; com mais de uma, pergunta qual.
+  async resolveUntargetedAnswer(text: string): Promise<HumanAnswerTargetType | undefined> {
+    const pendingDecisions = (this.enabled && (await this.humanDecisions?.findPending())) || []
+    if (pendingDecisions.length > 1) return { kind: 'ask', reply: buildChooseDecisionReply(pendingDecisions) }
+    return pendingDecisions[0] && { kind: 'answer', code: pendingDecisions[0].task.code, text }
   }
 
   private async findTaskByCode(code: string): Promise<ProjectTaskEntity | string> {
@@ -504,7 +519,7 @@ export class AtlasService implements OnModuleInit {
       return routed || explicit || directCode || historyCode || resumeCode || answered || deployCode || cancelCodes.length || pending
         ? 'Gestão de projetos disponível somente para o proprietário autorizado.'
         : undefined
-    if (answered) return this.answer(answered[1].toUpperCase(), answered[2].trim(), requesterId)
+    if (answered) return this.answer(answered[1].toUpperCase(), answered[2].trim(), requesterId, { messageId: ownerMessageId, sentAt: turn?.sentAt })
     if (deployCode) return this.deploy(deployCode)
     if (resumeCode && !directCode) return this.resume(resumeCode)
     if (cancelCodes.length) return this.cancelDemands(cancelCodes, requesterId)

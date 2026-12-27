@@ -1,6 +1,7 @@
 import { OutboxService, OutboxHandlerRegistry, OutboxHandlerOutcomeEnum } from '../../../../shared/outbox/index.js'
 import { TaskStatusEnum } from '../../domain/enums/task-status.enum.js'
 import { Injectable } from '@nestjs/common'
+import { TASK_RESUME_OPERATION } from './requeue-task.use-case.js'
 import { UnitOfWorkPort } from '../../../../shared/application/ports/unit-of-work.port.js'
 import { UseCasePort } from '../../../../shared/application/ports/use-case.port.js'
 import { TaskEntity } from '../../domain/entities/task.entity.js'
@@ -20,7 +21,9 @@ export class CreateTaskUseCase implements UseCasePort<CreateTaskDTO, TaskOutputD
   ) {
     registry?.register('task-queue', async (message) => {
       const task = await this.taskRepository.findOneById(String(message.payload.taskId))
-      if (task.status === TaskStatusEnum.QUEUED) await this.taskQueue.enqueue(task.id)
+      if (task.status !== TaskStatusEnum.QUEUED) return OutboxHandlerOutcomeEnum.DONE
+      if (message.operation === TASK_RESUME_OPERATION) await this.taskQueue.enqueueResume(task.id, { reopenReview: message.payload.reopenReview === true })
+      else await this.taskQueue.enqueue(task.id)
       return OutboxHandlerOutcomeEnum.DONE
     })
   }

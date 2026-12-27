@@ -1,5 +1,13 @@
 import { Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common'
-import { DisconnectReason, downloadMediaMessage, isLidUser, isPnUser, makeCacheableSignalKeyStore, makeWASocket, useMultiFileAuthState } from '@whiskeysockets/baileys'
+import {
+  DisconnectReason,
+  downloadMediaMessage,
+  isLidUser,
+  isPnUser,
+  makeCacheableSignalKeyStore,
+  makeWASocket,
+  useMultiFileAuthState,
+} from '@whiskeysockets/baileys'
 import type { BaileysEventMap, ConnectionState, WAMessage, WASocket } from '@whiskeysockets/baileys'
 import qrcodeTerminal from 'qrcode-terminal'
 import { ExceptionStatusEnum } from '../../../../shared/domain/enums/exception-status.enum.js'
@@ -188,12 +196,16 @@ export class WhatsAppBaileysMessengerAdapter extends WhatsAppMessengerPort imple
     const text = WhatsAppBaileysMessageMapper.extractText(waMessage)
     const whatsAppBaileysAudio = text ? undefined : WhatsAppBaileysMessageMapper.extractAudio(waMessage)
     if (!text && !whatsAppBaileysAudio) return undefined
+    const quotedText = WhatsAppBaileysMessageMapper.extractQuotedText(waMessage)
     return {
       messageId: waMessage.key.id as string,
       chatJid: waMessage.key.remoteJid as string,
       senderPhone,
       ...(text ? { text } : {}),
-      ...(whatsAppBaileysAudio ? { audio: { ...whatsAppBaileysAudio, download: () => this.downloadAudio(waMessage, whatsAppBaileysAudio.declaredBytes) } } : {}),
+      ...(whatsAppBaileysAudio
+        ? { audio: { ...whatsAppBaileysAudio, download: () => this.downloadAudio(waMessage, whatsAppBaileysAudio.declaredBytes) } }
+        : {}),
+      ...(quotedText ? { quotedText } : {}),
       sentAt: WhatsAppBaileysMessageMapper.extractSentAt(waMessage),
     }
   }

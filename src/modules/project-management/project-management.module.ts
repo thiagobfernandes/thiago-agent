@@ -26,6 +26,10 @@ import { ProjectTaskRepositoryPort } from './domain/ports/project-task.repositor
 import { PlanRevisionRepositoryPort } from './domain/ports/plan-revision.repository.port.js'
 import { PlanRevisionOrmEntity } from './infrastructure/persistence/plan-revision.orm-entity.js'
 import { PlanRevisionTypeormRepository } from './infrastructure/persistence/plan-revision.typeorm.repository.js'
+import { HumanDecisionService } from './application/services/human-decision.service.js'
+import { HumanDecisionRepositoryPort } from './domain/ports/human-decision.repository.port.js'
+import { HumanDecisionOrmEntity } from './infrastructure/persistence/human-decision.orm-entity.js'
+import { HumanDecisionTypeormRepository } from './infrastructure/persistence/human-decision.typeorm.repository.js'
 import { RoadmapDocumentPort } from './domain/ports/roadmap-document.port.js'
 import { RoadmapDocumentFsAdapter } from './infrastructure/roadmap/roadmap-document.fs.adapter.js'
 import { TaskActivityRepositoryPort } from './domain/ports/task-activity.repository.port.js'
@@ -53,6 +57,7 @@ import { TrelloBoardAdapter } from './infrastructure/trello/trello-board.adapter
       ProjectTaskOrmEntity,
       TaskActivityOrmEntity,
       PlanRevisionOrmEntity,
+      HumanDecisionOrmEntity,
     ]),
     OutboxModule,
   ],
@@ -65,6 +70,7 @@ import { TrelloBoardAdapter } from './infrastructure/trello/trello-board.adapter
     { provide: ProjectCatalogPort, useClass: LocalProjectCatalog },
     AtlasService,
     ProjectExecutionService,
+    HumanDecisionService,
     ProjectTaskTrackerService,
     TrelloEventService,
     TbfernandesTaskOutboxHandler,
@@ -77,9 +83,18 @@ import { TrelloBoardAdapter } from './infrastructure/trello/trello-board.adapter
     { provide: ProjectRepositoryPort, useExisting: ProjectTypeormRepository },
     { provide: ProjectTaskRepositoryPort, useExisting: ProjectTaskTypeormRepository },
     { provide: PlanRevisionRepositoryPort, useClass: PlanRevisionTypeormRepository },
+    { provide: HumanDecisionRepositoryPort, useClass: HumanDecisionTypeormRepository },
     { provide: TaskActivityRepositoryPort, useExisting: TaskActivityTypeormRepository },
     { provide: RoadmapDocumentPort, useClass: RoadmapDocumentFsAdapter },
   ],
-  exports: [AtlasService, ProjectExecutionService, ProjectBoardPort, ProjectRepositoryPort, ProjectTaskRepositoryPort, TaskActivityRepositoryPort],
+  exports: [
+    AtlasService,
+    HumanDecisionService,
+    ProjectExecutionService,
+    ProjectBoardPort,
+    ProjectRepositoryPort,
+    ProjectTaskRepositoryPort,
+    TaskActivityRepositoryPort,
+  ],
 })
 export class ProjectManagementModule {}

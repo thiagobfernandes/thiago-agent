@@ -8,4 +8,5 @@ export type HandleConversationMessageDTO = {
   eventId?: string
   sentAt?: Date
   ownerMessageId?: string
+  quotedText?: string
 }

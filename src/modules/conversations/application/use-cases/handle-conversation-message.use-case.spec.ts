@@ -106,6 +106,7 @@ describe('HandleConversationMessageUseCase', () => {
       demandStatus: vi.fn(async () => {
         throw new Error('banco fora do ar')
       }),
+      resolveHumanAnswer: vi.fn(async () => undefined),
       conversationScope: vi.fn(async () => ({ ambiguous: false, isVisible: () => true })),
     }
     const projectMemory = { buildContext: vi.fn(async () => 'Resumo da conversa: a ORB-001 está pendente.'), recordFact: vi.fn() }
@@ -272,6 +273,7 @@ describe('HandleConversationMessageUseCase', () => {
       projectNames: vi.fn(async () => ['orbita: Orbita (ORB)']),
       recentPlan: vi.fn(async () => undefined),
       demandStatus: vi.fn(async () => undefined),
+      resolveHumanAnswer: vi.fn(async () => undefined),
       conversationScope: vi.fn(async () => ({
         project: { slug: 'orbita', name: 'Orbita', professional: true },
         ambiguous: false,
@@ -327,6 +329,7 @@ describe('HandleConversationMessageUseCase', () => {
       projectNames: vi.fn(async () => ['Orbita (ORB)']),
       recentPlan: vi.fn(async () => undefined),
       demandStatus: vi.fn(async () => undefined),
+      resolveHumanAnswer: vi.fn(async () => undefined),
       conversationScope: vi.fn(async () => buildPersonalScope()),
     }
     const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas, {
@@ -368,6 +371,7 @@ describe('HandleConversationMessageUseCase', () => {
       projectNames: vi.fn(async () => []),
       recentPlan: vi.fn(async () => undefined),
       demandStatus: vi.fn(async () => undefined),
+      resolveHumanAnswer: vi.fn(async () => undefined),
       conversationScope: vi.fn(async () => buildPersonalScope()),
     }
     const { handleConversationMessageUseCase } = buildUseCaseWithAtlas(atlas, {
@@ -388,6 +392,7 @@ describe('HandleConversationMessageUseCase', () => {
       projectNames: vi.fn(async () => []),
       recentPlan: vi.fn(async () => undefined),
       demandStatus: vi.fn(async () => undefined),
+      resolveHumanAnswer: vi.fn(async () => undefined),
       conversationScope: vi.fn(async () => buildPersonalScope((text) => /health/i.test(text))),
     }
     const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas)
@@ -407,6 +412,7 @@ describe('HandleConversationMessageUseCase', () => {
       projectNames: vi.fn(async () => []),
       recentPlan: vi.fn(async () => undefined),
       demandStatus: vi.fn(async () => undefined),
+      resolveHumanAnswer: vi.fn(async () => undefined),
       conversationScope: vi.fn(async () => ({ project: { slug: 'orbita', name: 'Orbita', professional: true }, ambiguous: false, isVisible: () => true })),
     }
     const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas)
@@ -429,6 +435,7 @@ describe('HandleConversationMessageUseCase', () => {
       projectNames: vi.fn(async () => []),
       recentPlan: vi.fn(async () => undefined),
       demandStatus: vi.fn(async () => undefined),
+      resolveHumanAnswer: vi.fn(async () => undefined),
       conversationScope: vi.fn(async () => ({ project: { slug: 'orbita', name: 'Orbita', professional: true }, ambiguous: false, isVisible: () => true })),
     }
     const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas(atlas)
@@ -467,6 +474,7 @@ describe('HandleConversationMessageUseCase', () => {
         projectNames: vi.fn(async () => ['orbita: Orbita (ORB)']),
         recentPlan: vi.fn(async () => undefined),
         demandStatus: vi.fn(async () => undefined),
+        resolveHumanAnswer: vi.fn(async () => undefined),
         conversationScope: vi.fn(async () => buildPersonalScope()),
       }
       const conversationEntity = buildConversation(pendingPlan)

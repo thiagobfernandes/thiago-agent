@@ -5,6 +5,7 @@ import { OperationalPolicy2026122000004 } from './persistence/migrations/2026122
 import { TaskFailures2026122100000 } from './persistence/migrations/2026122100000-TaskFailures.js'
 import { PlanRevisions2026122200000 } from './persistence/migrations/2026122200000-PlanRevisions.js'
 import { DemandMessageActivities2026122200001 } from './persistence/migrations/2026122200001-DemandMessageActivities.js'
+import { HumanDecisions2026122700000 } from './persistence/migrations/2026122700000-HumanDecisions.js'
 import { PlanRevisionOrmEntity } from './persistence/plan-revision.orm-entity.js'
 import { TrackProjectWorkflow2026122000003 } from './persistence/migrations/2026122000003-TrackProjectWorkflow.js'
 import { AddProjectTaskDue2026122000002 } from './persistence/migrations/2026122000002-AddProjectTaskDue.js'
@@ -108,6 +109,7 @@ async function main() {
       TaskFailures2026122100000,
       PlanRevisions2026122200000,
       DemandMessageActivities2026122200001,
+      HumanDecisions2026122700000,
     ],
   })
   try {
