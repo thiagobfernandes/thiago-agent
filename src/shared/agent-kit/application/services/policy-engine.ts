@@ -15,6 +15,10 @@ const VALIDATION_WRITE_TOOLS = VALIDATION_WRITE_DIRS.flatMap((dir): AgentToolRul
 
 export function applyPolicy<T>(definition: AgentDefinitionType<T>, scope: CorrelationContextType, taskId?: string, fullAccess = false): AgentDefinitionType<T> {
   const { role, allowedTools } = definition
+  if (role === Role.ARGOS) {
+    if (scope.projectId) throw new Error('Argos não roda dentro de tarefa de projeto')
+    return { ...definition, allowedTools: [], customTools: [], mcpServers: [], skills: [], unrestricted: false }
+  }
   if (definition.unrestricted && role === Role.CONVERSATIONAL) return { ...definition, allowedTools: [...FULL_ACCESS_TOOLS] }
   const writes =
     role === Role.DOCUMENTATION || allowedTools.some((tool) => /^(Write|Edit)(\(|$)/.test(tool) || (role === Role.DEVELOPER && tool.startsWith('Bash')))

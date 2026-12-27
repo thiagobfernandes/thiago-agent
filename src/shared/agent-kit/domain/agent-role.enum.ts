@@ -9,4 +9,6 @@ export enum AgentRoleEnum {
   STUDY_GUIDE = 'study_guide',
   MASTERS_ADVISOR = 'masters_advisor',
   PROJECT_MANAGER = 'project_manager',
+  // Revisor independente: sem ferramentas, sem projeto e sem poder de decisão.
+  ARGOS = 'argos',
 }

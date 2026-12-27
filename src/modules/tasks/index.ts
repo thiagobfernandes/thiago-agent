@@ -5,7 +5,7 @@ export { FindManyTasksUseCase } from './application/use-cases/find-many-tasks.us
 export { StartTaskUseCase } from './application/use-cases/start-task.use-case.js'
 export { CompleteTaskUseCase } from './application/use-cases/complete-task.use-case.js'
 export { FailTaskUseCase } from './application/use-cases/fail-task.use-case.js'
-export { RequeueTaskUseCase } from './application/use-cases/requeue-task.use-case.js'
+export { RequeueTaskUseCase, TASK_RECOVER_OPERATION } from './application/use-cases/requeue-task.use-case.js'
 export { TaskOutputDTO } from './application/dtos/task-output.dto.js'
 export type { CreateTaskDTO } from './application/dtos/create-task.dto.js'
 export type { CompleteTaskDTO } from './application/dtos/complete-task.dto.js'

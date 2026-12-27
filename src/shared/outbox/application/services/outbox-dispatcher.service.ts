@@ -49,9 +49,14 @@ export class OutboxDispatcherService {
 
   private registerFailure(outboxMessageEntity: OutboxMessageEntity, error: unknown): void {
     const errorMessage = redactSecretText(error instanceof Error ? error.message : UNKNOWN_ERROR)
-    const durable = ['trello:card.sync', 'trello:card.comment', 'task-queue:enqueue', 'task-queue:resume', 'tbfernandes:task.sync'].includes(
-      outboxMessageEntity.target + ':' + outboxMessageEntity.operation,
-    )
+    const durable = [
+      'trello:card.sync',
+      'trello:card.comment',
+      'task-queue:enqueue',
+      'task-queue:resume',
+      'task-queue:recover',
+      'tbfernandes:task.sync',
+    ].includes(outboxMessageEntity.target + ':' + outboxMessageEntity.operation)
     outboxMessageEntity.registerFailure(errorMessage, durable ? Number.MAX_SAFE_INTEGER : this.environment.OUTBOX_MAX_ATTEMPTS)
     this.logger.warn({
       event: LogEventEnum.OUTBOX_DELIVERY_FAILED,

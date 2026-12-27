@@ -127,6 +127,9 @@ export class AgentExecutionEntity extends BaseEntity<AgentExecutionPropsType> {
     this.validateRunning('fail-agent-execution')
     if (agentExecutionMetrics) {
       this.applyMetrics(agentExecutionMetrics)
+    } else {
+      // Sem métricas o consumo é desconhecido, não zero.
+      this.props.metadata = { ...this.props.metadata, costAvailable: false }
     }
     this.props.errorMessage = errorMessage.slice(0, MAX_ERROR_MESSAGE_LENGTH)
     this.finish(AgentExecutionStatusEnum.FAILED)

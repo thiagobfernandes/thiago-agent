@@ -27,6 +27,7 @@ const metrics = {
 function buildRepository(save: (agentExecutionEntity: AgentExecutionEntity) => Promise<AgentExecutionEntity>) {
   return {
     save: vi.fn(save),
+    recordSignal: vi.fn(async () => undefined),
     appendEvent: vi.fn(async (_agentExecutionEventEntity: AgentExecutionEventEntity) => undefined),
     findMany: vi.fn(),
     findOneById: vi.fn(),

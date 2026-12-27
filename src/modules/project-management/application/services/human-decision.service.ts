@@ -70,6 +70,12 @@ export class HumanDecisionService {
     )
   }
 
+  // Bloqueio anterior ao registro de perguntas, ou parada que não foi pergunta (falha, revisão esgotada).
+  async findBlockedWithoutDecision(): Promise<ProjectTaskEntity[]> {
+    const [blockedTasks] = await this.projectTaskRepository.findMany({ filter: { status: ProjectTaskStatusEnum.BLOCKED }, unPaginated: true })
+    return blockedTasks
+  }
+
   async claimAnswer(humanDecision: HumanDecisionType, response: string, answeredBy: string, responseMessageId?: string): Promise<boolean> {
     return this.humanDecisionRepository.claimAnswer(humanDecision.id, { response, answeredBy, responseMessageId })
   }

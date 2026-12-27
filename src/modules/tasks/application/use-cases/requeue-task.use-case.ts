@@ -8,6 +8,7 @@ import { TaskRepositoryPort } from '../../domain/ports/task.repository.port.js'
 import { TaskOutputDTO } from '../dtos/task-output.dto.js'
 
 export const TASK_RESUME_OPERATION = 'resume'
+export const TASK_RECOVER_OPERATION = 'recover'
 
 // A mesma execução volta para a fila: o diário de etapas devolve o que terminou e só o resto roda de novo.
 @Injectable()

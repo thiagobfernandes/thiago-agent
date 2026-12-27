@@ -6,6 +6,8 @@ import { TaskFailures2026122100000 } from './persistence/migrations/202612210000
 import { PlanRevisions2026122200000 } from './persistence/migrations/2026122200000-PlanRevisions.js'
 import { DemandMessageActivities2026122200001 } from './persistence/migrations/2026122200001-DemandMessageActivities.js'
 import { HumanDecisions2026122700000 } from './persistence/migrations/2026122700000-HumanDecisions.js'
+import { ExecutionSignals2026122700001 } from './persistence/migrations/2026122700001-ExecutionSignals.js'
+import { ArgosReviews2026122700002 } from './persistence/migrations/2026122700002-ArgosReviews.js'
 import { PlanRevisionOrmEntity } from './persistence/plan-revision.orm-entity.js'
 import { TrackProjectWorkflow2026122000003 } from './persistence/migrations/2026122000003-TrackProjectWorkflow.js'
 import { AddProjectTaskDue2026122000002 } from './persistence/migrations/2026122000002-AddProjectTaskDue.js'
@@ -110,6 +112,8 @@ async function main() {
       PlanRevisions2026122200000,
       DemandMessageActivities2026122200001,
       HumanDecisions2026122700000,
+      ExecutionSignals2026122700001,
+      ArgosReviews2026122700002,
     ],
   })
   try {

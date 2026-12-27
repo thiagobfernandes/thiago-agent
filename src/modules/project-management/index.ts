@@ -19,4 +19,5 @@ export type { ProjectHandoffStepType } from './application/dtos/record-project-e
 export { ProjectRepositoryPort } from './domain/ports/project.repository.port.js'
 export { ProjectManagementEnvironmentSchema } from './infrastructure/project-management-environment.schema.js'
 export type { HumanAnswerTargetType } from './application/services/human-decision.service.js'
-export { HumanDecisionService } from './application/services/human-decision.service.js'
+export { HumanDecisionService, buildQuestionPreview } from './application/services/human-decision.service.js'
+export { EXECUTION_SAMPLE_CTE } from './infrastructure/reports/demand-cost-report.sql.js'
