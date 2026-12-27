@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common'
 import { AgentKitModule } from '../../shared/agent-kit/agent-kit.module.js'
 import { KnowledgeModule } from '../knowledge/index.js'
 import { ProfileModule } from '../profile/index.js'
+import { ArgosAgent } from './argos/argos.agent.js'
 import { ConversationalAgent } from './conversational/conversational.agent.js'
 import { DebateOpinionAgent } from './debate/debate-opinion.agent.js'
 import { DebateSynthesisAgent } from './debate/debate-synthesis.agent.js'
@@ -32,6 +33,7 @@ const agents = [
   ProjectManagerAgent,
   DebateOpinionAgent,
   DebateSynthesisAgent,
+  ArgosAgent,
 ]
 
 @Module({

@@ -123,6 +123,8 @@ function buildTracker() {
     start: vi.fn(async (startProps) => AgentExecutionEntity.start(startProps)),
     recordSession: vi.fn(async () => undefined),
     recordToolRequest: vi.fn(async () => undefined),
+    recordProgress: vi.fn(),
+    runWithHeartbeat: vi.fn((_execution: unknown, run: () => Promise<unknown>) => run()),
     recordApiRetry: vi.fn(async () => undefined),
     complete: vi.fn(async () => undefined),
     fail: vi.fn(async () => undefined),

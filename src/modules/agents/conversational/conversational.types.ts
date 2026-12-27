@@ -1,3 +1,4 @@
+import type { AgentCustomToolType } from '../../../shared/agent-kit/domain/agent-tool.js'
 import { AgentOutputType } from '../../../shared/agent-kit/domain/agent-definition.type.js'
 import { ConversationActionEnum } from './conversation-action.enum.js'
 import { ConversationIntentEnum } from './conversation-intent.enum.js'
@@ -26,6 +27,8 @@ export type ConversationalInputType = {
   projectMemory?: string
   // Rodada do dono (conversa individual): acesso irrestrito à máquina e ferramentas do plano pessoal.
   ownerTurn?: boolean
+  // Consultas operacionais só de leitura (diagnóstico, consumo, pendências), já limitadas ao escopo da rodada.
+  diagnosticTools?: AgentCustomToolType[]
 }
 
 // O que o modelo devolve (anexo B). São sugestões: o resolvedor valida e decide a rota.

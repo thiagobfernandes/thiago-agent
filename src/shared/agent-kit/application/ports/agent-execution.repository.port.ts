@@ -5,4 +5,8 @@ import { AgentExecutionEntity } from '../../domain/agent-execution.entity.js'
 
 export abstract class AgentExecutionRepositoryPort extends RepositoryPort<AgentExecutionEntity, AgentExecutionFilterType> {
   abstract appendEvent(agentExecutionEventEntity: AgentExecutionEventEntity): Promise<void>
+  // Presença (processo vivo) e progresso (o agente produziu algo) são sinais separados.
+  abstract recordSignal(executionId: string, agentExecutionSignal: AgentExecutionSignalType): Promise<void>
 }
+
+export type AgentExecutionSignalType = { heartbeatAt: Date; progressAt?: Date }

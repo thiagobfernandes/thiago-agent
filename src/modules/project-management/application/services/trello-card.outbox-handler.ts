@@ -16,6 +16,12 @@ import { buildCardDescription, buildCardLabelKeys, buildCardName } from './proje
 import { TRELLO_CARD_COMMENT_OPERATION, TRELLO_CARD_SYNC_OPERATION } from './project-task-tracker.service.js'
 
 const CHECKLIST_NAME = 'Checklist'
+const EXECUTABLE_STATUSES: readonly ProjectTaskStatusEnum[] = [
+  ProjectTaskStatusEnum.TODO,
+  ProjectTaskStatusEnum.IN_DEVELOPMENT,
+  ProjectTaskStatusEnum.IN_REVIEW,
+  ProjectTaskStatusEnum.DOCUMENTATION,
+]
 
 type CardContextType = { projectEntity: ProjectEntity; projectTaskEntity: ProjectTaskEntity; trelloIntegration: TrelloProjectIntegrationType }
 
@@ -51,14 +57,15 @@ export class TrelloCardOutboxHandler implements OnModuleInit {
     return OutboxHandlerOutcomeEnum.DONE
   }
 
-  // A gravação do cartão pode ter funcionado mesmo se a entrega à fila falhou.
+  // A gravação do cartão pode ter funcionado mesmo se a entrega à fila falhou. Vale para qualquer etapa em execução: a resposta do
+  // dono cria a execução com a tarefa já em desenvolvimento. A chave por execução impede uma segunda entrada na fila.
   private async releaseReadyTask({ projectTaskEntity: task, trelloIntegration }: CardContextType): Promise<void> {
     const taskId = task.executionTaskIds.at(-1)
-    if (task.status !== ProjectTaskStatusEnum.TODO || !taskId) return
+    if (!EXECUTABLE_STATUSES.includes(task.status) || !taskId) return
     const saved = await this.projectTaskRepository.findOneById(task.id)
-    if (saved.status !== ProjectTaskStatusEnum.TODO || saved.executionTaskIds.at(-1) !== taskId) return
+    if (!EXECUTABLE_STATUSES.includes(saved.status) || saved.executionTaskIds.at(-1) !== taskId) return
     const ref = saved.externalReferences.trello
-    if (!ref?.cardId || ref.boardId !== trelloIntegration.boardId || !ref.listId || ref.listId !== trelloIntegration.listIds.todo)
+    if (!ref?.cardId || ref.boardId !== trelloIntegration.boardId || !ref.listId || ref.listId !== trelloIntegration.listIds[saved.status])
       throw new Error('Vínculo do cartão não confirmado')
     await this.outbox.enqueue({ target: 'task-queue', operation: 'enqueue', idempotencyKey: 'task-queue:' + taskId, payload: { taskId } })
   }

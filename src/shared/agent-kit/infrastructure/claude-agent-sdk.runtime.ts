@@ -103,12 +103,16 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
     input = { ...input, account }
     if (projectScope.policy?.confidential && definition.role === 'finalizer') throw Error('Entrega confidencial exige resumo local')
     const codexModel = (definition.economyModel && this.environment.AGENT_CODEX_ECONOMY_MODEL) || this.environment.AGENT_CODEX_MODEL
+    if (definition.role === AgentRoleEnum.ARGOS && definition.provider === AgentProviderEnum.CODEX)
+      return this.runAttempt(definition, input, { model: definition.model ?? codexModel, provider: AgentProviderEnum.CODEX, decision })
     if (input.sessionId?.startsWith('codex:'))
       return verify(await this.runAttempt(definition, input, { model: codexModel, provider: AgentProviderEnum.CODEX, decision }))
     try {
       return verify(await this.runAttempt(definition, input, { model: claudeModel, provider: AgentProviderEnum.ANTHROPIC, decision }))
     } catch (error) {
       if (!(error instanceof ClaudeQuotaExhausted)) throw error
+      // O revisor não troca de provedor sozinho: a escolha é do dono, na configuração.
+      if (definition.role === AgentRoleEnum.ARGOS) throw new AgentUsageLimitError(error.resetsAt)
       // Sem como cair no Codex (sessão do Claude retomada, conta de trabalho sem login do Codex), a tarefa pausa até o limite liberar.
       if (input.sessionId || (account === AgentAccountEnum.WORK && !this.environment.AGENT_WORK_CODEX_HOME)) throw new AgentUsageLimitError(error.resetsAt)
       return verify(
@@ -169,9 +173,11 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
       agentRole: definition.role,
     }
     return CorrelationContext.run(correlationContext, () =>
-      provider === AgentProviderEnum.CODEX
-        ? this.executeCodex(definition, input, agentExecutionEntity, model)
-        : this.executeTracked<Output>(definition, input, model ?? this.environment.ANTHROPIC_MODEL, agentExecutionEntity),
+      this.agentExecutionTracker.runWithHeartbeat(agentExecutionEntity, () =>
+        provider === AgentProviderEnum.CODEX
+          ? this.executeCodex(definition, input, agentExecutionEntity, model)
+          : this.executeTracked<Output>(definition, input, model ?? this.environment.ANTHROPIC_MODEL, agentExecutionEntity),
+      ),
     )
   }
 
@@ -207,7 +213,10 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
           CorrelationContext.assign({ sessionId: id })
           await this.agentExecutionTracker.recordSession(execution, id, model)
         },
-        onTool: (name) => this.agentExecutionTracker.recordToolRequest(execution, name),
+        onTool: async (name) => {
+          await this.agentExecutionTracker.recordProgress(execution)
+          await this.agentExecutionTracker.recordToolRequest(execution, name)
+        },
       })
       const durationMs = Date.now() - started
       await this.agentExecutionTracker.complete(execution, {
@@ -309,6 +318,8 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
       if (message.type === 'result') {
         return message
       }
+      // Nova tentativa da API é espera, não progresso.
+      if (!(message.type === 'system' && message.subtype === 'api_retry')) await this.agentExecutionTracker.recordProgress(agentExecutionEntity)
       await this.trackStreamMessage(message, agentExecutionEntity)
     }
     throw new DomainException(`run-agent-${definition.name}`, 'no result', 'agent finished without a result message', ExceptionStatusEnum.INTERNAL)
@@ -432,6 +443,7 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
       maxBudgetUsd: this.environment.AGENT_MAX_BUDGET_USD,
       cwd: this.findWorkingDirectory(definition, input),
       resume: input.sessionId,
+      ...(input.abortController ? { abortController: input.abortController } : {}),
       settingSources: [],
       env: this.buildAccountEnvironment(definition, input.account),
       outputFormat: definition.outputSchema ? { type: 'json_schema', schema: this.buildJsonSchema(definition.outputSchema) } : undefined,
@@ -460,7 +472,7 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
   // Vale também para tarefa de projeto aprovada (applyPolicy já conferiu projeto, cartão e aprovação). Ficam de fora os
   // especialistas presos a uma pasta (confinedTo) e o Atlas, que só planeja.
   private hasFullAccess<Output>(definition: AgentDefinitionType<Output>): boolean {
-    return this.environment.AGENT_FULL_ACCESS && !definition.confinedTo && definition.role !== 'project_manager'
+    return this.environment.AGENT_FULL_ACCESS && !definition.confinedTo && definition.role !== 'project_manager' && definition.role !== AgentRoleEnum.ARGOS
   }
 
   private buildProtectionHooks<Output>(definition: AgentDefinitionType<Output>): NonNullable<NonNullable<Options['hooks']>['PreToolUse']> {

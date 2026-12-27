@@ -36,6 +36,8 @@ export type ConversationRouteContextType = {
   hasLegacyProjectPlan: boolean
   // Frase fixa de aprovação ("pode seguir", "aprovo"), conferida no texto inteiro.
   explicitApproval: boolean
+  // Mensagem original: a resposta a uma tarefa parada segue inteira, sem o resumo do modelo.
+  text?: string
 }
 
 export const NOT_AUTHORIZED_REPLY = 'Ainda não autorizei a execução. Confira o plano e o código da demanda.'
@@ -74,9 +76,13 @@ function findApprovalConflict(decision: ConversationDecisionType, context: Conve
   return `Você citou ${decision.demandCode}, mas o plano em discussão é ${context.pendingProjectCode}. Nada foi aprovado. Se é a ${decision.demandCode} que você quer aprovar, manda “aprovo ${decision.demandCode}”.`
 }
 
+export function buildAnswerCommand(demandCode: string, answerText: string): string {
+  return 'responde ' + demandCode + ': ' + answerText
+}
+
 function buildControlCommand(decision: ConversationDecisionType, context: ConversationRouteContextType): string | undefined {
   if (!context.isOwner) return undefined
-  if (decision.intent === Intent.ANSWER && decision.demandCode && decision.note) return 'responde ' + decision.demandCode + ': ' + decision.note
+  if (decision.intent === Intent.ANSWER && decision.demandCode && decision.note) return buildAnswerCommand(decision.demandCode, context.text ?? decision.note)
   if (decision.intent === Intent.RESUME && decision.demandCode) return 'retoma ' + decision.demandCode
   if (decision.intent === Intent.DEPLOY && decision.demandCode) return 'sobe ' + decision.demandCode
   if (decision.intent === Intent.CANCEL && decision.demandCodes?.length) return 'cancela ' + decision.demandCodes.join(' ')

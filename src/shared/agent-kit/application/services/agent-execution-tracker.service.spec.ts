@@ -27,6 +27,7 @@ const metrics = {
 function buildRepository(save: (agentExecutionEntity: AgentExecutionEntity) => Promise<AgentExecutionEntity>) {
   return {
     save: vi.fn(save),
+    recordSignal: vi.fn(async () => undefined),
     appendEvent: vi.fn(async (_agentExecutionEventEntity: AgentExecutionEventEntity) => undefined),
     findMany: vi.fn(),
     findOneById: vi.fn(),
@@ -67,5 +68,42 @@ describe('AgentExecutionTrackerService', () => {
 
     expect(agentExecutionEntity.status).toBe(AgentExecutionStatusEnum.FAILED)
     expect(agentExecutionEntity.errorMessage).toBe('boom')
+  })
+
+  describe('signals', () => {
+    beforeEach(() => vi.useFakeTimers())
+    afterEach(() => vi.useRealTimers())
+
+    it('sends heartbeats while the agent runs, apart from progress, and stops when it ends', async () => {
+      const repository = buildRepository(async (entity) => entity)
+      const tracker = new AgentExecutionTrackerService(repository as unknown as AgentExecutionRepositoryPort)
+      const agentExecutionEntity = await tracker.start(startProps)
+      const run = tracker.runWithHeartbeat(agentExecutionEntity, () => new Promise((resolve) => setTimeout(resolve, 65_000)))
+      await vi.advanceTimersByTimeAsync(65_000)
+      await run
+      const signals = repository.recordSignal.mock.calls as unknown as [string, { progressAt?: Date }][]
+      expect(signals.map(([, signal]) => Boolean(signal.progressAt))).toEqual([true, false, false])
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(repository.recordSignal).toHaveBeenCalledTimes(3)
+    })
+
+    it('does not write progress for every message', async () => {
+      const repository = buildRepository(async (entity) => entity)
+      const tracker = new AgentExecutionTrackerService(repository as unknown as AgentExecutionRepositoryPort)
+      const agentExecutionEntity = await tracker.start(startProps)
+      await tracker.recordProgress(agentExecutionEntity)
+      await tracker.recordProgress(agentExecutionEntity)
+      expect(repository.recordSignal).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(15_001)
+      await tracker.recordProgress(agentExecutionEntity)
+      expect(repository.recordSignal).toHaveBeenCalledTimes(2)
+    })
+
+    it('does not stop the agent when the signal can not be saved', async () => {
+      const repository = { ...buildRepository(async (entity) => entity), recordSignal: vi.fn(async () => Promise.reject(new Error('db down'))) }
+      const tracker = new AgentExecutionTrackerService(repository as unknown as AgentExecutionRepositoryPort)
+      const agentExecutionEntity = await tracker.start(startProps)
+      expect(await tracker.runWithHeartbeat(agentExecutionEntity, async () => 'ok')).toBe('ok')
+    })
   })
 })

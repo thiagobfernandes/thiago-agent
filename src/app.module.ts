@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common'
 import { createObserveModule } from '@nestjs/observe'
 import { ConversationsModule } from './modules/conversations/index.js'
 import { OrchestrationModule } from './modules/orchestration/index.js'
+import { ExecutionHealthModule } from './modules/execution-health/index.js'
 import { ProjectManagementModule } from './modules/project-management/index.js'
 import { TasksModule } from './modules/tasks/index.js'
 import { WhatsAppModule } from './modules/whatsapp/index.js'
@@ -22,6 +23,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule()
     WhatsAppModule,
     OrchestrationModule,
     ProjectManagementModule,
+    ExecutionHealthModule,
   ],
 })
 export class AppModule {}

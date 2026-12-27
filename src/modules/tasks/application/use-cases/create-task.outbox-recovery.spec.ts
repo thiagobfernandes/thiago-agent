@@ -31,7 +31,7 @@ function buildDurableState() {
 
 function startProcess(state: ReturnType<typeof buildDurableState>, { crashAfterCommit = false } = {}) {
   const enqueuedTaskIds: string[] = []
-  const taskQueue = { enqueue: vi.fn(async (taskId: string) => void enqueuedTaskIds.push(taskId)), enqueueResume: vi.fn() }
+  const taskQueue = { enqueue: vi.fn(async (taskId: string) => void enqueuedTaskIds.push(taskId)), enqueueResume: vi.fn(), findJobState: vi.fn() }
   // Queda logo depois do commit: o disparo imediato (afterCommit) nunca roda.
   const unitOfWork = {
     run: async <T>(work: () => Promise<T>) => work(),

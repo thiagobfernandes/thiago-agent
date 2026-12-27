@@ -6,6 +6,8 @@ export type AgentExecutionInputType = {
   workspacePath?: string
   sessionId?: string
   account?: AgentAccountEnum
+  // Interrompe a chamada em andamento (só no runtime Claude).
+  abortController?: AbortController
 }
 
 export type AgentExecutionResultType<Output> = {
@@ -22,4 +24,5 @@ export type AgentRunContextType = {
   workspacePath?: string
   sessionId?: string
   account?: AgentAccountEnum
+  abortController?: AbortController
 }

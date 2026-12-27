@@ -20,6 +20,8 @@ export type RecordProjectExecutionStepDTO = {
   reviewIssuesCount?: number
   reviewRoundsExhausted?: boolean
   blockingQuestionsCount?: number
+  // Quem recebe a pergunta quando a execução para esperando uma decisão.
+  askedRequesterId?: string
   resultSummary?: string
   totalCostUsd?: number
   failureReason?: string

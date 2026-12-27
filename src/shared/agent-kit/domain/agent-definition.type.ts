@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { AgentMcpServerAccessType } from './agent-mcp-server.js'
 import { AgentPermissionModeEnum } from './agent-permission-mode.enum.js'
+import { AgentProviderEnum } from './agent-provider.enum.js'
 import { AgentRoleEnum } from './agent-role.enum.js'
 import { AgentCustomToolType, AgentToolRuleType } from './agent-tool.js'
 
@@ -25,6 +26,8 @@ export type AgentDefinitionType<Output = string> = {
   // nenhuma restrição na máquina (todas as ferramentas, sem hook de comando destrutivo nem de segredo). Não restringir.
   unrestricted?: boolean
   model?: string
+  // Provedor escolhido pela configuração. Só vale para o Argos; os outros agentes seguem o roteamento por conta.
+  provider?: AgentProviderEnum
 }
 
 export type AgentOutputType<Definition> = Definition extends AgentDefinitionType<infer Output> ? Output : never

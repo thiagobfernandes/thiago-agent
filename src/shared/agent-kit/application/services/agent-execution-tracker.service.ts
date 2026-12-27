@@ -7,6 +7,9 @@ import { AgentExecutionMetricsType } from '../../domain/agent-execution-metrics.
 import { AgentExecutionEntity, StartAgentExecutionPropsType } from '../../domain/agent-execution.entity.js'
 import { AgentExecutionRepositoryPort } from '../ports/agent-execution.repository.port.js'
 
+const HEARTBEAT_INTERVAL_MS = 30_000
+const PROGRESS_THROTTLE_MS = 15_000
+
 export type AgentApiRetryType = {
   attempt: number
   maxRetries: number
@@ -18,7 +21,29 @@ export type AgentApiRetryType = {
 export class AgentExecutionTrackerService {
   private readonly logger = new Logger(AgentExecutionTrackerService.name)
 
+  // Último progresso gravado por execução em andamento neste processo.
+  private readonly progressByExecution = new Map<string, number>()
+
   constructor(private readonly agentExecutionRepository: AgentExecutionRepositoryPort) {}
+
+  // Sinal de vida enquanto a execução roda. Diz só que o processo está vivo; progresso é registrado à parte.
+  async runWithHeartbeat<Result>(agentExecutionEntity: AgentExecutionEntity, run: () => Promise<Result>): Promise<Result> {
+    await this.recordSignal(agentExecutionEntity, new Date())
+    const heartbeatTimer = setInterval(() => void this.recordSignal(agentExecutionEntity), HEARTBEAT_INTERVAL_MS)
+    heartbeatTimer.unref()
+    try {
+      return await run()
+    } finally {
+      clearInterval(heartbeatTimer)
+      this.progressByExecution.delete(agentExecutionEntity.id)
+    }
+  }
+
+  async recordProgress(agentExecutionEntity: AgentExecutionEntity): Promise<void> {
+    const now = new Date()
+    if (now.getTime() - (this.progressByExecution.get(agentExecutionEntity.id) ?? 0) < PROGRESS_THROTTLE_MS) return
+    await this.recordSignal(agentExecutionEntity, now)
+  }
 
   async start(startAgentExecutionProps: StartAgentExecutionPropsType): Promise<AgentExecutionEntity> {
     const agentExecutionEntity = AgentExecutionEntity.start(startAgentExecutionProps)
@@ -59,6 +84,13 @@ export class AgentExecutionTrackerService {
     agentExecutionEntity.fail(errorMessage, agentExecutionMetrics)
     await this.saveWithEvent(agentExecutionEntity, AgentExecutionEventTypeEnum.FAILED, 'agent execution failed')
     this.logger.error({ ...this.buildLogFields(LogEventEnum.AGENT_EXECUTION_FAILED, agentExecutionEntity), error: errorMessage })
+  }
+
+  private async recordSignal(agentExecutionEntity: AgentExecutionEntity, progressAt?: Date): Promise<void> {
+    if (progressAt) this.progressByExecution.set(agentExecutionEntity.id, progressAt.getTime())
+    await this.persistSafely(agentExecutionEntity, () =>
+      this.agentExecutionRepository.recordSignal(agentExecutionEntity.id, { heartbeatAt: new Date(), progressAt }),
+    )
   }
 
   private async saveWithEvent(

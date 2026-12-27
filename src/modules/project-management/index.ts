@@ -18,3 +18,6 @@ export { ProjectExecutionStageEnum } from './domain/enums/project-execution-stag
 export type { ProjectHandoffStepType } from './application/dtos/record-project-execution-step.dto.js'
 export { ProjectRepositoryPort } from './domain/ports/project.repository.port.js'
 export { ProjectManagementEnvironmentSchema } from './infrastructure/project-management-environment.schema.js'
+export type { HumanAnswerTargetType } from './application/services/human-decision.service.js'
+export { HumanDecisionService, buildQuestionPreview } from './application/services/human-decision.service.js'
+export { EXECUTION_SAMPLE_CTE } from './infrastructure/reports/demand-cost-report.sql.js'

@@ -69,6 +69,13 @@ export class AgentExecutionOrmEntity {
   @Column({ type: 'numeric', name: 'estimated_cost_usd', precision: 12, scale: 6, default: 0, transformer: NumericColumnTransformer })
   estimatedCostUsd: number
 
+  // Fora do modelo de domínio de propósito: salvar a execução não apaga o último sinal, que é gravado à parte.
+  @Column({ type: 'timestamptz', name: 'last_heartbeat_at', nullable: true })
+  lastHeartbeatAt: Date | null
+
+  @Column({ type: 'timestamptz', name: 'last_progress_at', nullable: true })
+  lastProgressAt: Date | null
+
   @Column({ type: 'text', name: 'error_message', nullable: true })
   errorMessage: string | null
 

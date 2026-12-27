@@ -13,6 +13,8 @@ export type WhatsAppIncomingMessageType = {
   senderPhone?: string
   text?: string
   audio?: WhatsAppIncomingAudioType
+  // Texto da mensagem citada, quando o remetente responde a uma mensagem específica.
+  quotedText?: string
   // Horário de envio informado pelo WhatsApp (precisão de segundos).
   sentAt?: Date
 }

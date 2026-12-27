@@ -105,6 +105,14 @@ export enum LogEventEnum {
   SLACK_EVENT_REJECTED = 'slack.event.rejected',
   SLACK_EVENT_FAILED = 'slack.event.failed',
 
+  EXECUTION_WATCHDOG_FAILED = 'execution.watchdog.failed',
+  EXECUTION_RECOVERED = 'execution.recovered',
+  EXECUTION_ESCALATED = 'execution.escalated',
+  AGENT_EXECUTIONS_INTERRUPTED = 'agent.executions.interrupted',
+
+  ARGOS_REVIEW_RECORDED = 'argos.review.recorded',
+  ARGOS_REVIEW_FAILED = 'argos.review.failed',
+
   AFTER_COMMIT_FAILED = 'transaction.after_commit.failed',
   TELEMETRY_PERSISTENCE_FAILED = 'telemetry.persistence.failed',
 }

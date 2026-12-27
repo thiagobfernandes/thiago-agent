@@ -35,7 +35,8 @@ import { ProjectTaskRepositoryPort } from '../../domain/ports/project-task.repos
 import { TaskActivityRepositoryPort } from '../../domain/ports/task-activity.repository.port.js'
 import { RoadmapDocumentPort } from '../../domain/ports/roadmap-document.port.js'
 import { ProjectManagementEnvironmentSchema } from '../../infrastructure/project-management-environment.schema.js'
-import { buildQueueWaitText, ProjectExecutionService } from './project-execution.service.js'
+import { buildQueueWaitText, ProjectExecutionService, type AnswerEventType } from './project-execution.service.js'
+import { HumanDecisionService, buildChooseDecisionReply, type HumanAnswerMessageType, type HumanAnswerTargetType } from './human-decision.service.js'
 import { findNextRoadmapPhase, parseRoadmapDocument } from './roadmap-document.parser.js'
 import { buildRoadmapFileName, normalizeRoadmapPhases, renderRoadmapDocument, type RoadmapDraftType } from './roadmap-document.renderer.js'
 import { MAX_ROADMAP_PHASE_TASKS, buildRoadmapPhasePlan, buildRoadmapRequest, buildRoadmapTasks, type RoadmapPhasePlanType } from './roadmap-plan.builder.js'
@@ -83,7 +84,9 @@ const qualifiedApproval = /^(?:sim|ok|fechado|pode seguir)[,\s]+mas\b/i
 const cancelCommand =
   /^(?:cancel[ae]r?|descart[ae]r?|arquiv[ae]r?)\s+(?:as? |os? )?(?:demandas? |tarefas? )?((?:[A-Z][A-Z0-9]{1,5}-\d{3,}(?:\s*,\s*|\s+e\s+|\s+)?)+)[.!]*$/i
 const DEMAND_CODE = /\b[A-Z][A-Z0-9]{1,5}-\d{3,}\b/g
-const historyQuery = /\b(?:hist[oó]rico|conversas?|mensagens?)\b.*\b([a-z][a-z0-9]{1,5}-\d{3,})\b/i
+// Só pedido curto de ver o histórico: uma resposta longa que cita "mensagem" e um código não é consulta.
+const historyQuery =
+  /^(?:(?:me\s+)?(?:mostr\w+|mand\w+|envi\w+|ver?|vej\w+|abr\w+|quero ver|qual(?: é| foi)?|cad[êe])\s+)?(?:(?:o|a|as|os)\s+)?(?:hist[oó]rico|conversas?|mensagens?)\b[^\n]{0,40}\b([a-z][a-z0-9]{1,5}-\d{3,})\b/i
 const command = /^@?atlas(?:[,:\s]+|$)/i
 // "siga docs/roadmap.md": o caminho do .md vem depois do verbo; o resto da frase pode citar o projeto.
 // "monte um roadmap da X no NOUS [em docs/roadmaps/x.md]": o Atlas escreve o documento, não executa nada.
@@ -124,6 +127,7 @@ export class AtlasService implements OnModuleInit {
     private readonly gateway: McpGateway,
     private readonly roadmapDocuments?: RoadmapDocumentPort,
     @Optional() private readonly deploySelf?: DeploySelfUseCase,
+    private readonly humanDecisions?: HumanDecisionService,
   ) {}
   onModuleInit() {
     this.executions.onDemandCompleted((demandRoot, requesterId) => this.continueRoadmap(demandRoot, requesterId))
@@ -181,9 +185,12 @@ export class AtlasService implements OnModuleInit {
     const visible = (project: ProjectEntity) => (scope?.project ? project.slug === scope.project.slug : !scope || !TaskManager.sensitive(project))
     const projects = (await this.projects.findAllActive()).filter(visible)
     if (!projects.length) return undefined
-    const roots = (await Promise.all(projects.map((project) => this.tasks.findManyByProject(project.id)))).flat().filter((task) => task.isDemandRoot)
+    const mentionedCodes: string[] = text.toUpperCase().match(DEMAND_CODE) ?? []
+    const roots = (await Promise.all(projects.map((project) => this.tasks.findManyByProject(project.id))))
+      .flat()
+      .filter((task) => task.isDemandRoot || mentionedCodes.includes(task.code))
     const [focusRevision] = await this.tracker.findRecentPlanRevisions(requesterId)
-    const selected = selectRelevantDemands(roots, text.toUpperCase().match(DEMAND_CODE) ?? [], focusRevision?.demandId)
+    const selected = selectRelevantDemands(roots, mentionedCodes, focusRevision?.demandId)
     if (!selected.length) return 'Nenhuma demanda registrada nos projetos visíveis nesta conversa.'
     const lines = await Promise.all(
       selected.map((root) =>
@@ -277,9 +284,9 @@ export class AtlasService implements OnModuleInit {
   }
 
   // A resposta do dono destrava a mesma tarefa: nunca vira demanda nova.
-  private async answer(code: string, answerText: string, requesterId: string): Promise<string> {
+  private async answer(code: string, answerText: string, requesterId: string, answerEvent: AnswerEventType): Promise<string> {
     const task = await this.findTaskByCode(code)
-    return typeof task === 'string' ? task : this.executions.answer(task, answerText, requesterId)
+    return typeof task === 'string' ? task : this.executions.answer(task, answerText, requesterId, answerEvent)
   }
 
   // Só a entrega concluída sobe; o script confere que a branch é do próprio NOUS (worktree do repositório que está rodando),
@@ -297,6 +304,19 @@ export class AtlasService implements OnModuleInit {
       code +
       ': testo e compilo a branch, faço o merge e reinicio. Se o restart falhar, volto para a versão anterior. O resultado vem junto do aviso de on-line.'
     )
+  }
+
+  // Resposta curta, citada ou com código a uma pergunta que parou uma tarefa. Devolve o comando de resposta ou uma pergunta de volta.
+  async resolveHumanAnswer(message: HumanAnswerMessageType): Promise<HumanAnswerTargetType | undefined> {
+    if (!this.enabled) return undefined
+    return this.humanDecisions?.resolveAnswerTarget(message)
+  }
+
+  // Resposta reconhecida pelo James sem código: só serve a única pergunta aberta; com mais de uma, pergunta qual.
+  async resolveUntargetedAnswer(text: string): Promise<HumanAnswerTargetType | undefined> {
+    const pendingDecisions = (this.enabled && (await this.humanDecisions?.findPending())) || []
+    if (pendingDecisions.length > 1) return { kind: 'ask', reply: buildChooseDecisionReply(pendingDecisions) }
+    return pendingDecisions[0] && { kind: 'answer', code: pendingDecisions[0].task.code, text }
   }
 
   private async findTaskByCode(code: string): Promise<ProjectTaskEntity | string> {
@@ -504,7 +524,7 @@ export class AtlasService implements OnModuleInit {
       return routed || explicit || directCode || historyCode || resumeCode || answered || deployCode || cancelCodes.length || pending
         ? 'Gestão de projetos disponível somente para o proprietário autorizado.'
         : undefined
-    if (answered) return this.answer(answered[1].toUpperCase(), answered[2].trim(), requesterId)
+    if (answered) return this.answer(answered[1].toUpperCase(), answered[2].trim(), requesterId, { messageId: ownerMessageId, sentAt: turn?.sentAt })
     if (deployCode) return this.deploy(deployCode)
     if (resumeCode && !directCode) return this.resume(resumeCode)
     if (cancelCodes.length) return this.cancelDemands(cancelCodes, requesterId)
@@ -688,7 +708,8 @@ export class AtlasService implements OnModuleInit {
     if (ownCodes.length > 1) return undefined
     if (ownCodes.length === 1) {
       const [[root]] = await this.tasks.findMany({ filter: { projectId: project.id, code: ownCodes[0] } })
-      return root?.isDemandRoot && root.projectId === project.id ? { root, explicit: true } : undefined
+      if (!root || root.projectId !== project.id) return undefined
+      return root.isDemandRoot ? { root, explicit: true } : this.describeSubtask(root)
     }
     if (pending?.rootId && pending.projectId === project.id) {
       const root = await this.tasks.findOneById(pending.rootId).catch(() => undefined)
@@ -698,6 +719,19 @@ export class AtlasService implements OnModuleInit {
     if (planRevision?.projectId !== project.id) return undefined
     const root = await this.tasks.findOneById(planRevision.demandId).catch(() => undefined)
     return root && !root.isClosed ? { root, explicit: false } : undefined
+  }
+
+  // Código de uma tarefa que é parte de uma demanda: mostra o estado dela sem planejar nada novo nem mexer na demanda.
+  private async describeSubtask(task: ProjectTaskEntity): Promise<string> {
+    const demand = await this.tasks.findManyByDemand(task.demandId)
+    const root = demand.find((demandTask) => demandTask.isDemandRoot)
+    return redactSecretText(
+      [
+        describeTaskForOwner(task, demand),
+        ...(task.blockedReason ? ['Parada: ' + task.blockedReason] : []),
+        ...(root ? ['É parte da ' + root.code + '; para mudar o plano, fala pelo código dela.'] : []),
+      ].join('\n'),
+    )
   }
 
   private async handleDemandMessage(demandMessage: DemandMessageType): Promise<string> {
@@ -1050,11 +1084,12 @@ export class AtlasService implements OnModuleInit {
       project.name +
         ' · ' +
         days +
-        ' dia(s) · ' +
+        ' dia(s) · projeto inteiro: ' +
         usage.tokens +
         ' tokens · US$ ' +
         usage.cost.toFixed(4) +
         ' · ' +
+        (code ? 'só ' + code + ': ' : '') +
         recent.length +
         ' atividades · ' +
         recent.filter((a) => a.toStatus === Status.DONE).length +
@@ -1080,7 +1115,7 @@ const EXPECTED_ACTIONS: Record<Status, string> = {
   [Status.PLANNING]: 'terminar o plano',
   [Status.AWAITING_APPROVAL]: 'o dono aprovar com “aprovo CODE” ou pedir ajuste',
   [Status.TODO]: 'entrar na fila depois da confirmação do cartão',
-  [Status.IN_DEVELOPMENT]: 'nenhuma do dono; em execução',
+  [Status.IN_DEVELOPMENT]: 'nenhuma do dono; isto é o cartão, não prova que há agente rodando (“diagnóstico CODE” confere)',
   [Status.IN_REVIEW]: 'nenhuma do dono; em revisão',
   [Status.DOCUMENTATION]: 'nenhuma do dono; documentando',
   [Status.BLOCKED]: 'o dono decidir: “retoma CODE” ou “cancela CODE”',

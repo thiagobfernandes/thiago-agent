@@ -16,6 +16,13 @@ export class WhatsAppBaileysMessageMapper {
     return text?.trim() || undefined
   }
 
+  // Resposta citando uma mensagem: diz sem dúvida a qual pergunta o dono está respondendo. Vale também para áudio.
+  static extractQuotedText(waMessage: WAMessage): string | undefined {
+    const contextInfo = waMessage.message?.extendedTextMessage?.contextInfo ?? waMessage.message?.audioMessage?.contextInfo
+    const quotedMessage = contextInfo?.quotedMessage
+    return (quotedMessage?.conversation ?? quotedMessage?.extendedTextMessage?.text)?.trim() || undefined
+  }
+
   // Nota de voz e áudio encaminhado chegam como audioMessage; em conversa temporária, dentro de ephemeralMessage.
   // fileLength vem como number ou Long (protobuf).
   static extractAudio(waMessage: WAMessage): WhatsAppBaileysAudioType | undefined {

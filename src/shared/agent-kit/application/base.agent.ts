@@ -18,6 +18,7 @@ export abstract class BaseAgent<Input, Output = string> {
       workspacePath: context.workspacePath,
       sessionId: context.sessionId,
       account: context.account,
+      ...(context.abortController ? { abortController: context.abortController } : {}),
     })
   }
 
