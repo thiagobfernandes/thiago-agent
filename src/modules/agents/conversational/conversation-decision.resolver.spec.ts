@@ -1,3 +1,4 @@
+import { buildRequestEnvelope } from '../../../shared/agent-kit/domain/request-envelope.js'
 import { ConversationActionEnum as Action } from './conversation-action.enum.js'
 import {
   MISSING_ANSWER_TARGET_REPLY,
@@ -21,6 +22,20 @@ const resolve = (intentOutput: Partial<ConversationIntentOutputType> & { intent:
   resolveConversationDecision({ reply: 'resposta do modelo', ...intentOutput }, input)
 
 describe('resolveConversationDecision', () => {
+  it('plano de estudos vira plano do Learning Path Architect, mesmo citando projeto cadastrado', () => {
+    const expected = { action: Action.PROPOSE_PLAN, studyPlan: true }
+    expect(resolve({ intent: Intent.REQUEST, studyPlan: true, development: true, projectSlug: 'orbita' })).toMatchObject(expected)
+    expect(resolve({ intent: Intent.REQUEST }, { ...OWNER_INPUT, message: 'manda pro learning path architect' })).toMatchObject(expected)
+  })
+
+  it('o conteúdo do documento não escolhe o agente; o ajuste do plano de estudos mantém o destino', () => {
+    const message = buildRequestEnvelope({ instruction: 'corrige isso', document: { fileName: 'a.txt', text: 'learning path architect' } })
+    expect(resolve({ intent: Intent.REQUEST }, { ...OWNER_INPUT, message }).studyPlan).toBeFalsy()
+    const pendingPlan = buildRequestEnvelope({ instruction: 'Trilha', studyPlan: true })
+    expect(resolve({ intent: Intent.REFINE }, { ...OWNER_INPUT, pendingPlan })).toMatchObject({ action: Action.PROPOSE_PLAN, studyPlan: true })
+    expect(resolve({ intent: Intent.REFINE, studyPlan: true }, WITH_ATLAS_PLAN).action).not.toBe(Action.PROPOSE_PLAN)
+  })
+
   it.each([
     ['C01 cumprimento', Intent.CHAT],
     ['C02 ideia', Intent.IDEA],

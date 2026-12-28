@@ -3,6 +3,10 @@ import type { WAMessage, WAMessageKey } from '@whiskeysockets/baileys'
 
 export type WhatsAppBaileysAudioType = { mimetype?: string; declaredBytes?: number }
 
+export type WhatsAppBaileysDocumentType = { fileName: string; caption?: string; declaredBytes?: number }
+
+const UNNAMED_DOCUMENT = 'documento'
+
 export class WhatsAppBaileysMessageMapper {
   // Só conversas individuais: grupos, status e canais não viram task.
   static isProcessableMessage(waMessage: WAMessage): boolean {
@@ -30,6 +34,19 @@ export class WhatsAppBaileysMessageMapper {
     if (!audioMessage) return undefined
     const declaredBytes = Number(audioMessage.fileLength ?? 0)
     return { mimetype: audioMessage.mimetype ?? undefined, declaredBytes: declaredBytes > 0 ? declaredBytes : undefined }
+  }
+
+  // Com legenda, o documento vem dentro de documentWithCaptionMessage; em conversa temporária, dentro de ephemeralMessage.
+  static extractDocument(waMessage: WAMessage): WhatsAppBaileysDocumentType | undefined {
+    const message = waMessage.message?.ephemeralMessage?.message ?? waMessage.message
+    const documentMessage = message?.documentMessage ?? message?.documentWithCaptionMessage?.message?.documentMessage
+    if (!documentMessage) return undefined
+    const declaredBytes = Number(documentMessage.fileLength ?? 0)
+    return {
+      fileName: documentMessage.fileName?.trim() || documentMessage.title?.trim() || UNNAMED_DOCUMENT,
+      caption: documentMessage.caption?.trim() || undefined,
+      declaredBytes: declaredBytes > 0 ? declaredBytes : undefined,
+    }
   }
 
   // messageTimestamp vem em segundos, como number ou Long (protobuf).

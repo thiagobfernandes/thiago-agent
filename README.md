@@ -97,6 +97,12 @@ Depois de mudar o `restart.sh`, rode `setup` de novo para atualizar a cópia. O 
 
 A cada subida do processo (não a cada reconexão) o James avisa no WhatsApp que está on-line (`WHATSAPP_STARTUP_NOTIFY_PHONE`).
 
+### Documentos recebidos
+
+PDF, DOCX, TXT e MD de quem passa pela allowlist viram texto na própria máquina, com `pdftotext` (poppler) e `unzip`, que precisam estar instalados. Limites: 10 MB e 100 mil caracteres. Acima disso, ou em PDF só de imagem, arquivo corrompido ou tipo não aceito, o remetente recebe o motivo e o James não é chamado. O tempo de download usa `WHATSAPP_AUDIO_DOWNLOAD_TIMEOUT_MS`.
+
+Plano de estudos: mande o arquivo com a legenda "passa pro Learning Path Architect" (ou mande o arquivo e peça na mensagem seguinte). O James propõe o que será criado e espera o "pode seguir". Depois da aprovação, o Learning Path Architect recebe o documento inteiro e registra metas, marcos, estudos, materiais e tarefas no tbfernandes. Rotina vira tarefas com data, porque o tbfernandes não tem tarefa recorrente. Documento que cita projeto protegido é recusado, e demanda de projeto com arquivo anexo ainda não vai ao Atlas.
+
 ### Áudios recebidos
 
 Áudio de quem passa pela allowlist (nota de voz ou áudio encaminhado, inclusive em conversa temporária) é transcrito na própria máquina, com ffmpeg e whisper.cpp. O áudio não vai para nenhum serviço externo. O texto segue como se tivesse sido digitado e o James responde ao que foi falado. Mensagens de texto não mudam.

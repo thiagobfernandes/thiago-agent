@@ -1,5 +1,6 @@
 import { redactSecretText } from '../../../../shared/application/secret-text.redactor.js'
 import { classifyRequest, policies } from '../../../../shared/agent-kit/domain/operation-policy.js'
+import { buildRequestEnvelope, parseRequestEnvelope, type ReceivedDocumentType } from '../../../../shared/agent-kit/domain/request-envelope.js'
 import { isInvalidStructuredOutput } from '../../../../shared/agent-kit/domain/agent-output.error.js'
 import { AtlasService, type AtlasTurn, type ConversationScopeType, type HumanAnswerTargetType } from '../../../project-management/index.js'
 import { Injectable, Logger } from '@nestjs/common'
@@ -59,6 +60,15 @@ const RESTRICTED_CONTEXT_REPLY =
   'Contexto restrito. Para consultar o andamento, informe o projeto e peça o status. Para trabalho técnico, descreva a tarefa no projeto.'
 
 const ONE_PROTECTED_PROJECT_REPLY = 'Essa mensagem fala de mais de um projeto de trabalho. Me manda um assunto por vez, um projeto em cada mensagem.'
+
+const PROTECTED_DOCUMENT_REPLY =
+  'Esse documento cita um projeto protegido, então não vou passar ele adiante: esse caminho usa a conta pessoal. Se for só estudo, me manda uma versão sem citar o projeto.'
+const PROJECT_DOCUMENT_REPLY =
+  'Li o documento, mas ainda não consigo passar arquivo pro Atlas numa demanda de projeto. Me escreve o pedido em texto. Se for plano de estudos, diz que é pro Learning Path Architect.'
+
+// Quantas mensagens do solicitante para trás ainda valem como "o documento que eu mandei".
+const RECENT_DOCUMENT_MESSAGES = 6
+const DOCUMENT_MENTION = /\b(?:documento|arquivo|anexo|pdf|docx|plano|cronograma|roadmap|trilha|estudos?|learning path)\b/i
 
 const DIAGNOSTIC_UNAVAILABLE_REPLY = 'Não consegui ler o estado da operação agora, então não vou chutar. Tenta de novo daqui a pouco.'
 
@@ -128,6 +138,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
   ): Promise<ConversationReplyDTO> {
     const { requesterId } = handleConversationMessageDTO
     const text = redactSecretText(handleConversationMessageDTO.text)
+    const document = redactDocument(handleConversationMessageDTO.document)
     const { ownerMessageId } = handleConversationMessageDTO
     // Retomada: o pedido já está no histórico e não entra duas vezes nem como mensagem anterior.
     const conversationMessages = (await this.conversationHistory.findRecentMessages(conversationEntity.id)).filter(
@@ -141,10 +152,12 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
       pendingProjectId: conversationEntity.pendingProject?.projectId,
       previousContextProject: findLastReplyContextProject(conversationMessages),
     }
-    const scope = ownerMessageId ? await this.atlas?.conversationScope(text, focus) : undefined
+    // Documento não herda o foco: só conta como projeto protegido se ele mesmo ou a legenda citar um.
+    const scope = ownerMessageId ? await this.atlas?.conversationScope(document ? text + '\n' + document.text : text, document ? {} : focus) : undefined
     const contextProject = scope?.project?.slug
     const replyContext: ReplyContextType = { contextProject, inboundEventKey }
-    const currentRequestMessageId = requestMessageId ?? (await this.recordRequest(conversationEntity, text, replyContext))
+    const currentRequestMessageId =
+      requestMessageId ?? (await this.recordRequest(conversationEntity, buildRequestEnvelope({ instruction: text, document }), replyContext))
     // Memória só do dono e do escopo da rodada; a conta pessoal nunca recebe o que veio de contexto de trabalho.
     const memoryScope = ownerMessageId ? buildMemoryScope(requesterId, scope?.project) : undefined
     const directiveScope: DirectiveScopeType | undefined = ownerMessageId
@@ -152,7 +165,8 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
       : undefined
     const memoryControlScope = memoryScope && directiveScope ? { memoryScope, directiveScope, requestMessageId: currentRequestMessageId } : undefined
     const pending = conversationEntity.pendingProject
-    const approvalRequestOpen = isApprovalRequestOpen(recentMessages, conversationEntity.pendingPlan)
+    const pendingEnvelope = conversationEntity.pendingPlan ? parseRequestEnvelope(conversationEntity.pendingPlan) : undefined
+    const approvalRequestOpen = isApprovalRequestOpen(recentMessages, pendingEnvelope?.instruction)
     let change: AtlasTurn['pending'] | null | undefined
     const turn: AtlasTurn = {
       pending,
@@ -182,6 +196,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
           managedReplyContext,
         )
       })
+    if (document && scope?.project) return replyManaged(PROTECTED_DOCUMENT_REPLY)
     // Conversa sobre a memória fica fora do contexto dos agentes depois (histórico do James e resumos).
     const replyMemoryTurn = async (reply: string) => {
       const { conversationReplyDTO, replyMessageId } = await this.unitOfWork.run(async () => ({
@@ -195,7 +210,8 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     const forgetCode = memoryControlScope ? extractForgetCode(text) : undefined
     if (forgetCode && memoryControlScope && this.memoryControl) return replyMemoryTurn(await this.memoryControl.forget(forgetCode, memoryControlScope))
     // Antes do James, só comandos completos e objetivos (código, aprovação, cancelamento, "Atlas …"); texto livre é com ele.
-    const legacyPlan = !pending && ownerMessageId ? conversationEntity.pendingPlan : undefined
+    // Plano de estudos nunca é trabalho de projeto, mesmo falando em criar tarefas, API ou backend.
+    const legacyPlan = !pending && ownerMessageId && !pendingEnvelope?.studyPlan ? pendingEnvelope?.instruction : undefined
     const routeContext: ConversationRouteContextType = {
       isOwner: Boolean(ownerMessageId),
       pendingProjectCode: pending?.code,
@@ -227,12 +243,18 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     const restricted = await this.atlas?.privateContext()
     // Quem não é o dono não fala de projeto profissional. Para o dono, o James decide sempre a ação, mas só com o contexto do
     // escopo da rodada (conta de trabalho para projeto profissional) e nunca com o de outro projeto protegido.
-    if (!ownerMessageId && (restricted?.(text) || (conversationEntity.pendingPlan && restricted?.(conversationEntity.pendingPlan))))
+    if (
+      !ownerMessageId &&
+      (restricted?.(text) || (document && restricted?.(document.text)) || (conversationEntity.pendingPlan && restricted?.(conversationEntity.pendingPlan)))
+    )
       return replyManaged(RESTRICTED_CONTEXT_REPLY)
     if (scope?.ambiguous) return replyManaged(ONE_PROTECTED_PROJECT_REPLY)
     const safeHistory = scope ? filterVisibleHistory(recentMessages, scope) : this.buildSafeHistory(recentMessages, restricted, ownerMessageId)
     const pendingPlan =
       conversationEntity.pendingPlan && (!scope || scope.isVisible(conversationEntity.pendingPlan)) ? conversationEntity.pendingPlan : undefined
+    // O documento pode vir numa mensagem e o pedido na seguinte. O do plano em discussão já vai junto do plano.
+    const isDocumentVisible = (content: string) => (scope ? scope.isVisible(content) : !restricted?.(content))
+    const activeDocument = document ?? (pendingPlan && pendingEnvelope?.document ? undefined : findRecentDocument(recentMessages, text, isDocumentVisible))
     const projects = ownerMessageId ? await this.atlas?.projectNames(scope) : undefined
     // Sem plano pendente, o último plano exibido continua consultável (resumir o que foi aprovado, C15).
     const recentPlan = ownerMessageId && !pendingPlan ? await this.atlas?.recentPlan(requesterId, scope) : undefined
@@ -257,7 +279,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
           ownerTurn,
         }),
       )
-    const interpretedDecision = await decide(text, Boolean(ownerMessageId))
+    const interpretedDecision = await decide(buildRequestEnvelope({ instruction: text, document: activeDocument }), Boolean(ownerMessageId))
     // Sem marca de projeto: a próxima rodada não herda o foco de uma conta que acabou de falhar.
     if (!interpretedDecision) return replyManaged(buildWorkAccountUnavailableReply(scope?.project?.name), { ...replyContext, contextProject: undefined })
     if (interpretedDecision.memoryRequest)
@@ -271,10 +293,12 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
         ? await this.atlas?.resolveUntargetedAnswer(text)
         : undefined
     if (untargetedAnswer) return replyManaged(await this.followHumanAnswer(untargetedAnswer, routeInput))
-    const routedReply = await this.followRoute(routeConversation(initialDecision, routeContext), routeInput)
+    const route = routeConversation(initialDecision, routeContext)
+    if (document && PROJECT_ROUTES.includes(route.kind)) return replyManaged(PROJECT_DOCUMENT_REPLY)
+    const routedReply = await this.followRoute(route, routeInput)
     if (routedReply) return replyManaged(routedReply)
 
-    const consultedDecision = await this.consultSpecialistWhenNeeded(initialDecision, text, scope)
+    const consultedDecision = await this.consultSpecialistWhenNeeded(initialDecision, text, scope, activeDocument)
     // A rodada pedida pelo revisor não é do dono: roda só de leitura e dela só o texto é aproveitado.
     const conversationDecision =
       ownerMessageId && this.replyReview
@@ -289,7 +313,9 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
             askAgain: (reviewNote) => decide(text + '\n\n' + reviewNote, false),
           })
         : consultedDecision
-    const taskId = await this.unitOfWork.run(() => this.applyDecision(conversationEntity, conversationDecision, replyContext))
+    // Ajuste do plano mantém o documento que já estava nele.
+    const planDocument = activeDocument ?? (initialDecision.intent === ConversationIntentEnum.REFINE ? pendingEnvelope?.document : undefined)
+    const taskId = await this.unitOfWork.run(() => this.applyDecision(conversationEntity, conversationDecision, replyContext, planDocument))
     return this.buildReply(conversationEntity, conversationDecision, replyContext, taskId)
   }
 
@@ -522,6 +548,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     conversationDecision: ConversationDecisionType,
     text: string,
     scope?: ConversationScopeType,
+    document?: ReceivedDocumentType,
   ): Promise<ConversationDecisionType> {
     const { action, specialist, question } = conversationDecision
     if (action !== ConversationActionEnum.CONSULT) return conversationDecision
@@ -530,7 +557,9 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     if (conversationDecision.consultMode === ConsultModeEnum.DEBATE && isExplicitDebateRequest(text))
       return { ...conversationDecision, action: ConversationActionEnum.REPLY, reply: await this.debateWhenEnabled(question?.trim() || text, scope) }
     if (!specialist) return { ...conversationDecision, action: ConversationActionEnum.REPLY }
-    const agentExecutionResult = await this.findSpecialistAgent(specialist).execute({ question: question?.trim() || text })
+    const agentExecutionResult = await this.findSpecialistAgent(specialist).execute({
+      question: buildRequestEnvelope({ instruction: question?.trim() || text, document }),
+    })
     return { ...conversationDecision, reply: agentExecutionResult.output }
   }
 
@@ -550,19 +579,25 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     conversationEntity: ConversationEntity,
     conversationDecision: ConversationDecisionType,
     replyContext: ReplyContextType,
+    document?: ReceivedDocumentType,
   ): Promise<string | undefined> {
-    const taskId = await this.applyAction(conversationEntity, conversationDecision)
+    const taskId = await this.applyAction(conversationEntity, conversationDecision, document)
     await this.conversationHistory.saveConversation(conversationEntity)
     await this.appendAssistantMessage({ conversationId: conversationEntity.id, text: conversationDecision.reply, taskId }, replyContext)
     return taskId
   }
 
-  private async applyAction(conversationEntity: ConversationEntity, conversationDecision: ConversationDecisionType): Promise<string | undefined> {
+  private async applyAction(
+    conversationEntity: ConversationEntity,
+    conversationDecision: ConversationDecisionType,
+    document?: ReceivedDocumentType,
+  ): Promise<string | undefined> {
     if (conversationDecision.action === ConversationActionEnum.EXECUTE) {
       return this.startApprovedPlan(conversationEntity)
     }
     if (conversationDecision.action === ConversationActionEnum.PROPOSE_PLAN) {
-      conversationEntity.proposePlan(conversationDecision.reply)
+      const { reply, studyPlan } = conversationDecision
+      conversationEntity.proposePlan(buildRequestEnvelope({ instruction: reply, studyPlan, document }))
     }
     if (conversationDecision.action === ConversationActionEnum.DISCARD_PLAN) {
       conversationEntity.closePlanning()
@@ -581,6 +616,8 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     return taskOutputDTO.id
   }
 }
+
+const PROJECT_ROUTES: readonly ConversationRouteKindEnum[] = [ConversationRouteKindEnum.ATLAS_PROJECT, ConversationRouteKindEnum.ATLAS_PROPOSAL]
 
 type RouteInputType = { text: string; ownerMessageId?: string; requesterId: string; turn: AtlasTurn; legacyPlan?: string }
 
@@ -612,6 +649,22 @@ type InboundTurnType = { inboundEventKey?: InboundEventKeyType; requestMessageId
 
 function buildInboundEventKey({ channel, requesterId, eventId }: HandleConversationMessageDTO): InboundEventKeyType | undefined {
   return eventId ? { channel, requesterId, eventId } : undefined
+}
+
+function redactDocument(document: ReceivedDocumentType | undefined): ReceivedDocumentType | undefined {
+  return document && { fileName: redactSecretText(document.fileName), text: redactSecretText(document.text) }
+}
+
+// Vale o documento da mensagem anterior do solicitante, ou um pouco mais antigo se a mensagem fala dele.
+function findRecentDocument(
+  recentMessages: ConversationMessageEntity[],
+  text: string,
+  isVisible: (content: string) => boolean,
+): ReceivedDocumentType | undefined {
+  const requesterMessages = recentMessages.filter((conversationMessageEntity) => conversationMessageEntity.isFromRequester())
+  const candidates = requesterMessages.slice(DOCUMENT_MENTION.test(text) ? -RECENT_DOCUMENT_MESSAGES : -1)
+  const document = candidates.findLast((conversationMessageEntity) => conversationMessageEntity.document)?.document
+  return document && isVisible(document.text) ? document : undefined
 }
 
 function filterVisibleHistory(recentMessages: ConversationMessageEntity[], scope: ConversationScopeType): ConversationMessageEntity[] {

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { BaseEntity } from '../../../../shared/domain/entities/base.entity.js'
+import { parseRequestEnvelope, type ReceivedDocumentType } from '../../../../shared/agent-kit/domain/request-envelope.js'
 import { ConversationMessageRoleEnum } from '../enums/conversation-message-role.enum.js'
 
 export type ConversationMessagePropsType = {
@@ -36,8 +37,15 @@ export class ConversationMessageEntity extends BaseEntity<ConversationMessagePro
     return this.props.role
   }
 
+  // O documento fica guardado inteiro na mensagem, mas histórico, resumo e memória leem só a citação dele.
   get text(): string {
-    return this.props.text
+    if (!this.isFromRequester()) return this.props.text
+    const { instruction, document } = parseRequestEnvelope(this.props.text)
+    return document ? `${instruction}\n[documento recebido: ${document.fileName}]` : this.props.text
+  }
+
+  get document(): ReceivedDocumentType | undefined {
+    return this.isFromRequester() ? parseRequestEnvelope(this.props.text).document : undefined
   }
 
   get taskId(): string | undefined {

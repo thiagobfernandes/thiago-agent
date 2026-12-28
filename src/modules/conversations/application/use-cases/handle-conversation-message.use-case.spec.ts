@@ -1,3 +1,4 @@
+import { buildRequestEnvelope, parseRequestEnvelope } from '../../../../shared/agent-kit/domain/request-envelope.js'
 import { UnitOfWorkPort } from '../../../../shared/application/ports/unit-of-work.port.js'
 import type { AgentRuntimePort } from '../../../../shared/agent-kit/application/ports/agent-runtime.port.js'
 import { INVALID_STRUCTURED_OUTPUT } from '../../../../shared/agent-kit/domain/agent-output.error.js'
@@ -538,5 +539,70 @@ describe('HandleConversationMessageUseCase', () => {
       expect(createTaskUseCase.execute).not.toHaveBeenCalled()
       expect(conversationEntity.pendingPlan).toBe('1. Mandar o resumo')
     })
+  })
+})
+
+describe('HandleConversationMessageUseCase with a document', () => {
+  const document = { fileName: 'plano.pdf', text: 'Semana 1: criar API e fazer deploy' }
+  const studyPlanDecision: ConversationDecisionType = {
+    intent: ConversationIntentEnum.REQUEST,
+    action: ConversationActionEnum.PROPOSE_PLAN,
+    reply: 'Crio 1 meta e 4 tarefas de backend. Posso seguir?',
+    studyPlan: true,
+  }
+
+  it('should show the document to James, keep it whole in the approved task and only cite it in the history', async () => {
+    const conversationEntity = buildConversation()
+    const { handleConversationMessageUseCase, conversationalAgent, createTaskUseCase, savedMessages } = buildUseCase(studyPlanDecision, conversationEntity)
+
+    const proposal = await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'passa pro Learning Path Architect', document })
+
+    expect(proposal.reply).toBe(studyPlanDecision.reply)
+    expect(conversationalAgent.execute).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining(document.text) }))
+    expect(savedMessages[0].text).toBe('passa pro Learning Path Architect\n[documento recebido: plano.pdf]')
+    expect(savedMessages[0].document).toEqual(document)
+
+    conversationalAgent.execute.mockResolvedValueOnce({
+      output: { action: ConversationActionEnum.EXECUTE, reply: 'ok' },
+      executionId: 'e2',
+      sessionId: 's1',
+      costUsd: 0,
+      turns: 1,
+      durationMs: 1,
+    })
+    await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'pode seguir' })
+
+    const [[task]] = createTaskUseCase.execute.mock.calls as unknown as [[{ request: string }]]
+    expect(parseRequestEnvelope(task.request)).toEqual({ instruction: studyPlanDecision.reply, studyPlan: true, document })
+  })
+
+  it('should use the document of the previous message when the request comes right after it', async () => {
+    const conversationEntity = buildConversation()
+    const { handleConversationMessageUseCase, conversationHistory } = buildUseCase(studyPlanDecision, conversationEntity)
+    conversationHistory.findRecentMessages.mockResolvedValue([
+      ConversationMessageEntity.create({
+        conversationId: conversationEntity.id,
+        role: ConversationMessageRoleEnum.REQUESTER,
+        text: buildRequestEnvelope({ instruction: 'olha', document }),
+      }),
+    ])
+
+    await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'cria isso tudo' })
+
+    expect(parseRequestEnvelope(conversationEntity.pendingPlan!).document).toEqual(document)
+  })
+
+  it('should refuse a document that mentions a protected project before calling any model', async () => {
+    const { handleConversationMessageUseCase, conversationalAgent } = buildUseCaseWithAtlas({
+      conversationScope: vi.fn(async (text: string) => ({
+        ...buildPersonalScope(),
+        project: text.includes('deploy') ? { slug: 'orbita', name: 'Orbita', professional: true } : undefined,
+      })),
+    })
+
+    const reply = await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'lê isso', ownerMessageId: 'm1', document })
+
+    expect(reply.reply).toContain('projeto protegido')
+    expect(conversationalAgent.execute).not.toHaveBeenCalled()
   })
 })
