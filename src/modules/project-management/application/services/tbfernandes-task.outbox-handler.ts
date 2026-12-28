@@ -9,7 +9,7 @@ import { ProjectTaskStatusEnum } from '../../domain/enums/project-task-status.en
 import { ProjectRepositoryPort } from '../../domain/ports/project.repository.port.js'
 import { ProjectTaskRepositoryPort } from '../../domain/ports/project-task.repository.port.js'
 import { StrategicTrackerPort } from '../../domain/ports/strategic-tracker.port.js'
-import { StrategicTaskStatusEnum } from '../../domain/types/strategic-task.type.js'
+import { StrategicTaskStatusEnum, type StrategicTaskContentType, type StrategicTaskType } from '../../domain/types/strategic-task.type.js'
 import { buildCardName } from './project-card.builder.js'
 
 const STRATEGIC_STATUS: Record<ProjectTaskStatusEnum, StrategicTaskStatusEnum> = {
@@ -32,7 +32,16 @@ const STRATEGIC_PRIORITY: Record<ProjectPriorityEnum, 'low' | 'normal' | 'high' 
   [ProjectPriorityEnum.LOW]: 'low',
 }
 
-// Só a tarefa principal de cada demanda vai para o tbfernandes: lá fica o progresso estratégico, não o detalhe técnico.
+const PLANNING_STATUSES: readonly ProjectTaskStatusEnum[] = [
+  ProjectTaskStatusEnum.BACKLOG,
+  ProjectTaskStatusEnum.PLANNING,
+  ProjectTaskStatusEnum.AWAITING_APPROVAL,
+]
+const TITLE_LIMIT = 200
+const TAG_LIMIT = 40
+const DATE_LENGTH = 10
+
+// Espelha as mesmas tarefas do Trello, uma a uma. Falha aqui não segura o cartão: a outbox tenta de novo até os dois ficarem iguais.
 @Injectable()
 export class TbfernandesTaskOutboxHandler implements OnModuleInit {
   constructor(
@@ -49,40 +58,45 @@ export class TbfernandesTaskOutboxHandler implements OnModuleInit {
   private async handle(outboxMessageEntity: OutboxMessageEntity): Promise<OutboxHandlerOutcomeEnum> {
     if (!this.strategicTracker.isEnabled()) return OutboxHandlerOutcomeEnum.SKIPPED
     const projectTaskEntity = await this.projectTaskRepository.findOneById(String(outboxMessageEntity.payload.projectTaskId))
-    if (
-      !projectTaskEntity.isDemandRoot ||
-      [ProjectTaskStatusEnum.BACKLOG, ProjectTaskStatusEnum.PLANNING, ProjectTaskStatusEnum.AWAITING_APPROVAL].includes(projectTaskEntity.status)
-    )
-      return OutboxHandlerOutcomeEnum.SKIPPED
+    if (PLANNING_STATUSES.includes(projectTaskEntity.status)) return OutboxHandlerOutcomeEnum.SKIPPED
     const projectEntity = await this.projectRepository.findOneById(projectTaskEntity.projectId)
-    if (!projectEntity.isActive || !projectEntity.integrations.tbfernandes?.projectId) return OutboxHandlerOutcomeEnum.SKIPPED
-    const demand = await this.projectTaskRepository.findManyByDemand(projectTaskEntity.id)
-    if (demand.some((t) => t.projectId !== projectEntity.id)) throw new Error('Projeto divergente')
-    const status = demand.some((t) => t.status === ProjectTaskStatusEnum.BLOCKED)
-      ? ProjectTaskStatusEnum.BLOCKED
-      : projectTaskEntity.status === ProjectTaskStatusEnum.DONE && demand.some((t) => !t.isClosed)
-        ? ProjectTaskStatusEnum.IN_DEVELOPMENT
-        : projectTaskEntity.status
-    await this.syncTask(projectEntity, ProjectTaskEntity.restore({ ...projectTaskEntity.toProps(), status }))
+    if (!projectEntity.isActive) return OutboxHandlerOutcomeEnum.SKIPPED
+    await this.syncTask(projectEntity, projectTaskEntity)
     return OutboxHandlerOutcomeEnum.DONE
   }
 
   private async syncTask(projectEntity: ProjectEntity, projectTaskEntity: ProjectTaskEntity): Promise<void> {
-    const linked = projectTaskEntity.externalReferences.tbfernandes?.taskId
-    const tasks = await this.strategicTracker.listTasks(String(projectEntity.integrations.tbfernandes?.projectId))
-    const matches = tasks.filter((item) => (linked ? item.id === linked : item.title.startsWith(`[${projectTaskEntity.code}]`)))
-    if (matches.length > 1) throw new Error('Código estratégico ambíguo')
-    const current = matches[0]
+    const current = await this.findExistingTask(projectEntity, projectTaskEntity)
     if (!current) {
-      if (linked) throw new Error('Tarefa estratégica fora do projeto associado')
-      await this.createTask(projectEntity, projectTaskEntity)
+      // Cancelada antes de existir lá: não cria só para cancelar, como no Trello.
+      if (projectTaskEntity.status !== ProjectTaskStatusEnum.CANCELED) await this.createTask(projectEntity, projectTaskEntity)
       return
     }
-    if (!linked) {
-      if (current.title !== buildCardName(projectTaskEntity).slice(0, 200)) throw new Error('Conflito de código estratégico')
-      await this.projectTaskRepository.saveExternalReferences(projectTaskEntity.id, { tbfernandes: { taskId: current.id } })
+    await this.strategicTracker.updateTask(current.id, buildTaskContent(projectTaskEntity))
+    await this.syncStatus(current, STRATEGIC_STATUS[projectTaskEntity.status])
+  }
+
+  // Se a criação funcionou mas a gravação do vínculo falhou, a retentativa acha a tarefa pelo código em vez de duplicar.
+  private async findExistingTask(projectEntity: ProjectEntity, projectTaskEntity: ProjectTaskEntity): Promise<StrategicTaskType | undefined> {
+    const reference = projectTaskEntity.externalReferences.tbfernandes
+    const projectId = reference ? reference.projectId : projectEntity.integrations.tbfernandes?.projectId
+    const strategicTasks = await this.strategicTracker.listTasks(projectId)
+    if (reference) {
+      const linkedTask = strategicTasks.find((strategicTask) => strategicTask.id === reference.taskId)
+      if (!linkedTask) throw new Error('Tarefa estratégica fora do projeto associado')
+      return linkedTask
     }
-    const desired = STRATEGIC_STATUS[projectTaskEntity.status]
+    const matches = strategicTasks.filter((strategicTask) => strategicTask.title.startsWith(`[${projectTaskEntity.code}]`))
+    if (matches.length > 1) throw new Error('Código estratégico ambíguo')
+    const [match] = matches
+    if (!match) return undefined
+    if (match.title !== buildTaskTitle(projectTaskEntity)) throw new Error('Conflito de código estratégico')
+    await this.projectTaskRepository.saveExternalReferences(projectTaskEntity.id, { tbfernandes: { taskId: match.id, projectId } })
+    return match
+  }
+
+  // O tbfernandes recusa concluir direto do bloqueio.
+  private async syncStatus(current: StrategicTaskType, desired: StrategicTaskStatusEnum): Promise<void> {
     if (current.status === desired) return
     if (current.status === StrategicTaskStatusEnum.BLOCKED && desired === StrategicTaskStatusEnum.DONE)
       await this.strategicTracker.changeTaskStatus(current.id, StrategicTaskStatusEnum.IN_PROGRESS)
@@ -90,24 +104,37 @@ export class TbfernandesTaskOutboxHandler implements OnModuleInit {
   }
 
   private async createTask(projectEntity: ProjectEntity, projectTaskEntity: ProjectTaskEntity): Promise<void> {
-    const tbfernandesIntegration = projectEntity.integrations.tbfernandes
+    const integration = projectEntity.integrations.tbfernandes
     const strategicTask = await this.strategicTracker.createTask({
-      projectId: String(tbfernandesIntegration?.projectId),
-      goalId: tbfernandesIntegration?.goalId,
-      title: buildCardName(projectTaskEntity).slice(0, 200),
-      description: projectTaskEntity.operation?.sensitive
-        ? 'Escopo restrito ao NOUS.'
-        : redactSecretText([projectTaskEntity.objective, projectTaskEntity.description].filter(Boolean).join('\n\n')).slice(0, 5_000),
-      doneCriteria: projectTaskEntity.operation?.sensitive
-        ? undefined
-        : redactSecretText(projectTaskEntity.acceptanceCriteria.join('; ')).slice(0, 1_000) || undefined,
+      ...buildTaskContent(projectTaskEntity),
+      projectId: integration?.projectId,
+      goalId: integration?.goalId,
       status: STRATEGIC_STATUS[projectTaskEntity.status],
-      priority: STRATEGIC_PRIORITY[projectTaskEntity.priority],
-      checklistItems: projectTaskEntity.checklist.map((checklistItem) => ({
-        title: redactSecretText(checklistItem.text).slice(0, 200),
-        done: checklistItem.done,
-      })),
+      tag: projectEntity.slug.slice(0, TAG_LIMIT),
     })
-    await this.projectTaskRepository.saveExternalReferences(projectTaskEntity.id, { tbfernandes: { taskId: strategicTask.id } })
+    await this.projectTaskRepository.saveExternalReferences(projectTaskEntity.id, {
+      tbfernandes: { taskId: strategicTask.id, projectId: integration?.projectId },
+    })
+  }
+}
+
+function buildTaskTitle(projectTaskEntity: ProjectTaskEntity): string {
+  return buildCardName(projectTaskEntity).slice(0, TITLE_LIMIT)
+}
+
+function buildTaskContent(projectTaskEntity: ProjectTaskEntity): StrategicTaskContentType {
+  const sensitive = projectTaskEntity.operation?.sensitive
+  return {
+    title: buildTaskTitle(projectTaskEntity),
+    description: sensitive
+      ? 'Escopo restrito ao NOUS.'
+      : redactSecretText([projectTaskEntity.objective, projectTaskEntity.description].filter(Boolean).join('\n\n')).slice(0, 5_000),
+    doneCriteria: sensitive ? undefined : redactSecretText(projectTaskEntity.acceptanceCriteria.join('; ')).slice(0, 1_000) || undefined,
+    priority: STRATEGIC_PRIORITY[projectTaskEntity.priority],
+    dueDate: projectTaskEntity.dueAt?.slice(0, DATE_LENGTH),
+    checklistItems: projectTaskEntity.checklist.map((checklistItem) => ({
+      title: redactSecretText(checklistItem.text).slice(0, TITLE_LIMIT),
+      done: checklistItem.done,
+    })),
   }
 }

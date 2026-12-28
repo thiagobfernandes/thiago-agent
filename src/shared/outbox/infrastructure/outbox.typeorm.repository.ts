@@ -44,6 +44,8 @@ export class OutboxTypeormRepository extends OutboxRepositoryPort {
         .createQueryBuilder('msg')
         .where('msg.status = :status AND msg.next_attempt_at <= :now', { status: OutboxStatusEnum.PENDING, now })
         .orderBy('msg.created_at', 'ASC')
+        // Mesmo instante: a ordem alfabética do destino põe o tbfernandes antes do trello.
+        .addOrderBy('msg.target', 'ASC')
         .addOrderBy('msg.id', 'ASC')
         .take(limit)
         .setLock('pessimistic_write')
