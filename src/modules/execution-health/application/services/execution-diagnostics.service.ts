@@ -21,6 +21,7 @@ import {
   sumCosts,
   UNAVAILABLE,
 } from '../builders/diagnosis-text.builder.js'
+import { buildTaskDetails } from '../builders/task-details.builder.js'
 import { classifyExecution } from '../builders/execution-condition.classifier.js'
 
 const TIMELINE_LIMIT = 12
@@ -58,6 +59,12 @@ export class ExecutionDiagnosticsService {
     ])
     const pendingQuestion = findOwnerRequest(executionStatus, pendingDecision?.question)
     return redactSecretText(buildTaskDiagnosis({ ...executionStatus, timeline, costs, tools, pendingQuestion, now }))
+  }
+
+  // Versão completa do que o dono recebeu resumido. Sem etapa registrada, o completo é o plano.
+  async describeTaskDetails(code: string): Promise<string> {
+    const taskDetails = await this.executionHealthRepository.findTaskDetails(code)
+    return taskDetails ? redactSecretText(buildTaskDetails(taskDetails)) : `Não achei a tarefa ${code}.`
   }
 
   async findCondition(code: string, now = new Date()): Promise<Condition | undefined> {

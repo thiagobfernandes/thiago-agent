@@ -434,6 +434,7 @@ export class ProjectExecutionService {
     if (budget && (await this.tasks.sumCostSince(project.id, new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)))) >= budget)
       throw new Error('Orçamento mensal esgotado')
     return {
+      projectTaskId: task.id,
       taskCode: task.code,
       taskTitle: task.title,
       trelloCardId: confirmedCardId,

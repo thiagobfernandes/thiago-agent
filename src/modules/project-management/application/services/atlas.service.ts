@@ -50,6 +50,7 @@ import { trelloTools } from './trello-tools.js'
 import { describeTaskStatus } from './task-status-label.builder.js'
 import { describeCardSync } from './card-sync-status.builder.js'
 import { classifyDemandMessage, findWithdrawnRepositories, isNewObjective } from './demand-message.classifier.js'
+import { buildAwaitingPlanReminder, buildShortPlanMessage } from './plan-message.builder.js'
 import { findEffectiveRepositories, findPlanContractViolations, type PlanContractType } from './plan-contract.validator.js'
 import { DemandMessageIntentEnum as Intent } from '../../domain/enums/demand-message-intent.enum.js'
 import { ExecutionRestrictionRegistry } from '../../../../shared/agent-kit/application/execution-restriction.registry.js'
@@ -894,11 +895,11 @@ export class AtlasService implements OnModuleInit {
       if (ownerDeliveryKey) return 'Já existe uma demanda correspondente. O proprietário pode consultar o andamento.'
       if (found.status === Status.AWAITING_APPROVAL) {
         turn?.change({ request, projectId: project.id, code: found.code, rootId: found.id })
-        return [
-          'Esse pedido já tem plano esperando sua aprovação:',
-          ...items.filter((t) => t.demandId === found.id).map((t) => describeTaskForOwner(t, items)),
+        return buildAwaitingPlanReminder(
+          found,
+          items.filter((task) => task.demandId === found.id),
           buildApprovalHint(found.code, Boolean(turn) && !found.operation?.specific),
-        ].join('\n\n')
+        )
       }
       return 'Esse pedido já está registrado como ' + found.code + '. Pergunta o andamento que eu te conto.'
     }
@@ -1025,7 +1026,12 @@ export class AtlasService implements OnModuleInit {
         return result
       }
       turn?.change({ request, projectId: project.id, code: demand[0].code, rootId: demand[0].id })
-      const reply = redactSecretText(
+      const approvalHint = buildApprovalHint(demand[0].code, Boolean(turn) && !record.specific)
+      const contextLines = [
+        ...(roadmapPhasePlan ? [buildRoadmapPhaseLine(roadmapPhasePlan)] : []),
+        ...(card ? ['Vem do cartão ' + card.id + ' do Trello.'] : []),
+      ]
+      const planText = redactSecretText(
         [
           'Plano pro ' + project.name + ' · revisão ' + revisionNumber + ':',
           ...(roadmapPhasePlan ? [buildRoadmapPhaseLine(roadmapPhasePlan)] : []),
@@ -1034,10 +1040,13 @@ export class AtlasService implements OnModuleInit {
           ...(card ? ['Vem do cartão ' + card.id + ' do Trello.'] : []),
           ...demand.map((t) => describeTaskForOwner(t, demand)),
           ...(planContract.risks?.length ? ['Riscos: ' + planContract.risks.join('; ')] : []),
-          buildApprovalHint(demand[0].code, Boolean(turn) && !record.specific),
+          approvalHint,
         ].join('\n\n'),
       )
-      await this.tracker.recordPlanRevision({ ...revisionBase, reason: buildRevisionReason(card, replaces), planText: reply })
+      const reply = redactSecretText(
+        buildShortPlanMessage({ projectName: project.name, revision: revisionNumber, demand, planContract, repositories, contextLines, approvalHint }),
+      )
+      await this.tracker.recordPlanRevision({ ...revisionBase, reason: buildRevisionReason(card, replaces), planText })
       if (ownerDeliveryKey) {
         await this.outbox.enqueue({ target: 'owner', operation: 'message', idempotencyKey: ownerDeliveryKey, payload: { text: reply } })
         return (

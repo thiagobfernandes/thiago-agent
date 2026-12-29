@@ -122,7 +122,7 @@ describe('ConversationalAgent', () => {
     const knowledge = ConversationalDefinition.knowledge ?? []
 
     expect(new Set(knowledge).size).toBe(knowledge.length)
-    expect(knowledge).toEqual(['global/security', 'global/grounding', 'global/communication', 'global/behavior', 'conversational/personality'])
+    expect(knowledge).toEqual(['global/security', 'global/grounding', 'global/hermes', 'global/communication', 'global/behavior', 'conversational/personality'])
   })
 
   it('should route a request for a registered project to the Atlas as a plan', async () => {

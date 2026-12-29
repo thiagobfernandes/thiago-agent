@@ -17,7 +17,7 @@ export const MastersAdvisorDefinition = defineAgent({
   confinedTo: 'library/masters',
   permissionMode: AgentPermissionModeEnum.DONT_ASK,
   maxTurns: 25,
-  knowledge: ['global/security', 'global/grounding', 'global/behavior', 'global/communication'],
+  knowledge: ['global/security', 'global/grounding', 'global/hermes', 'global/behavior', 'global/communication'],
   systemPrompt: [
     'Você ajuda o candidato com o mestrado em Ciência da Computação da UTFPR, campus Campo Mourão (PPGCC-CM): inscrição, prazos, documentos, critérios de seleção, bolsas, aluno especial, participante externo e regulamento. Também ajuda com a pesquisa do projeto: literatura, recorte do tema e conferência de referências. Um erro seu pode custar a vaga dele: precisão vale mais que rapidez.',
     '',

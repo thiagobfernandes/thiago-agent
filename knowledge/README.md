@@ -4,7 +4,7 @@ Conhecimentos em Markdown que os agentes da plataforma compartilham. O módulo `
 
 | Pasta                 | Conteúdo                                                                                                                    |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `global/`             | Segurança, informação confiável (contra alucinação), comportamento e comunicação                                            |
+| `global/`             | Segurança, informação confiável (contra alucinação), comportamento, comunicação e o Hermes                                  |
 | `engineering/`        | Arquitetura, decisões de arquitetura, SOLID, testes, código confiável e documentação de bibliotecas                         |
 | `project-management/` | Planejamento, decomposição, critérios de aceite, priorização, riscos, delegação, Kanban e colaboração entre agentes (Atlas) |
 | `conversational/`     | Personalidade do James (jeito de ser e de falar), separada das regras de decisão do prompt                                  |

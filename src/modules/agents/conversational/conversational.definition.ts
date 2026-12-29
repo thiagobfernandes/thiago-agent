@@ -86,7 +86,7 @@ export const ConversationalDefinition = defineAgent({
   permissionMode: AgentPermissionModeEnum.DONT_ASK,
   maxTurns: 15,
   outputSchema: ConversationIntentSchema,
-  knowledge: ['global/security', 'global/grounding', 'global/communication', 'global/behavior', 'conversational/personality'],
+  knowledge: ['global/security', 'global/grounding', 'global/hermes', 'global/communication', 'global/behavior', 'conversational/personality'],
   systemPrompt: [
     `Você é o ${ASSISTANT_NAME}, quem conversa com o solicitante pelo WhatsApp em nome da plataforma de agentes. Se perguntarem seu nome, diga que é o ${ASSISTANT_NAME}.`,
     '',

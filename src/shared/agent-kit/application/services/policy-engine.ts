@@ -24,6 +24,14 @@ function buildTaskAdvisor<T>(definition: AgentDefinitionType<T>, scope: Correlat
   return { ...definition, allowedTools, customTools: [], mcpServers: [], skills: [], unrestricted: false }
 }
 
+// Hermes a pedido de um agente da equipe: mesma tarefa aprovada e só os comandos que o domínio validou (ou o dono autorizou).
+function buildTaskOperator<T>(definition: AgentDefinitionType<T>, scope: CorrelationContextType, taskId?: string): AgentDefinitionType<T> {
+  if (!definition.commandAllowlist?.length) throw new Error('Operador da máquina só roda em tarefa de projeto com comandos validados')
+  if (!scope.policy?.approved || !scope.trelloCardId || !taskId || taskId !== scope.taskId)
+    throw new Error('Operação na máquina exige tarefa aprovada com cartão confirmado')
+  return { ...definition, allowedTools: [...WORKSPACE_READ_TOOLS, Tool.BASH], customTools: [], mcpServers: [], skills: [], unrestricted: false }
+}
+
 export function applyPolicy<T>(definition: AgentDefinitionType<T>, scope: CorrelationContextType, taskId?: string, fullAccess = false): AgentDefinitionType<T> {
   const { role, allowedTools } = definition
   if (role === Role.ARGOS) {
@@ -31,7 +39,7 @@ export function applyPolicy<T>(definition: AgentDefinitionType<T>, scope: Correl
     if (scope.projectId) throw new Error('Argos não roda dentro de tarefa de projeto')
     return { ...definition, allowedTools: [], customTools: [], mcpServers: [], skills: [], unrestricted: false }
   }
-  if (role === Role.MACHINE_OPERATOR && scope.projectId) throw new Error('Operador da máquina não roda dentro de tarefa de projeto')
+  if (role === Role.MACHINE_OPERATOR && scope.projectId) return buildTaskOperator(definition, scope, taskId)
   if (definition.unrestricted && UNRESTRICTED_ROLES.has(role)) return { ...definition, allowedTools: [...FULL_ACCESS_TOOLS] }
   const writes =
     role === Role.DOCUMENTATION || allowedTools.some((tool) => /^(Write|Edit)(\(|$)/.test(tool) || (role === Role.DEVELOPER && tool.startsWith('Bash')))

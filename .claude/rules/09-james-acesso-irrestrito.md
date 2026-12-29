@@ -28,3 +28,11 @@ O dono pediu um agente responsável só por executar na máquina dele, sem restr
 - Não carrega `global/security` (exceção à regra 06): o texto proíbe abrir `.env`. Dado não é ordem e o cuidado com segredo na resposta estão no prompt dele.
 - Sem plano, aprovação ou cartão. Desenvolvimento em projeto da lista continua com o Atlas.
 - Falha vira resposta, não exceção, e a rodada para em 14 minutos: as duas coisas evitam que a reentrega da mensagem execute os comandos de novo.
+
+### Hermes a serviço de todos os agentes (decisão do dono, 28/12/2026)
+
+O dono pediu, por escrito, que todo agente saiba que git, criar pasta e instalar biblioteca são com o Hermes e fale com ele para isso.
+
+- O acesso do Hermes na rodada do dono não mudou: continua total.
+- Pedido de outro agente é outro caminho (`MachineTaskOperatorAgent`): roda só dentro da tarefa aprovada, só os comandos que o domínio validou, com o hook de lista exata e o de arquivo de segredo. O que sai da máquina, sai da pasta ou não tem volta espera o "sim" do dono àqueles comandos.
+- Nenhum agente, nem o Argos, responde por ele a esse pedido de autorização.

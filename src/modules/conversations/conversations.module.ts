@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm'
 import { AgentsModule } from '../agents/index.js'
 import { ArgosModule } from '../argos/index.js'
 import { ExecutionHealthModule } from '../execution-health/index.js'
+import { MachineModule } from '../machine/index.js'
 import { TasksModule } from '../tasks/index.js'
 import { ConversationHistoryService } from './application/services/conversation-history.service.js'
 import { InboundEventService } from './application/services/inbound-event.service.js'
@@ -57,6 +58,7 @@ const useCases = [HandleConversationMessageUseCase, RecordAssistantMessageUseCas
     TasksModule,
     ExecutionHealthModule,
     ArgosModule,
+    MachineModule,
   ],
   providers: [
     ...useCases,

@@ -770,3 +770,14 @@ Correções:
 - **O destino não depende do modelo.** Citar "Learning Path" basta, e a trilha `learning_roadmap` é fixada mesmo que o Supervisor escolha outra. O conteúdo do documento não muda rota nem categoria.
 - **Longo demais é recusado, não cortado.** Um corte em silêncio faria o agente registrar meio plano.
 - **Risco aceito:** na rodada do dono o James é irrestrito (regra 09) e lê o documento. O prompt manda tratar o conteúdo como dado, mas não há trava técnica contra instrução maliciosa dentro de um arquivo de terceiros.
+
+## Hermes para toda a equipe e mensagens curtas (28/12/2026)
+
+- **Problema:** o "sim" depois de um relato do Hermes virava pedido solto ao Atlas; os outros agentes não tinham como pedir git, pasta ou biblioteca; uma reentrega depois de queda podia repetir comandos; e os planos chegavam ao WhatsApp com 8 a 11 mil caracteres.
+- **Quem decide é o código, não o modelo.** O agente pede por uma ferramenta única e uma lista fechada separa rotina, pedido que espera o dono e recusa. Comando desconhecido nunca vira rotina. Foi preferida a uma lista de proibidos porque esta sempre esquece algum caso.
+- **Autorização presa aos comandos exatos.** A pergunta é montada do registro, não do texto do agente, e um "sim" vale uma execução. "Decide você" conta como não.
+- **A etapa de documentação não para a tarefa.** O fluxo dela vai direto ao Finalizer; o pedido fica registrado no resumo.
+- **Avisos a cada passagem de mão, fora do histórico.** O dono pediu para acompanhar cada passo, o que muda o silêncio definido no RM-026: a conversa interna agora aparece numa linha, sem o conteúdo da dúvida. Fora do histórico para não gastar o contexto do James nem tirar da vez a pergunta que espera resposta.
+- **Teto de contexto (RM-022):** James 26.500, pesquisa 13.500 e Finalizer 12.500 caracteres. O motivo é `global/hermes` (cerca de 900 caracteres), que todo agente passou a carregar, e as regras da mensagem curta do Finalizer.
+- **Limites:** a trava de um Hermes por vez é do processo (o app roda em instância única). O `git commit` do Hermes executa os hooks de git do repositório. No Codex o operador é recusado, porque lá não há o hook de comando exato.
+- **Sem caso de Hermes na avaliação paga do James.** A intenção `machine` só existe na rodada do dono, em que o James tem acesso total: a avaliação poderia executar o pedido na máquina. A rota é coberta por testes sem modelo.

@@ -22,6 +22,7 @@ export class ChannelTaskNotifierAdapter extends TaskNotifierPort {
   async notify(taskNotification: TaskNotificationType): Promise<void> {
     if (!isWhatsAppRequester(taskNotification)) return
     await this.sendWhatsAppMessageUseCase.execute({ chatJid: taskNotification.requesterId, text: taskNotification.text })
+    if (taskNotification.transient) return
     await this.recordAssistantMessageUseCase.execute({
       channel: ConversationChannelEnum.WHATSAPP,
       requesterId: taskNotification.requesterId,

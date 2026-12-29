@@ -1,3 +1,7 @@
+import { MachineLock } from '../../../machine/application/services/machine-lock.js'
+import { OwnerMachineService } from '../../../machine/index.js'
+import { MachineOperationInMemoryRepository } from '../../../machine/infrastructure/persistence/machine-operation.in-memory.repository.js'
+import type { MachineOperatorAgent } from '../../../agents/index.js'
 import { buildRequestEnvelope, parseRequestEnvelope } from '../../../../shared/agent-kit/domain/request-envelope.js'
 import { UnitOfWorkPort } from '../../../../shared/application/ports/unit-of-work.port.js'
 import type { AgentRuntimePort } from '../../../../shared/agent-kit/application/ports/agent-runtime.port.js'
@@ -259,7 +263,12 @@ describe('HandleConversationMessageUseCase', () => {
     function buildMachineUseCase(execute: () => Promise<{ output: string }>) {
       const built = buildUseCase(machineDecision, buildConversation())
       const machineOperatorAgent = { execute: vi.fn(execute) }
-      Object.assign(built.handleConversationMessageUseCase, { machineOperatorAgent })
+      const ownerMachine = new OwnerMachineService(
+        machineOperatorAgent as unknown as MachineOperatorAgent,
+        new MachineOperationInMemoryRepository(),
+        new MachineLock(),
+      )
+      Object.assign(built.handleConversationMessageUseCase, { ownerMachine })
       return { ...built, machineOperatorAgent }
     }
 
@@ -296,6 +305,37 @@ describe('HandleConversationMessageUseCase', () => {
       const conversationReplyDTO = await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'instala o htop', ownerMessageId: 'owner-2' })
 
       expect(conversationReplyDTO.reply).toContain('Parte dele pode ter sido feita')
+    })
+
+    it('should send a plain yes back to the operator with its own proposal, without asking James', async () => {
+      const proposal = 'Achei 3 pastas velhas em /tmp. Quer que eu apague?'
+      const { handleConversationMessageUseCase, machineOperatorAgent, conversationalAgent, conversationHistory, savedMessages } = buildMachineUseCase(
+        async () => ({ output: proposal }),
+      )
+      conversationHistory.findRecentMessages.mockImplementation(async () => [...savedMessages])
+      await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'vê o que dá pra limpar', ownerMessageId: 'owner-3' })
+      machineOperatorAgent.execute.mockResolvedValueOnce({ output: 'Apaguei as 3.' })
+
+      const conversationReplyDTO = await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'Sim', ownerMessageId: 'owner-4' })
+
+      expect(conversationReplyDTO.reply).toBe('Apaguei as 3.')
+      expect(machineOperatorAgent.execute).toHaveBeenLastCalledWith(
+        expect.objectContaining({ instruction: expect.stringContaining(proposal), originalMessage: 'Sim' }),
+        expect.anything(),
+      )
+      expect(conversationalAgent.execute).toHaveBeenCalledTimes(1)
+    })
+
+    it('should not treat a yes from someone else as the owner confirmation', async () => {
+      const { handleConversationMessageUseCase, machineOperatorAgent, conversationHistory, savedMessages } = buildMachineUseCase(async () => ({
+        output: 'Quer que eu apague?',
+      }))
+      conversationHistory.findRecentMessages.mockImplementation(async () => [...savedMessages])
+      await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'vê o disco', ownerMessageId: 'owner-5' })
+
+      await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'Sim' })
+
+      expect(machineOperatorAgent.execute).toHaveBeenCalledTimes(1)
     })
   })
 

@@ -8,6 +8,7 @@ import type {
   ExecutionRecoveryType,
   ExecutionSnapshotType,
   FlowMetricsType,
+  TaskDetailsType,
   TimelineEntryType,
 } from '../../domain/types/execution-health.type.js'
 import {
@@ -19,6 +20,8 @@ import {
   RECOVERIES_SQL,
   RUNNING_AGENTS_SQL,
   TASK_BY_CODE_SQL,
+  TASK_DETAILS_SQL,
+  TASK_STEPS_SQL,
   TIMELINE_SQL,
   TOOL_USAGE_SQL,
 } from './execution-health.sql.js'
@@ -39,6 +42,20 @@ export class ExecutionHealthTypeormRepository extends ExecutionHealthRepositoryP
   async findByTaskCode(code: string): Promise<ExecutionSnapshotType | undefined> {
     const [row] = await this.query(TASK_BY_CODE_SQL, [code])
     return row && mapSnapshot(row)
+  }
+
+  async findTaskDetails(code: string): Promise<TaskDetailsType | undefined> {
+    const [row] = await this.query(TASK_DETAILS_SQL, [code])
+    if (!row) return undefined
+    const steps = row.execution_task_id ? await this.query(TASK_STEPS_SQL, [row.execution_task_id]) : []
+    return {
+      code: row.code,
+      title: row.title,
+      objective: row.objective ?? undefined,
+      taskStatus: row.task_status,
+      planText: row.plan_text ?? undefined,
+      steps: steps.map((step) => ({ nodeKey: step.node_key, result: step.result })),
+    }
   }
 
   async findRunningAgents(): Promise<AgentActivityType[]> {

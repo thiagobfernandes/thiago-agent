@@ -15,6 +15,7 @@ import { LearningPathArchitectAgent } from './learning-path-architect/learning-p
 import { LibraryAgentKnowledgeAdapter } from './knowledge/library-agent-knowledge.adapter.js'
 import { PersonalProfileTools } from './profile/personal-profile.tools.js'
 import { MachineOperatorAgent } from './machine-operator/machine-operator.agent.js'
+import { MachineTaskOperatorAgent } from './machine-operator/machine-task-operator.agent.js'
 import { MastersAdvisorAgent } from './masters-advisor/masters-advisor.agent.js'
 import { ProjectManagerAgent } from './project-manager/project-manager.agent.js'
 import { ReviewerAgent } from './reviewer/reviewer.agent.js'
@@ -38,6 +39,7 @@ const agents = [
   ArgosAgent,
   ArgosAdvisorAgent,
   MachineOperatorAgent,
+  MachineTaskOperatorAgent,
 ]
 
 @Module({

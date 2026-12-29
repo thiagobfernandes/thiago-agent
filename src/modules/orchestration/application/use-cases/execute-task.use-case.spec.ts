@@ -246,8 +246,10 @@ it('should announce the verified task code after the job actually starts', async
 
   expect(projects.confirmCard).toHaveBeenCalledBefore(startTaskUseCase.execute)
   expect(startTaskUseCase.execute).toHaveBeenCalledBefore(taskNotifier.notify)
-  expect(taskNotifier.notify).toHaveBeenNthCalledWith(1, expect.objectContaining({ text: expect.stringContaining('[CTX-042] Cartão confirmado') }))
-  expect(taskNotifier.notify).toHaveBeenLastCalledWith(expect.objectContaining({ text: '[CTX-042] ' + FINAL_MESSAGE }))
+  expect(taskNotifier.notify).toHaveBeenNthCalledWith(1, expect.objectContaining({ text: expect.stringContaining('[CTX-042] 🚀 Cartão confirmado') }))
+  expect(taskNotifier.notify).toHaveBeenLastCalledWith(
+    expect.objectContaining({ text: '[CTX-042] ' + FINAL_MESSAGE + '\n\nVersão completa: *detalhes CTX-042*' }),
+  )
 })
 
 it('should notify only the new steps when a project task resumes after the card is confirmed', async () => {
@@ -285,8 +287,8 @@ it('should notify only the new steps when a project task resumes after the card 
   await executeTaskUseCase.execute(executeTaskDTO)
 
   const texts = taskNotifier.notify.mock.calls.map(([notification]) => notification.text)
-  expect(texts.some((text) => text.includes('Plano montado'))).toBe(false)
-  expect(texts).toContain('[ORB-001] Revisão ok! Vou só atualizar a documentação e já te conto o resultado.')
+  expect(texts.some((text) => text.includes('*Supervisor* terminou'))).toBe(false)
+  expect(texts).toContain('[ORB-001] ✅ 🔍 *Reviewer* terminou: aprovado.')
 })
 
 it('should stop before the next step when the owner canceled during the execution, without retrying or repeating the finished step (RM-014)', async () => {
@@ -370,7 +372,7 @@ it('C32 two internal technical questions and then a decision that depends on the
   await executeTaskUseCase(projects, { taskNotifier, taskExecutionWorkflow, startTaskUseCase, failTaskUseCase }).execute(executeTaskDTO)
 
   const texts = taskNotifier.notify.mock.calls.map(([notification]) => notification.text)
-  expect(texts.filter((text) => text.includes('Plano montado'))).toHaveLength(1)
+  expect(texts.filter((text) => text.includes('*Supervisor* terminou'))).toHaveLength(1)
   expect(texts.filter((text) => text.includes('preciso de uma decisão sua'))).toEqual(['[ORB-009] ' + decisionMessage])
   expect(texts).toHaveLength(2)
   expect(projects.record).toHaveBeenCalledWith(expect.objectContaining({ stage: 'blocked', blockingQuestionsCount: 1 }))
@@ -558,7 +560,7 @@ it('should release unfinished steps, reopen the review and grant new review roun
 
   expect(journal.releaseUnfinished).toHaveBeenCalledWith('task-1')
   expect(journal.reopenReview).toHaveBeenCalledWith('task-1')
-  expect(taskExecutionWorkflow.run).toHaveBeenCalledWith(expect.objectContaining({ reviewRoundLimit: 6 }), 'task-1', expect.any(Function))
+  expect(taskExecutionWorkflow.run).toHaveBeenCalledWith(expect.objectContaining({ reviewRoundLimit: 6 }), 'task-1', expect.any(Function), expect.any(Function))
   expect(texts()).toContain('[NOUS-003] Retomando a correção das pendências da revisão. As etapas já concluídas não rodam de novo.')
 })
 
@@ -615,7 +617,7 @@ describe('discussão interna x decisão do dono (RM-026, C32 e H05)', () => {
 
     const texts = run.texts()
     expect(texts.filter((text) => /B-tree ou GIN|decisão sua/.test(text))).toEqual([])
-    expect(texts.filter((text) => text.includes('Plano montado'))).toHaveLength(1)
+    expect(texts.filter((text) => /\*Supervisor\* terminou: \d+ passo/.test(text))).toHaveLength(1)
     expect(texts.at(-1)).toContain('Pronto: índice B-tree criado.')
     expect(run.projects.record).toHaveBeenCalledWith(
       expect.objectContaining({ stage: 'question', handoff: expect.objectContaining({ question: 'B-tree ou GIN?' }) }),
@@ -672,7 +674,12 @@ it('should run a project task in its own worktree and report the delivery branch
   await executeTaskUseCase.execute(executeTaskDTO)
 
   expect(taskWorkspacePort.prepare).toHaveBeenCalledWith({ repositoryPath: '/tmp/workspace', taskCode: 'ORB-010' })
-  expect(taskExecutionWorkflow.run).toHaveBeenCalledWith(expect.objectContaining({ workspacePath: '/tmp/worktrees/orb-010' }), 'task-1', expect.any(Function))
+  expect(taskExecutionWorkflow.run).toHaveBeenCalledWith(
+    expect.objectContaining({ workspacePath: '/tmp/worktrees/orb-010' }),
+    'task-1',
+    expect.any(Function),
+    expect.any(Function),
+  )
   expect(taskWorkspacePort.deliver).toHaveBeenCalledWith(taskWorkspace, { taskCode: 'ORB-010', title: 'Filtro de distância' })
   expect(taskNotifier.notify).toHaveBeenLastCalledWith(
     expect.objectContaining({
@@ -700,6 +707,11 @@ it('should keep running in the project directory when the worktree cannot be pre
 
   await executeTaskUseCase.execute(executeTaskDTO)
 
-  expect(taskExecutionWorkflow.run).toHaveBeenCalledWith(expect.objectContaining({ workspacePath: '/tmp/workspace' }), 'task-1', expect.any(Function))
+  expect(taskExecutionWorkflow.run).toHaveBeenCalledWith(
+    expect.objectContaining({ workspacePath: '/tmp/workspace' }),
+    'task-1',
+    expect.any(Function),
+    expect.any(Function),
+  )
   expect(taskWorkspacePort.deliver).not.toHaveBeenCalled()
 })

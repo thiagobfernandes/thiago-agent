@@ -27,6 +27,8 @@ export type AgentDefinitionType<Output = string> = {
   unrestricted?: boolean
   // Consultor de uma tarefa aprovada (Argos): roda dentro dela só com leitura. Nos outros papéis não tem efeito.
   taskAdvisor?: boolean
+  // Hermes a serviço de uma tarefa: o Bash só aceita estes comandos, iguais, e as conferências fixas de leitura.
+  commandAllowlist?: readonly string[]
   model?: string
   // Provedor escolhido pela configuração. Só vale para o Argos; os outros agentes seguem o roteamento por conta.
   provider?: AgentProviderEnum

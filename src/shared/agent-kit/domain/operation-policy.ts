@@ -105,7 +105,7 @@ export type ExecutionPolicy = {
   repositories: string[]
   withdrawnRepositories?: string[]
 }
-export const technicalRoles = new Set([Role.SUPERVISOR, Role.DEVELOPER, Role.REVIEWER, Role.DOCUMENTATION, Role.ARGOS])
+export const technicalRoles = new Set([Role.SUPERVISOR, Role.DEVELOPER, Role.REVIEWER, Role.DOCUMENTATION, Role.ARGOS, Role.MACHINE_OPERATOR])
 
 export function requiresSpecificApproval(text: string) {
   const request = normalizeRequest(text).replace(/\b(?:sem|nao) (?:fazer |rodar )?(?:deploy|push|publicar|commit)\b/g, '')

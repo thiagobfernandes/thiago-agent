@@ -77,6 +77,8 @@ export function makeCodexTools(definition: AgentDefinitionType<unknown>, root: s
   function add<T>(name: string, description: string, schema: z.ZodType<T>, handler: (args: T) => Promise<unknown>) {
     tools.set(name, { spec: { type: 'function', name, description, inputSchema: z.toJSONSchema(schema) }, call: (args) => handler(schema.parse(args)) })
   }
+  // Aqui não há hook de comando exato. Sem esta recusa o operador ficaria sem terminal e poderia relatar o que não rodou.
+  if (definition.commandAllowlist) throw new Error('O operador da máquina só roda comandos no runtime Claude')
   const allowed = new Set(definition.allowedTools.map((rule) => rule.split('(')[0]))
   if (allowed.has('Read')) add('Read', 'Read a UTF-8 workspace file', file, ({path}) => readText(root, path))
   for (const name of ['Glob', 'Grep']) {

@@ -73,6 +73,7 @@ WhatsApp                                (whatsapp/infrastructure → ReceiveWhat
        reply / propose_plan / discard_plan → responde e guarda o plano em discussão
        execute (plano aprovado)            → CreateTaskUseCase com o pedido consolidado
        consult                             → StudyGuideAgent ou MastersAdvisorAgent pesquisa em library/ e responde na hora
+       machine                             → OwnerMachineService (machine) → Hermes executa e responde na hora
        restart                             → ReceiveWhatsAppMessageUseCase responde e chama RestartApplicationUseCase (system → scripts/restart.sh → pm2)
 WhatsApp connection 'open' (1ª do processo) → SendStartupAnnouncementUseCase (aviso "on-line")
 POST /tasks                             (tasks/presentation) → CreateTaskUseCase

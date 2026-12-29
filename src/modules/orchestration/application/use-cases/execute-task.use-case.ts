@@ -11,9 +11,10 @@ import {
 } from '../../../project-management/index.js'
 import type { ProjectHandoffStepType } from '../../../project-management/index.js'
 import { ExecutionTrackEnum, requiresProjectCard } from '../../../agents/index.js'
-import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
+import { CorrelationContext, type CorrelationContextType } from '../../../../shared/observability/context/correlation-context.js'
 import { Injectable, Logger } from '@nestjs/common'
 import { ArgosModeEnum, ArgosService, ArgosSubjectKindEnum } from '../../../argos/index.js'
+import { TeamMachineService } from '../../../machine/index.js'
 import { AgentUsageLimitError } from '../../../../shared/agent-kit/domain/agent-usage-limit.error.js'
 import { buildUsageLimitPauseText } from '../builders/usage-limit-pause-message.builder.js'
 import { AgentAccountEnum } from '../../../../shared/agent-kit/domain/agent-account.enum.js'
@@ -35,7 +36,8 @@ import { MAX_REVIEW_ROUNDS, TaskExecutionWorkflow } from '../workflows/task-exec
 import type { TaskExecutionStateType } from '../workflows/task-execution.state.js'
 import type { TechnicalHandoffType } from '../workflows/technical-handoff.js'
 import { HandoffStatusEnum } from '../../domain/enums/handoff-status.enum.js'
-import { buildTaskProgressText } from '../workflows/task-progress-message.builder.js'
+import { buildAdvisorText, buildMachineNoticeText, buildStepFinishedText, buildStepStartedText } from '../workflows/task-progress-message.builder.js'
+import { TaskProgressNarrator } from '../services/task-progress.narrator.js'
 import { TaskFailureActionEnum } from '../../domain/enums/task-failure-action.enum.js'
 import { TaskFailureKindEnum } from '../../domain/enums/task-failure-kind.enum.js'
 import { TaskRetryScheduledError } from '../errors/task-retry-scheduled.error.js'
@@ -91,6 +93,7 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
     private readonly failureLog?: TaskFailureLogService,
     private readonly taskWorkspace?: TaskWorkspacePort,
     private readonly argos?: ArgosService,
+    private readonly teamMachine?: TeamMachineService,
   ) {}
 
   async execute(executeTaskDTO: ExecuteTaskDTO): Promise<TaskExecutionOutputDTO> {
@@ -249,9 +252,10 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
     const startedAt = Date.now()
     const project = await this.projects?.context(taskOutputDTO.id, confirmedCardId)
     if (confirmedCardId && !project) throw Error('Vínculo de execução perdido')
+    const narrator = new TaskProgressNarrator((text) => this.notifyRequesterSafely(taskOutputDTO, text, true), project?.taskCode)
     if (project && !resuming) {
       await this.projects?.record({ executionTaskId: taskOutputDTO.id, stage: Stage.STARTED })
-      await this.notifyRequesterSafely(taskOutputDTO, '[' + project.taskCode + '] Cartão confirmado no Trello. Execução iniciada no NOUS.')
+      narrator.hold('🚀 Cartão confirmado, execução iniciada.')
     }
     const taskWorkspace = project?.workspacePath ? await this.prepareWorkspaceSafely(project.workspacePath, project.taskCode) : undefined
     let track: ExecutionTrackEnum | undefined
@@ -259,101 +263,109 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
     let spent = 0
     const account = AgentAccountEnum.PERSONAL
     this.logger.log({ event: LogEventEnum.WORKFLOW_STARTED, message: 'task execution workflow started' })
-    const taskExecutionState = await CorrelationContext.run(
-      {
-        taskId: taskOutputDTO.id,
-        projectId: project?.projectId,
-        projectAgents: project?.projectAgents,
-        projectTools: project?.projectTools,
-        policy: project?.policy,
-        trelloCardId: project?.trelloCardId,
-      },
-      () =>
-        this.taskExecutionWorkflow.run(
-          {
-            trelloCardId: project?.trelloCardId,
-            taskId: taskOutputDTO.id,
-            request: [project ? project.request + extractLegacyAnswer(taskOutputDTO.request) : taskOutputDTO.request, project?.context]
-              .filter(Boolean)
-              .join('\n'),
-            workspacePath: taskWorkspace?.path ?? project?.workspacePath ?? executeTaskDTO.workspacePath,
-            account,
-            readablePaths: project?.readablePaths,
-            reviewRoundLimit,
-          },
-          taskOutputDTO.id,
-          async (workflowStep) => {
-            let freshStep: boolean | undefined
-            if (project) {
-              if (project.timeoutMs && Date.now() - startedAt >= project.timeoutMs) throw new Error('Tempo de execução esgotado')
-              await this.projects?.checkTokens(project.projectId, taskOutputDTO.id, project.tokenLimit)
-              const update = workflowStep.stateUpdate
-              spent += update.totalCostUsd ?? 0
-              if (project.taskBudget && spent > project.taskBudget) throw new Error('Orçamento da tarefa esgotado')
-              const executionTaskId = taskOutputDTO.id
-              if (update.executionPlan) {
-                track = update.executionPlan.track
-                const count = update.executionPlan.blockingQuestions.length
+    const workspacePath = taskWorkspace?.path ?? project?.workspacePath ?? executeTaskDTO.workspacePath
+    const correlation = {
+      taskId: taskOutputDTO.id,
+      projectId: project?.projectId,
+      projectAgents: project?.projectAgents,
+      policy: project?.policy,
+      trelloCardId: project?.trelloCardId,
+    }
+    const machineTools = project
+      ? this.teamMachine?.buildTools({
+          correlation,
+          projectTaskId: project.projectTaskId,
+          workspacePath,
+          onNotice: (machineNotice) => narrator.tell(buildMachineNoticeText(machineNotice)),
+        })
+      : undefined
+    const taskExecutionState = await CorrelationContext.run({ ...correlation, projectTools: mergeProjectTools(project?.projectTools, machineTools) }, () =>
+      this.taskExecutionWorkflow.run(
+        {
+          trelloCardId: project?.trelloCardId,
+          taskId: taskOutputDTO.id,
+          request: [project ? project.request + extractLegacyAnswer(taskOutputDTO.request) : taskOutputDTO.request, project?.context]
+            .filter(Boolean)
+            .join('\n'),
+          workspacePath,
+          account,
+          readablePaths: project?.readablePaths,
+          reviewRoundLimit,
+        },
+        taskOutputDTO.id,
+        async (workflowStep) => {
+          let freshStep: boolean | undefined
+          if (project) {
+            if (project.timeoutMs && Date.now() - startedAt >= project.timeoutMs) throw new Error('Tempo de execução esgotado')
+            await this.projects?.checkTokens(project.projectId, taskOutputDTO.id, project.tokenLimit)
+            const update = workflowStep.stateUpdate
+            spent += update.totalCostUsd ?? 0
+            if (project.taskBudget && spent > project.taskBudget) throw new Error('Orçamento da tarefa esgotado')
+            const executionTaskId = taskOutputDTO.id
+            if (update.executionPlan) {
+              track = update.executionPlan.track
+              const count = update.executionPlan.blockingQuestions.length
+              const recorded = await this.projects?.record({
+                executionTaskId,
+                stage: count ? Stage.BLOCKED : update.questionRounds ? Stage.ANSWER : Stage.PLANNED,
+                resultSummary: count
+                  ? update.executionPlan.blockingQuestions.join('\n')
+                  : [update.executionPlan.summary, ...(update.questionRounds ? update.executionPlan.steps.map((step) => step.detail) : [])].join('\n'),
+                blockingQuestionsCount: count,
+                totalCostUsd: count ? spent : undefined,
+                handoff: count ? undefined : buildHandoffStep(update.technicalHandoffs?.find((handoff) => handoff.status === HandoffStatusEnum.ANSWERED)),
+                details: count ? undefined : update.executionPlan.steps.map((planStep) => planStep.title + ' — ' + planStep.detail),
+                askedRequesterId: count ? taskOutputDTO.requesterId : undefined,
+              })
+              freshStep = recorded === true
+              if (!count && project.policy && recorded !== false) await this.projects?.confirmCard(executionTaskId, recorded === true)
+            } else if (update.developerReport) {
+              const changedFilesCount = update.developerReport.changedFiles.length
+              const goesToReview =
+                track !== ExecutionTrackEnum.VALIDATION &&
+                (changedFilesCount > 0 || (track !== ExecutionTrackEnum.RESEARCH && track !== ExecutionTrackEnum.TEXT_DELIVERY))
+              freshStep =
+                (await this.projects?.record({
+                  executionTaskId,
+                  stage: update.developerReport.technicalQuestion ? Stage.QUESTION : Stage.DEVELOPED,
+                  reviewRound: round,
+                  resultSummary: update.developerReport.technicalQuestion ?? update.developerReport.summary,
+                  changedFilesCount,
+                  changedFiles: update.developerReport.changedFiles,
+                  goesToReview,
+                  handoff: buildHandoffStep(update.technicalHandoffs?.find((handoff) => handoff.id === update.pendingHandoffId)),
+                })) === true
+            } else if (update.reviewVerdict) {
+              round = update.reviewRounds ?? round + 1
+              // A reprovação final é registrada com o encerramento, sem pedir outra correção.
+              if (update.reviewVerdict.approved || round < reviewRoundLimit) {
                 const recorded = await this.projects?.record({
                   executionTaskId,
-                  stage: count ? Stage.BLOCKED : update.questionRounds ? Stage.ANSWER : Stage.PLANNED,
-                  resultSummary: count
-                    ? update.executionPlan.blockingQuestions.join('\n')
-                    : [update.executionPlan.summary, ...(update.questionRounds ? update.executionPlan.steps.map((step) => step.detail) : [])].join('\n'),
-                  blockingQuestionsCount: count,
-                  totalCostUsd: count ? spent : undefined,
-                  handoff: count ? undefined : buildHandoffStep(update.technicalHandoffs?.find((handoff) => handoff.status === HandoffStatusEnum.ANSWERED)),
-                  details: count ? undefined : update.executionPlan.steps.map((planStep) => planStep.title + ' — ' + planStep.detail),
-                  askedRequesterId: count ? taskOutputDTO.requesterId : undefined,
+                  stage: update.reviewVerdict.approved ? Stage.REVIEW_APPROVED : Stage.CHANGES_REQUESTED,
+                  reviewRound: round,
+                  reviewIssuesCount: update.reviewVerdict.issues.length,
+                  details: update.reviewVerdict.issues.map((issue) => (issue.file ? issue.file + ': ' : '') + issue.detail),
                 })
                 freshStep = recorded === true
-                if (!count && project.policy && recorded !== false) await this.projects?.confirmCard(executionTaskId, recorded === true)
-              } else if (update.developerReport) {
-                const changedFilesCount = update.developerReport.changedFiles.length
-                const goesToReview =
-                  track !== ExecutionTrackEnum.VALIDATION &&
-                  (changedFilesCount > 0 || (track !== ExecutionTrackEnum.RESEARCH && track !== ExecutionTrackEnum.TEXT_DELIVERY))
-                freshStep =
-                  (await this.projects?.record({
-                    executionTaskId,
-                    stage: update.developerReport.technicalQuestion ? Stage.QUESTION : Stage.DEVELOPED,
-                    reviewRound: round,
-                    resultSummary: update.developerReport.technicalQuestion ?? update.developerReport.summary,
-                    changedFilesCount,
-                    changedFiles: update.developerReport.changedFiles,
-                    goesToReview,
-                    handoff: buildHandoffStep(update.technicalHandoffs?.find((handoff) => handoff.id === update.pendingHandoffId)),
-                  })) === true
-              } else if (update.reviewVerdict) {
-                round = update.reviewRounds ?? round + 1
-                // A reprovação final é registrada com o encerramento, sem pedir outra correção.
-                if (update.reviewVerdict.approved || round < reviewRoundLimit) {
-                  const recorded = await this.projects?.record({
-                    executionTaskId,
-                    stage: update.reviewVerdict.approved ? Stage.REVIEW_APPROVED : Stage.CHANGES_REQUESTED,
-                    reviewRound: round,
-                    reviewIssuesCount: update.reviewVerdict.issues.length,
-                    details: update.reviewVerdict.issues.map((issue) => (issue.file ? issue.file + ': ' : '') + issue.detail),
-                  })
-                  freshStep = recorded === true
-                  if (project.policy && recorded !== false) await this.projects?.confirmCard(executionTaskId, recorded === true)
-                }
-              } else if (update.documentationReport)
-                freshStep =
-                  (await this.projects?.record({
-                    executionTaskId,
-                    stage: Stage.DOCUMENTED,
-                    resultSummary: update.documentationReport.summary,
-                    changedFiles: update.documentationReport.updatedFiles,
-                  })) === true
-            }
-            // Na retomada, as etapas já registradas voltam do diário; só a etapa nova gera aviso.
-            if (!resuming || freshStep) await this.notifyProgress(taskOutputDTO, workflowStep, project?.taskCode)
-            // A etapa que acabou fica registrada; com cancelamento pedido, a próxima não começa.
-            if (project) await this.projects?.validateNotCanceled(taskOutputDTO.id)
-          },
-        ),
-    )
+                if (project.policy && recorded !== false) await this.projects?.confirmCard(executionTaskId, recorded === true)
+              }
+            } else if (update.documentationReport)
+              freshStep =
+                (await this.projects?.record({
+                  executionTaskId,
+                  stage: Stage.DOCUMENTED,
+                  resultSummary: update.documentationReport.summary,
+                  changedFiles: update.documentationReport.updatedFiles,
+                })) === true
+          }
+          // Na retomada, as etapas já registradas voltam do diário; só a etapa nova gera aviso.
+          if (!resuming || freshStep) await this.narrateFinishedStep(taskOutputDTO, workflowStep, narrator, project?.taskCode)
+          // A etapa que acabou fica registrada; com cancelamento pedido, a próxima não começa.
+          if (project) await this.projects?.validateNotCanceled(taskOutputDTO.id)
+        },
+        (nodeName, state) => narrator.tell(buildStepStartedText(nodeName, state)),
+      ),
+    ).finally(() => narrator.flush())
     const taskExecutionOutputDTO = TaskExecutionOutputDTO.fromState(taskExecutionState)
     if (
       !project &&
@@ -370,6 +382,7 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
       taskExecutionOutputDTO.finalMessage = '[' + project.taskCode + '] ' + taskExecutionOutputDTO.finalMessage
       if (taskExecutionOutputDTO.reviewApproved === false && !taskExecutionOutputDTO.awaitingAnswers)
         taskExecutionOutputDTO.finalMessage += '\n\nSe quiser que eu continue corrigindo, manda "retoma ' + project.taskCode + '".'
+      if (!taskExecutionOutputDTO.awaitingAnswers) taskExecutionOutputDTO.finalMessage += '\n\nVersão completa: *detalhes ' + project.taskCode + '*'
       taskExecutionOutputDTO.messages = []
       taskExecutionOutputDTO.attachments = taskExecutionOutputDTO.attachments.filter((attachment) => !attachment.recipientPhone)
     }
@@ -431,10 +444,16 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
     }
   }
 
-  private async notifyProgress(taskOutputDTO: TaskOutputDTO, workflowStep: WorkflowStepType<TaskExecutionStateType>, taskCode?: string): Promise<void> {
-    const progressText = buildTaskProgressText(workflowStep)
-    if (!progressText) return
-    await this.notifyRequesterSafely(taskOutputDTO, taskCode ? '[' + taskCode + '] ' + progressText : progressText)
+  // Resposta do Argos no lugar do dono é conteúdo para ele contestar: vai na hora e entra no histórico. O resto é só andamento.
+  private async narrateFinishedStep(
+    taskOutputDTO: TaskOutputDTO,
+    workflowStep: WorkflowStepType<TaskExecutionStateType>,
+    narrator: TaskProgressNarrator,
+    taskCode?: string,
+  ): Promise<void> {
+    const advisorText = buildAdvisorText(workflowStep.stateUpdate)
+    if (advisorText) await this.notifyRequesterSafely(taskOutputDTO, taskCode ? '[' + taskCode + '] ' + advisorText : advisorText)
+    narrator.hold(buildStepFinishedText(workflowStep))
   }
 
   private logWorkflowFinished(taskExecutionOutputDTO: TaskExecutionOutputDTO, durationMs: number): void {
@@ -468,9 +487,10 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
   }
 
   // A task já está gravada como concluída ou falha: um problema no canal de resposta não muda esse resultado.
-  private async notifyRequesterSafely(taskOutputDTO: TaskOutputDTO, text: string): Promise<boolean> {
+  private async notifyRequesterSafely(taskOutputDTO: TaskOutputDTO, text: string, transient = false): Promise<boolean> {
     try {
-      await this.taskNotifier.notify({ taskId: taskOutputDTO.id, origin: taskOutputDTO.origin, requesterId: taskOutputDTO.requesterId, text })
+      const { id: taskId, origin, requesterId } = taskOutputDTO
+      await this.taskNotifier.notify({ taskId, origin, requesterId, text, ...(transient ? { transient } : {}) })
       return true
     } catch (error) {
       this.logger.error({ event: LogEventEnum.TASK_NOTIFICATION_FAILED, error })
@@ -563,6 +583,14 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
       this.logger.error({ event: LogEventEnum.TASK_ATTACHMENT_FAILED, error })
     }
   }
+}
+
+type ProjectToolsType = CorrelationContextType['projectTools']
+
+function mergeProjectTools(projectTools: ProjectToolsType, machineTools: ProjectToolsType): ProjectToolsType {
+  if (!machineTools) return projectTools
+  const roles = new Set([...Object.keys(projectTools ?? {}), ...Object.keys(machineTools)])
+  return Object.fromEntries([...roles].map((role) => [role, [...(projectTools?.[role] ?? []), ...(machineTools[role] ?? [])]]))
 }
 
 function extractFailureReason(error: unknown): string {

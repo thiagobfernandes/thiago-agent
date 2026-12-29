@@ -12,6 +12,7 @@ import { Module } from '@nestjs/common'
 import { ArgosModule } from '../argos/index.js'
 import { AgentsModule } from '../agents/index.js'
 import { ConversationsModule } from '../conversations/index.js'
+import { MachineModule } from '../machine/index.js'
 import { TasksModule } from '../tasks/index.js'
 import { WhatsAppModule } from '../whatsapp/index.js'
 import { ExecuteTaskUseCase } from './application/use-cases/execute-task.use-case.js'
@@ -34,6 +35,7 @@ import { TaskExecutionProcessor } from './infrastructure/queue/task-execution.pr
     AgentsModule,
     ArgosModule,
     ConversationsModule,
+    MachineModule,
     TasksModule,
     WhatsAppModule,
   ],

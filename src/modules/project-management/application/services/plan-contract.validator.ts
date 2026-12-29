@@ -7,6 +7,9 @@ import type { OperationalRecord } from '../../domain/entities/project-task.entit
 // Campos do plano que valem para a demanda inteira (anexo B do roadmap). O backend completa conta, código, revisão e
 // orçamento; o modelo não concede nada por eles.
 export type PlanContractType = {
+  summary?: string
+  why?: string
+  impact?: string
   repositories?: string[]
   outOfScope?: string[]
   assumptions?: string[]

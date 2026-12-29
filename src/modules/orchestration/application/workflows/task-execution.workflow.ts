@@ -1,4 +1,5 @@
 import { parseRequestEnvelope } from '../../../../shared/agent-kit/domain/request-envelope.js'
+import { shortenText } from '../../../../shared/application/text.shortener.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { WorkflowJournal } from './workflow-journal.js'
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
@@ -23,6 +24,7 @@ import {
 } from '../../../agents/index.js'
 import type { DocumentationReportType, ReviewIssueType, ReviewVerdictType } from '../../../agents/index.js'
 import { ArgosAdvisorService } from '../../../argos/index.js'
+import { TeamMachineService, isMachineApprovalQuestion } from '../../../machine/index.js'
 import { assessDeveloperVerification, buildVerificationNote } from './developer-verification.js'
 import { HandoffEffectEnum } from '../../domain/enums/handoff-effect.enum.js'
 import { HandoffRejectionEnum } from '../../domain/enums/handoff-rejection.enum.js'
@@ -51,8 +53,15 @@ import { TaskExecutionState, TaskExecutionStateType } from './task-execution.sta
 
 export const UNTRACKED_DEVELOPMENT = 'O desenvolvimento precisa de um plano aprovado e de um cartão confirmado no Trello.'
 export const MAX_REVIEW_ROUNDS = 3
+// Entrega confidencial não passa por modelo: o resumo é o do próprio agente, encurtado. O texto inteiro sai em "detalhes CÓDIGO".
+const LOCAL_SUMMARY_LIMIT = 500
 // Consultas ao Argos por execução: depois disso a dúvida é mesmo do dono.
 const MAX_ADVISOR_ROUNDS = 2
+
+// Chamado quando a etapa vai mesmo rodar. Etapa que volta pronta do diário não avisa de novo.
+export type TaskStepStartListenerType = (nodeName: TaskExecutionNodeEnum, state: TaskExecutionStateType) => Promise<void>
+
+type TaskStepListenersType = { onStep: WorkflowStepListenerType<TaskExecutionStateType>; onStart?: TaskStepStartListenerType }
 
 type TaskExecutionNodeType = (state: TaskExecutionStateType) => Promise<Partial<TaskExecutionStateType>>
 
@@ -77,22 +86,36 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
     private readonly journal?: WorkflowJournal,
     private readonly workspaceSnapshot?: WorkspaceSnapshotPort,
     private readonly argosAdvisor?: ArgosAdvisorService,
+    private readonly teamMachine?: TeamMachineService,
   ) {
     super()
   }
 
-  private readonly listener = new AsyncLocalStorage<WorkflowStepListenerType<TaskExecutionStateType>>()
+  private readonly listeners = new AsyncLocalStorage<TaskStepListenersType>()
 
-  override async run(input: Partial<TaskExecutionStateType>, id: string, onStep?: WorkflowStepListenerType<TaskExecutionStateType>) {
-    if (!this.journal || !input.trelloCardId || !onStep) return super.run(input, id, onStep)
-    // A próxima etapa só pode começar depois de persistir a transição e conferir os limites.
-    return this.listener.run(onStep, () => super.run(input, id))
+  // Os avisos saem de dentro da etapa, não do stream do grafo: a próxima só começa depois de a transição ser gravada, os limites
+  // conferidos e o aviso anterior enviado.
+  override async run(
+    input: Partial<TaskExecutionStateType>,
+    id: string,
+    onStep?: WorkflowStepListenerType<TaskExecutionStateType>,
+    onStart?: TaskStepStartListenerType,
+  ) {
+    if (!onStep) return super.run(input, id)
+    return this.listeners.run({ onStep, onStart }, () => super.run(input, id))
+  }
+
+  private async callUntracked(node: TaskExecutionNodeEnum, call: TaskExecutionNodeType, state: TaskExecutionStateType) {
+    await this.listeners.getStore()?.onStart?.(node, state)
+    const stateUpdate = await call(state)
+    await this.listeners.getStore()?.onStep({ nodeName: node, stateUpdate })
+    return stateUpdate
   }
 
   private durable(node: TaskExecutionNodeEnum, call: (state: TaskExecutionStateType) => Promise<Partial<TaskExecutionStateType>>) {
     return async (state: TaskExecutionStateType) => {
       const policy = CorrelationContext.get().policy
-      if (!this.journal || !state.trelloCardId || !policy) return call(state)
+      if (!this.journal || !state.trelloCardId || !policy) return this.callUntracked(node, call, state)
       const key = [node, state.reviewRounds, state.questionRounds, Boolean(state.developerReport?.technicalQuestion)].join(':')
       const access = policies[policy.operation].access
       const mayWrite =
@@ -130,15 +153,16 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
         if (node === TaskExecutionNodeEnum.FINALIZER && policy.confidential)
           return {
             finalMessage: [
-              state.developerReport?.summary,
+              shortenText(state.developerReport?.summary ?? '', LOCAL_SUMMARY_LIMIT),
               ...extractOpenReviewIssues(state).map((issue) => issue.detail),
-              state.documentationReport?.summary,
+              shortenText(state.documentationReport?.summary ?? '', LOCAL_SUMMARY_LIMIT),
               buildStateVerificationNote(state),
             ]
               .filter(Boolean)
               .join('\n'),
             totalCostUsd: 0,
           }
+        await this.listeners.getStore()?.onStart?.(node, state)
         const output = await call(state)
         if (output.executionPlan)
           output.executionPlan = {
@@ -148,7 +172,7 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
         if (isOutsideAuthorizedScope(access, output.developerReport?.changedFiles ?? [])) throw Error('Alteração fora do escopo autorizado')
         return output
       })
-      await this.listener.getStore()?.({ nodeName: node, stateUpdate: result })
+      await this.listeners.getStore()?.onStep({ nodeName: node, stateUpdate: result })
       return result
     }
   }
@@ -159,18 +183,21 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
         TaskExecutionNodeEnum.SUPERVISOR,
         this.durable(
           TaskExecutionNodeEnum.SUPERVISOR,
-          this.withAdvisor(TaskExecutionNodeEnum.SUPERVISOR, this.withReadingSnapshot(this.buildSupervisorNode())),
+          this.withAdvisor(TaskExecutionNodeEnum.SUPERVISOR, this.withReadingSnapshot(this.withMachine(this.buildSupervisorNode()))),
         ),
       )
       .addNode(
         TaskExecutionNodeEnum.DEVELOPER,
-        this.durable(TaskExecutionNodeEnum.DEVELOPER, this.withAdvisor(TaskExecutionNodeEnum.DEVELOPER, this.withCheckedReadings(this.buildDeveloperNode()))),
+        this.durable(
+          TaskExecutionNodeEnum.DEVELOPER,
+          this.withAdvisor(TaskExecutionNodeEnum.DEVELOPER, this.withCheckedReadings(this.withMachine(this.buildDeveloperNode()))),
+        ),
       )
       .addNode(
         TaskExecutionNodeEnum.REVIEWER,
-        this.durable(TaskExecutionNodeEnum.REVIEWER, this.withAdvisor(TaskExecutionNodeEnum.REVIEWER, this.buildReviewerNode())),
+        this.durable(TaskExecutionNodeEnum.REVIEWER, this.withAdvisor(TaskExecutionNodeEnum.REVIEWER, this.withMachine(this.buildReviewerNode()))),
       )
-      .addNode(TaskExecutionNodeEnum.DOCUMENTATION, this.durable(TaskExecutionNodeEnum.DOCUMENTATION, this.buildDocumentationNode()))
+      .addNode(TaskExecutionNodeEnum.DOCUMENTATION, this.durable(TaskExecutionNodeEnum.DOCUMENTATION, this.withMachine(this.buildDocumentationNode())))
       .addNode(TaskExecutionNodeEnum.FINALIZER, this.durable(TaskExecutionNodeEnum.FINALIZER, this.buildFinalizerNode()))
       .addNode(
         TaskExecutionNodeEnum.LEARNING_PATH_ARCHITECT,
@@ -207,6 +234,8 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
       const update = await node(state)
       const blockedPlan = update.executionPlan
       if (!this.argosAdvisor || !blockedPlan?.blockingQuestions.length || !state.trelloCardId || state.advisorRounds >= MAX_ADVISOR_ROUNDS) return update
+      // Autorizar comando é só do dono: o Argos nem é consultado.
+      if (blockedPlan.blockingQuestions.some(isMachineApprovalQuestion)) return update
       const advice = await this.argosAdvisor.advise({
         taskId: state.taskId,
         workspacePath: state.workspacePath,
@@ -242,6 +271,19 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
         advisorRounds,
         totalCostUsd: totalCostUsd + (continued.totalCostUsd ?? 0),
       }
+    }
+  }
+
+  // Pedido ao Hermes que depende do dono para a tarefa aqui, com a pergunta montada dos comandos exatos e não do relatório do agente.
+  private withMachine(node: TaskExecutionNodeType): TaskExecutionNodeType {
+    return async (state) => {
+      const update = await node(state)
+      if (!this.teamMachine || !state.trelloCardId) return update
+      const totalCostUsd = (update.totalCostUsd ?? 0) + this.teamMachine.takeCost(state.taskId)
+      const approvalQuestion = await this.teamMachine.findApprovalQuestion(state.taskId)
+      const executionPlan = update.executionPlan ?? state.executionPlan
+      if (!approvalQuestion || !executionPlan) return { ...update, totalCostUsd }
+      return { ...update, ...buildBlockedQuestion(approvalQuestion, executionPlan), totalCostUsd }
     }
   }
 
@@ -366,6 +408,7 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
         const developerReport = requireStateField(state.developerReport, 'developerReport')
         return {
           request: state.request,
+          planSummary: state.executionPlan?.summary,
           developerSummary: developerReport.summary,
           changedFiles: developerReport.changedFiles,
           openReviewIssues: extractOpenReviewIssues(state),
@@ -445,8 +488,8 @@ function routeAfterDevelopment(state: TaskExecutionStateType): TaskExecutionNode
 }
 
 function routeAfterReview(state: TaskExecutionStateType): TaskExecutionNodeEnum | typeof END {
-  if (isReviewApproved(state)) return TaskExecutionNodeEnum.DOCUMENTATION
   if (hasBlockingQuestions(state)) return END
+  if (isReviewApproved(state)) return TaskExecutionNodeEnum.DOCUMENTATION
   if (state.reviewRounds >= (state.reviewRoundLimit ?? MAX_REVIEW_ROUNDS)) return TaskExecutionNodeEnum.FINALIZER
   return TaskExecutionNodeEnum.DEVELOPER
 }

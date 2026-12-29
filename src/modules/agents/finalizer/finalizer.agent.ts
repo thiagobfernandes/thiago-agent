@@ -16,6 +16,7 @@ export class FinalizerAgent extends BaseAgent<FinalizerInputType> {
   protected buildPrompt(finalizerInput: FinalizerInputType): string {
     return buildPrompt([
       buildPromptSection('Solicitação', finalizerInput.request),
+      ...(finalizerInput.planSummary ? [buildPromptSection('Plano (objetivo)', finalizerInput.planSummary)] : []),
       buildPromptSection('O que foi feito', finalizerInput.developerSummary),
       buildPromptSection('Arquivos alterados', buildPromptList(finalizerInput.changedFiles)),
       buildPromptSection(

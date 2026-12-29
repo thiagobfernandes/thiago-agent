@@ -60,6 +60,19 @@ describe('GitWorktreeTaskWorkspaceAdapter', () => {
     expect(existsSync(path.join(repository, 'feature.ts'))).toBe(false)
   })
 
+  it('should report the delivery when Hermes already committed everything during the task', async () => {
+    const adapter = new GitWorktreeTaskWorkspaceAdapter()
+    const prepared = (await adapter.prepare({ repositoryPath: repository, taskCode: 'ORB-012' }))!
+    const taskWorkspace = { ...prepared, base: 'main' }
+    const delivery = { taskCode: 'ORB-012', title: 'Filtro' }
+    expect((await adapter.deliver(taskWorkspace, delivery)).committed).toBe(false)
+    writeFileSync(path.join(taskWorkspace.path, 'feature.ts'), 'export const feature = 1\n')
+    git(taskWorkspace.path, 'add', '-A')
+    git(taskWorkspace.path, 'commit', '-q', '-m', 'feat: parcial')
+
+    expect(await adapter.deliver(taskWorkspace, delivery)).toMatchObject({ committed: true, commitSha: expect.any(String) })
+  })
+
   it('should not use a worktree outside a git repository', async () => {
     const plainDirectory = path.join(root, 'plain')
     mkdirSync(plainDirectory)

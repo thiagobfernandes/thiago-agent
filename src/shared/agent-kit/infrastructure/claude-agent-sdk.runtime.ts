@@ -34,6 +34,7 @@ import { ClaudeQuotaExhausted, extractRejectionResetsAt, queryAfterQuotaCheck, r
 import { runLocalCodex } from './codex-local.runtime.js'
 import { buildDestructiveCommandHooks } from './destructive-command.hook.js'
 import { buildOperationAccessHooks } from './operation-access.hook.js'
+import { buildExactCommandHooks } from './exact-command.hook.js'
 import { buildSecretFileHooks } from './secret-file.hook.js'
 import { buildUndeclaredMcpToolHooks } from './undeclared-mcp-tool.hook.js'
 
@@ -478,6 +479,9 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
   }
 
   private buildProtectionHooks<Output>(definition: AgentDefinitionType<Output>): NonNullable<NonNullable<Options['hooks']>['PreToolUse']> {
+    // A lista exata substitui o hook de comando destrutivo: o que está nela passou pelo domínio ou pelo "sim" do dono.
+    if (definition.commandAllowlist)
+      return [...buildExactCommandHooks(definition.commandAllowlist), ...buildSecretFileHooks(), ...buildOperationAccessHooks(undefined, true)]
     return [
       ...(this.hasRootAccess(definition) ? [] : buildDestructiveCommandHooks()),
       ...buildSecretFileHooks(),
