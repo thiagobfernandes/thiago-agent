@@ -15,6 +15,7 @@ const DEMAND_CODE_FORMAT = /^[A-Z][A-Z0-9]{1,5}-\d{3,}$/
 export const UNKNOWN_PROJECT_REPLY = 'Não achei esse projeto entre os cadastrados. De qual deles você está falando?'
 export const MISSING_TARGET_REPLY = 'De qual demanda você está falando? Me passa o código (tipo ORB-001) ou o nome do projeto.'
 export const MISSING_ANSWER_TARGET_REPLY = 'Essa resposta é pra qual demanda parada? Me passa o código (tipo ORB-003) que eu sigo com ela.'
+export const MACHINE_OWNER_ONLY_REPLY = 'Isso mexe na máquina do dono, então só ele pode pedir.'
 export const NOTHING_TO_APPROVE_REPLY = 'Não tem nenhum plano esperando aprovação agora. Se for uma demanda específica, me passa o código.'
 
 type ResolutionContextType = {
@@ -30,6 +31,9 @@ type ResolutionContextType = {
 export function resolveConversationDecision(intentOutput: ConversationIntentOutputType, input: ConversationalInputType): ResolvedConversationDecisionType {
   // A resposta a uma demanda parada é o texto dele; sem nota do modelo, vale a mensagem inteira.
   if (intentOutput.intent === Intent.ANSWER && !intentOutput.note?.trim()) intentOutput = { ...intentOutput, note: input.message }
+  // A máquina é só do dono. O projeto citado é contexto do pedido, não o destino.
+  if (intentOutput.intent === Intent.MACHINE && !input.ownerTurn) return clarify(intentOutput, MACHINE_OWNER_ONLY_REPLY)
+  if (intentOutput.intent === Intent.MACHINE) intentOutput = { ...intentOutput, projectSlug: undefined }
   const knownSlugs = (input.projects ?? []).map((projectLine) => projectLine.split(':')[0].trim())
   const suggestedSlug = intentOutput.projectSlug?.trim().toLowerCase() || undefined
   if (suggestedSlug && knownSlugs.length && !knownSlugs.includes(suggestedSlug)) return clarify(intentOutput, UNKNOWN_PROJECT_REPLY)
@@ -66,6 +70,8 @@ function routeIntent(context: ResolutionContextType): Partial<ConversationDecisi
       return intentOutput.specialist || intentOutput.consultMode === ConsultModeEnum.DEBATE ? { action: Action.CONSULT } : { action: Action.REPLY }
     case Intent.RESTART:
       return { action: Action.RESTART }
+    case Intent.MACHINE:
+      return { action: Action.MACHINE }
     default:
       return { action: Action.REPLY }
   }

@@ -23,6 +23,7 @@ describe('ConversationalAgent', () => {
     const [[ownerDefinition], [otherDefinition]] = run.mock.calls as unknown as [[typeof ConversationalDefinition], [typeof ConversationalDefinition]]
     expect(ownerDefinition).toMatchObject({ unrestricted: true, maxTurns: 40, customTools: [profileTool] })
     expect(ownerDefinition.systemPrompt).toContain('Acesso total à máquina')
+    expect(ownerDefinition.systemPrompt).toContain("sempre a intenção 'machine'")
     expect(otherDefinition).toBe(ConversationalDefinition)
   })
 

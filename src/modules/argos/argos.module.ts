@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm'
 import { createEnvironment } from '../../shared/infrastructure/configuration/environment.configuration.js'
 import { OutboxModule } from '../../shared/outbox/index.js'
 import { AgentsModule, ArgosAgent } from '../agents/index.js'
+import { ArgosAdvisorService } from './application/services/argos-advisor.service.js'
 import { ArgosService } from './application/services/argos.service.js'
 import { ArgosProviderEnum } from './domain/enums/argos-provider.enum.js'
 import { ArgosReviewRepositoryPort } from './domain/ports/argos-review.repository.port.js'
@@ -16,6 +17,7 @@ import { AgentReviewProvider } from './infrastructure/providers/agent.review-pro
   imports: [TypeOrmModule.forFeature([ArgosReviewOrmEntity]), OutboxModule, AgentsModule],
   providers: [
     ArgosService,
+    ArgosAdvisorService,
     { provide: ArgosReviewRepositoryPort, useClass: ArgosReviewTypeormRepository },
     {
       provide: ReviewProviderPort,
@@ -27,6 +29,6 @@ import { AgentReviewProvider } from './infrastructure/providers/agent.review-pro
       },
     },
   ],
-  exports: [ArgosService],
+  exports: [ArgosService, ArgosAdvisorService],
 })
 export class ArgosModule {}

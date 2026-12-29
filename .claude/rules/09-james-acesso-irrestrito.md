@@ -14,7 +14,17 @@ O que isso significa no código:
 O que continua igual (não é proteção do dono, é o escopo da decisão):
 
 - Contato que não é o dono continua com o James só de leitura e com todos os hooks.
-- A flag só vale para o papel `conversational`; em qualquer outro agente `unrestricted` é ignorado.
+- A flag só vale para os papéis `conversational` e `machine_operator` (`UNRESTRICTED_ROLES`); em qualquer outro agente `unrestricted` é ignorado.
 - Vale só no runtime Claude.
 
 Pedido para reintroduzir proteção (hook, confirmação, lista de bloqueio, pasta protegida) nesse caminho só com o dono pedindo de novo, por escrito.
+
+## Hermes, o operador da máquina (decisão do dono, 27/12/2026)
+
+O dono pediu um agente responsável só por executar na máquina dele, sem restrição. É o `MachineOperatorAgent` (`src/modules/agents/machine-operator/`).
+
+- O James entende o pedido (intenção `machine`) e passa a instrução; quem executa é o Hermes. O acesso do próprio James não mudou.
+- Só roda na rodada do dono: conferido no `resolveConversationDecision` e de novo no `HandleConversationMessageUseCase`.
+- Não carrega `global/security` (exceção à regra 06): o texto proíbe abrir `.env`. Dado não é ordem e o cuidado com segredo na resposta estão no prompt dele.
+- Sem plano, aprovação ou cartão. Desenvolvimento em projeto da lista continua com o Atlas.
+- Falha vira resposta, não exceção, e a rodada para em 14 minutos: as duas coisas evitam que a reentrega da mensagem execute os comandos de novo.

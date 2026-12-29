@@ -34,6 +34,21 @@ describe('ProjectManagerAgent', () => {
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ allowedTools: [] }), expect.objectContaining({ workspacePath: undefined }))
   })
 
+  it('should read the other allowed folders when planning, and never when answering a status question', async () => {
+    const { run, projectManagerAgent } = buildAgent()
+    const folders = { workspacePath: '/tmp/orbita', readablePaths: ['/home/u/Downloads'] }
+
+    await projectManagerAgent.execute(buildInput(folders))
+    await projectManagerAgent.execute(buildInput({ ...folders, mode: ProjectManagerModeEnum.ANSWER }))
+
+    expect(run).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ allowedTools: expect.arrayContaining([...WORKSPACE_READ_TOOLS, 'Read(//home/u/Downloads/**)']) }),
+      expect.objectContaining({ prompt: expect.stringContaining('/home/u/Downloads') }),
+    )
+    expect(run).toHaveBeenNthCalledWith(2, expect.objectContaining({ allowedTools: [] }), expect.anything())
+  })
+
   it('should keep status questions cheap: no read tools and two turns', async () => {
     const { run, projectManagerAgent } = buildAgent()
 

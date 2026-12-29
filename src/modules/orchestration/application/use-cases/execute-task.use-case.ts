@@ -279,6 +279,7 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
               .join('\n'),
             workspacePath: taskWorkspace?.path ?? project?.workspacePath ?? executeTaskDTO.workspacePath,
             account,
+            readablePaths: project?.readablePaths,
             reviewRoundLimit,
           },
           taskOutputDTO.id,

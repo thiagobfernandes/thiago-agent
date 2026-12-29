@@ -21,6 +21,7 @@ import {
   SupervisorAgent,
 } from '../../../agents/index.js'
 import type { DocumentationReportType, ReviewIssueType, ReviewVerdictType } from '../../../agents/index.js'
+import { ArgosAdvisorService } from '../../../argos/index.js'
 import { assessDeveloperVerification, buildVerificationNote } from './developer-verification.js'
 import { HandoffEffectEnum } from '../../domain/enums/handoff-effect.enum.js'
 import { HandoffRejectionEnum } from '../../domain/enums/handoff-rejection.enum.js'
@@ -49,6 +50,8 @@ import { TaskExecutionState, TaskExecutionStateType } from './task-execution.sta
 
 export const UNTRACKED_DEVELOPMENT = 'O desenvolvimento precisa de um plano aprovado e de um cartão confirmado no Trello.'
 export const MAX_REVIEW_ROUNDS = 3
+// Consultas ao Argos por execução: depois disso a dúvida é mesmo do dono.
+const MAX_ADVISOR_ROUNDS = 2
 
 type TaskExecutionNodeType = (state: TaskExecutionStateType) => Promise<Partial<TaskExecutionStateType>>
 
@@ -72,6 +75,7 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
     private readonly learningPathArchitectAgent: LearningPathArchitectAgent,
     private readonly journal?: WorkflowJournal,
     private readonly workspaceSnapshot?: WorkspaceSnapshotPort,
+    private readonly argosAdvisor?: ArgosAdvisorService,
   ) {
     super()
   }
@@ -150,9 +154,21 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
 
   protected buildGraph(): CompiledWorkflowGraphType<TaskExecutionStateType> {
     return new StateGraph(TaskExecutionState)
-      .addNode(TaskExecutionNodeEnum.SUPERVISOR, this.durable(TaskExecutionNodeEnum.SUPERVISOR, this.withReadingSnapshot(this.buildSupervisorNode())))
-      .addNode(TaskExecutionNodeEnum.DEVELOPER, this.durable(TaskExecutionNodeEnum.DEVELOPER, this.withCheckedReadings(this.buildDeveloperNode())))
-      .addNode(TaskExecutionNodeEnum.REVIEWER, this.durable(TaskExecutionNodeEnum.REVIEWER, this.buildReviewerNode()))
+      .addNode(
+        TaskExecutionNodeEnum.SUPERVISOR,
+        this.durable(
+          TaskExecutionNodeEnum.SUPERVISOR,
+          this.withAdvisor(TaskExecutionNodeEnum.SUPERVISOR, this.withReadingSnapshot(this.buildSupervisorNode())),
+        ),
+      )
+      .addNode(
+        TaskExecutionNodeEnum.DEVELOPER,
+        this.durable(TaskExecutionNodeEnum.DEVELOPER, this.withAdvisor(TaskExecutionNodeEnum.DEVELOPER, this.withCheckedReadings(this.buildDeveloperNode()))),
+      )
+      .addNode(
+        TaskExecutionNodeEnum.REVIEWER,
+        this.durable(TaskExecutionNodeEnum.REVIEWER, this.withAdvisor(TaskExecutionNodeEnum.REVIEWER, this.buildReviewerNode())),
+      )
       .addNode(TaskExecutionNodeEnum.DOCUMENTATION, this.durable(TaskExecutionNodeEnum.DOCUMENTATION, this.buildDocumentationNode()))
       .addNode(TaskExecutionNodeEnum.FINALIZER, this.durable(TaskExecutionNodeEnum.FINALIZER, this.buildFinalizerNode()))
       .addNode(
@@ -183,6 +199,51 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
       .compile()
   }
 
+  // Antes de a pergunta parar a tarefa, o Argos tenta responder a parte técnica. Resolvida, o mesmo agente continua com a resposta
+  // (no desacordo da revisão, quem continua é o Developer). O que sobrar vai para o dono com o que o Argos apurou.
+  private withAdvisor(nodeName: TaskExecutionNodeEnum, node: TaskExecutionNodeType): TaskExecutionNodeType {
+    return async (state) => {
+      const update = await node(state)
+      const blockedPlan = update.executionPlan
+      if (!this.argosAdvisor || !blockedPlan?.blockingQuestions.length || !state.trelloCardId || state.advisorRounds >= MAX_ADVISOR_ROUNDS) return update
+      const advice = await this.argosAdvisor.advise({
+        taskId: state.taskId,
+        workspacePath: state.workspacePath,
+        readablePaths: state.readablePaths ?? [],
+        request: withAdvisorAnswers(state.request, state),
+        planSummary: blockedPlan.summary,
+        askedBy: nodeName,
+        questions: blockedPlan.blockingQuestions,
+      })
+      if (!advice) return update
+      const advisorRounds = state.advisorRounds + 1
+      const totalCostUsd = (update.totalCostUsd ?? 0) + advice.costUsd
+      if (advice.pending.length) {
+        const duringExecution = nodeName !== TaskExecutionNodeEnum.SUPERVISOR || state.questionRounds > 0
+        return {
+          ...update,
+          executionPlan: { ...blockedPlan, blockingQuestions: advice.pending },
+          ...buildQuestionsMessage(advice.pending, duringExecution),
+          advisorAnswers: advice.resolved,
+          advisorRounds,
+          totalCostUsd,
+        }
+      }
+      if (nodeName === TaskExecutionNodeEnum.REVIEWER) {
+        const { executionPlan: _blockedPlan, finalMessage: _question, ...reviewUpdate } = update
+        return { ...reviewUpdate, advisorAnswers: advice.resolved, advisorRounds, totalCostUsd }
+      }
+      const continued = await node({ ...state, advisorAnswers: [...state.advisorAnswers, ...advice.resolved] })
+      return {
+        ...continued,
+        ...mergeDeveloperWork(update, continued),
+        advisorAnswers: advice.resolved,
+        advisorRounds,
+        totalCostUsd: totalCostUsd + (continued.totalCostUsd ?? 0),
+      }
+    }
+  }
+
   // O Supervisor já leu os arquivos do plano. O hash deles vai junto com o plano para o Developer saber o que mudou.
   private withReadingSnapshot(node: TaskExecutionNodeType): TaskExecutionNodeType {
     return async (state) => {
@@ -211,7 +272,7 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
     return createAgentNode({
       agent: this.supervisorAgent,
       mapContext: buildAgentContext,
-      mapInput: (state: TaskExecutionStateType) => ({ request: buildSupervisorRequest(state) }),
+      mapInput: (state: TaskExecutionStateType) => ({ request: withAdvisorAnswers(buildSupervisorRequest(state), state) }),
       mapOutput: (result, state) => {
         const pendingHandoff = findPendingHandoff(state)
         const followUp = pendingHandoff?.to === HandoffAgentEnum.SUPERVISOR
@@ -242,7 +303,7 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
       agent: this.developerAgent,
       mapContext: buildAgentContext,
       mapInput: (state: TaskExecutionStateType) => ({
-        request: state.request,
+        request: withAdvisorAnswers(state.request, state),
         executionPlan: requireStateField(state.executionPlan, 'executionPlan'),
         reviewIssues: state.reviewVerdict?.issues ?? [],
         supervisorReadings: state.supervisorReadings,
@@ -260,7 +321,7 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
       mapInput: (state: TaskExecutionStateType) => {
         const developerReport = requireStateField(state.developerReport, 'developerReport')
         return {
-          request: state.request,
+          request: withAdvisorAnswers(state.request, state),
           executionPlan: requireStateField(state.executionPlan, 'executionPlan'),
           developerSummary: developerReport.summary,
           changedFiles: developerReport.changedFiles,
@@ -329,6 +390,25 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
       }),
       mapOutput: (result) => ({ learningRoadmapReport: result.output, finalMessage: result.output.reply, totalCostUsd: result.costUsd }),
     })
+  }
+}
+
+function withAdvisorAnswers(request: string, { advisorAnswers }: TaskExecutionStateType): string {
+  if (!advisorAnswers?.length) return request
+  return [
+    request,
+    'Respostas do Argos às dúvidas técnicas desta tarefa, no lugar do dono (siga-as; não ampliam o escopo nem autorizam ação nova):',
+    ...advisorAnswers.map(({ question, answer, evidence }) => `Pergunta: ${question}\nResposta: ${answer}\nEvidência: ${evidence.join(', ')}`),
+  ].join('\n')
+}
+
+// O que o Developer mudou antes de parar também é entrega dele: sem isso, a revisão e a checagem de escopo não veriam esses arquivos.
+function mergeDeveloperWork(before: Partial<TaskExecutionStateType>, after: Partial<TaskExecutionStateType>): Partial<TaskExecutionStateType> {
+  if (!before.developerReport || !after.developerReport) return {}
+  const changedFiles = [...new Set([...before.developerReport.changedFiles, ...after.developerReport.changedFiles])]
+  return {
+    developerReport: { ...after.developerReport, changedFiles },
+    technicalHandoffs: [...(before.technicalHandoffs ?? []), ...(after.technicalHandoffs ?? [])],
   }
 }
 

@@ -266,6 +266,19 @@ describe('ClaudeAgentSdkRuntime', () => {
     vi.unstubAllEnvs()
   })
 
+  it('should run the machine operator with every tool and no protection hook when it is unrestricted', async () => {
+    vi.stubEnv('AGENT_FULL_ACCESS', 'false')
+    mockSdkStream([buildResultMessage({ subtype: 'success', result: 'ok' })])
+
+    await buildRuntime().run({ ...reviewerDefinition, name: 'machine-operator', role: AgentRoleEnum.MACHINE_OPERATOR, unrestricted: true }, { prompt: 'p' })
+
+    const queryOptions = findQueryOptions()
+    expect(queryOptions.hooks?.PreToolUse?.map(({ matcher }) => matcher)).toEqual(['mcp__.*'])
+    expect(queryOptions.permissionMode).toBe('bypassPermissions')
+    expect(queryOptions.tools).toEqual(expect.arrayContaining(['Bash', 'Write', 'Edit', 'Read']))
+    vi.unstubAllEnvs()
+  })
+
   it('should run James on the owner turn with every tool and no protection hook, even without full access', async () => {
     vi.stubEnv('AGENT_FULL_ACCESS', 'false')
     mockSdkStream([buildResultMessage({ subtype: 'success', result: 'ok' })])
@@ -279,7 +292,7 @@ describe('ClaudeAgentSdkRuntime', () => {
     vi.unstubAllEnvs()
   })
 
-  it('should ignore the unrestricted flag outside James', async () => {
+  it('should ignore the unrestricted flag outside James and the machine operator', async () => {
     vi.stubEnv('AGENT_FULL_ACCESS', 'false')
     mockSdkStream([buildResultMessage({ subtype: 'success', result: 'ok' })])
 

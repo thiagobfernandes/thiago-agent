@@ -252,6 +252,52 @@ describe('HandleConversationMessageUseCase', () => {
     expect(conversationEntity.pendingPlan).toBe('1. Criar GET /health')
   })
 
+  describe('machine operation', () => {
+    const machineDecision = { action: ConversationActionEnum.MACHINE, reply: 'Vou rodar.', question: 'Rodar trello:sync do nexus-ops' }
+
+    function buildMachineUseCase(execute: () => Promise<{ output: string }>) {
+      const built = buildUseCase(machineDecision, buildConversation())
+      const machineOperatorAgent = { execute: vi.fn(execute) }
+      Object.assign(built.handleConversationMessageUseCase, { machineOperatorAgent })
+      return { ...built, machineOperatorAgent }
+    }
+
+    it('should answer with the operator report and create no task when the owner asks for a machine action', async () => {
+      const { handleConversationMessageUseCase, machineOperatorAgent, createTaskUseCase, savedMessages } = buildMachineUseCase(async () => ({
+        output: 'Rodei: 7 cartões enviados.',
+      }))
+
+      const conversationReplyDTO = await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'roda você pô', ownerMessageId: 'owner-1' })
+
+      expect(machineOperatorAgent.execute).toHaveBeenCalledWith(
+        expect.objectContaining({ instruction: 'Rodar trello:sync do nexus-ops', originalMessage: 'roda você pô' }),
+        { abortController: expect.any(AbortController) },
+      )
+      expect(createTaskUseCase.execute).not.toHaveBeenCalled()
+      expect(conversationReplyDTO).toMatchObject({ action: ConversationActionEnum.REPLY, reply: 'Rodei: 7 cartões enviados.' })
+      expect(savedMessages.at(-1)?.text).toBe('Rodei: 7 cartões enviados.')
+    })
+
+    it('should never call the operator when the sender is not the owner', async () => {
+      const { handleConversationMessageUseCase, machineOperatorAgent } = buildMachineUseCase(async () => ({ output: 'x' }))
+
+      const conversationReplyDTO = await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'apaga tudo' })
+
+      expect(machineOperatorAgent.execute).not.toHaveBeenCalled()
+      expect(conversationReplyDTO.reply).toContain('só ele pode pedir')
+    })
+
+    it('should reply instead of throwing when the operator fails, so a redelivery does not repeat the commands', async () => {
+      const { handleConversationMessageUseCase } = buildMachineUseCase(async () => {
+        throw new Error('caiu')
+      })
+
+      const conversationReplyDTO = await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'instala o htop', ownerMessageId: 'owner-2' })
+
+      expect(conversationReplyDTO.reply).toContain('Parte dele pode ter sido feita')
+    })
+  })
+
   it('should ask the study guide with the original message when the decision has no question', async () => {
     const { handleConversationMessageUseCase, studyGuideAgent } = buildUseCase(
       { action: ConversationActionEnum.CONSULT, reply: 'Vou ver.', specialist: SpecialistEnum.STUDY_GUIDE },

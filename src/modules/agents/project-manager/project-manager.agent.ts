@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import { BaseAgent } from '../../../shared/agent-kit/application/base.agent.js'
 import { AgentRuntimePort } from '../../../shared/agent-kit/application/ports/agent-runtime.port.js'
+import { allowReadingFolder } from '../../../shared/agent-kit/domain/agent-tool.js'
 import { AgentDefinitionType } from '../../../shared/agent-kit/domain/agent-definition.type.js'
 import { AgentExecutionResultType, AgentRunContextType } from '../../../shared/agent-kit/domain/agent-execution.type.js'
 import { buildPrompt, buildPromptList, buildPromptSection } from '../prompt-section.builder.js'
@@ -29,7 +30,9 @@ export class ProjectManagerAgent extends BaseAgent<ProjectManagerInputType, Proj
   protected definitionFor(projectManagerInput: ProjectManagerInputType): AgentDefinitionType<ProjectManagerOutputType> {
     const definition = DEFINITIONS[projectManagerInput.mode]
     // Sem diretório do projeto, o cwd seria o do NOUS: nada de leitura, para o plano não se basear no repositório errado.
-    const readable = projectManagerInput.workspacePath ? definition : { ...definition, allowedTools: [] }
+    const readable = projectManagerInput.workspacePath
+      ? { ...definition, allowedTools: [...definition.allowedTools, ...findExtraFolders(projectManagerInput).flatMap(allowReadingFolder)] }
+      : { ...definition, allowedTools: [] }
     return projectManagerInput.tools?.length
       ? { ...readable, customTools: projectManagerInput.tools, maxTurns: Math.max(readable.maxTurns, TOOL_TURNS[projectManagerInput.mode]) }
       : readable
@@ -39,6 +42,7 @@ export class ProjectManagerAgent extends BaseAgent<ProjectManagerInputType, Proj
     return buildPrompt([
       buildPromptSection('Modo', MODE_NAMES[projectManagerInput.mode]),
       buildPromptSection(REQUEST_SECTIONS[projectManagerInput.mode], projectManagerInput.request),
+      buildPromptSection('Outras pastas que você pode ler (caminho absoluto)', findExtraFolders(projectManagerInput).join('\n')),
       buildPromptSection('Projetos', buildPromptList(projectManagerInput.projects.map((projectSnapshot) => formatProject(projectSnapshot)))),
       buildPromptSection('Tarefas', buildPromptList(projectManagerInput.tasks.map((projectTaskSnapshot) => formatTask(projectTaskSnapshot)))),
       buildPromptSection('Atividades recentes', buildPromptList(projectManagerInput.recentActivities)),
@@ -67,6 +71,11 @@ const REQUEST_SECTIONS = {
   [ProjectManagerModeEnum.ANSWER]: 'Pergunta',
   [ProjectManagerModeEnum.ROADMAP]: 'Tema do roadmap',
 } as const
+
+// Consulta de status não lê arquivos; sem diretório de projeto, também não.
+function findExtraFolders({ mode, workspacePath, readablePaths }: ProjectManagerInputType): string[] {
+  return workspacePath && mode !== ProjectManagerModeEnum.ANSWER ? (readablePaths ?? []) : []
+}
 
 function formatProject(projectSnapshot: ProjectSnapshotType): string {
   const objectives = projectSnapshot.objectives.length > 0 ? `; objetivos: ${projectSnapshot.objectives.join(' | ')}` : ''

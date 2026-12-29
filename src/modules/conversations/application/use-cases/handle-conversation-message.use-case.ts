@@ -1,4 +1,5 @@
 import { redactSecretText } from '../../../../shared/application/secret-text.redactor.js'
+import { AgentRoleEnum } from '../../../../shared/agent-kit/domain/agent-role.enum.js'
 import { classifyRequest, policies } from '../../../../shared/agent-kit/domain/operation-policy.js'
 import { isInvalidStructuredOutput } from '../../../../shared/agent-kit/domain/agent-output.error.js'
 import { AtlasService, type AtlasTurn, type ConversationScopeType, type HumanAnswerTargetType } from '../../../project-management/index.js'
@@ -16,6 +17,8 @@ import {
   ConversationActionEnum,
   ConversationIntentEnum,
   ConversationalAgent,
+  MACHINE_OWNER_ONLY_REPLY,
+  MachineOperatorAgent,
   MastersAdvisorAgent,
   ProjectIntentEnum,
   SpecialistEnum,
@@ -55,6 +58,12 @@ import {
 const INVALID_DECISION_REPLY = 'Não consegui entender direito o que você quer agora. Me fala de outro jeito?'
 const PROJECT_MANAGER_UNAVAILABLE_REPLY = 'A gestão de projetos está desligada agora, então não consegui passar isso pro Atlas.'
 
+// Menor que a reserva do evento (15 min em InboundEventService): passada a reserva, a reentrega executaria tudo de novo.
+const MACHINE_OPERATION_TIMEOUT_MS = 14 * 60_000
+const MACHINE_UNAVAILABLE_REPLY = 'O Hermes, que mexe na máquina, está desligado agora. Não executei nada.'
+const MACHINE_TIMEOUT_REPLY = 'Parei o Hermes porque passou de 14 minutos. Parte do pedido pode ter sido feita. Quer que ele confira o que ficou pronto?'
+const MACHINE_FAILED_REPLY = 'O Hermes parou por um erro no meio do pedido. Parte dele pode ter sido feita. Quer que ele confira antes de repetir?'
+
 const RESTRICTED_CONTEXT_REPLY =
   'Contexto restrito. Para consultar o andamento, informe o projeto e peça o status. Para trabalho técnico, descreva a tarefa no projeto.'
 
@@ -86,6 +95,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     private readonly technicalDebate?: TechnicalDebateService,
     private readonly operationalQueries?: OperationalQueryService,
     private readonly replyReview?: ReplyReviewService,
+    private readonly machineOperatorAgent?: MachineOperatorAgent,
   ) {}
 
   // Entrega repetida do mesmo evento do canal (reconexão, reinício) não decide de novo nem duplica efeitos.
@@ -274,6 +284,8 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     const routedReply = await this.followRoute(routeConversation(initialDecision, routeContext), routeInput)
     if (routedReply) return replyManaged(routedReply)
 
+    if (initialDecision.action === ConversationActionEnum.MACHINE)
+      return replyManaged(ownerMessageId ? await this.operateMachine(initialDecision, text, safeHistory, scope) : MACHINE_OWNER_ONLY_REPLY)
     const consultedDecision = await this.consultSpecialistWhenNeeded(initialDecision, text, scope)
     // A rodada pedida pelo revisor não é do dono: roda só de leitura e dela só o texto é aproveitado.
     const conversationDecision =
@@ -532,6 +544,42 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     if (!specialist) return { ...conversationDecision, action: ConversationActionEnum.REPLY }
     const agentExecutionResult = await this.findSpecialistAgent(specialist).execute({ question: question?.trim() || text })
     return { ...conversationDecision, reply: agentExecutionResult.output }
+  }
+
+  // Fora da transação e sem revisão automática: a resposta é o relato do que foi feito. Falha vira resposta, nunca exceção:
+  // liberar o evento faria a reentrega do canal executar os mesmos comandos de novo.
+  private async operateMachine(
+    conversationDecision: ConversationDecisionType,
+    text: string,
+    recentMessages: ConversationMessageEntity[],
+    scope?: ConversationScopeType,
+  ): Promise<string> {
+    if (!this.machineOperatorAgent) return MACHINE_UNAVAILABLE_REPLY
+    const machineOperatorAgent = this.machineOperatorAgent
+    const abortController = new AbortController()
+    const timeout = setTimeout(() => abortController.abort(), MACHINE_OPERATION_TIMEOUT_MS)
+    const operate = () =>
+      machineOperatorAgent.execute(
+        {
+          instruction: conversationDecision.question?.trim() || text,
+          originalMessage: text,
+          history: recentMessages.map((conversationMessageEntity) => mapConversationTurn(conversationMessageEntity)),
+        },
+        { abortController },
+      )
+    const project = scope?.project
+    try {
+      // Projeto profissional: mesma conta de trabalho do James nesta rodada.
+      const agentExecutionResult = project
+        ? await CorrelationContext.run({ contextProject: { slug: project.slug, professional: project.professional } }, operate)
+        : await operate()
+      return agentExecutionResult.output
+    } catch (error) {
+      this.logger.error({ event: LogEventEnum.MACHINE_OPERATION_FAILED, agentRole: AgentRoleEnum.MACHINE_OPERATOR, error })
+      return abortController.signal.aborted ? MACHINE_TIMEOUT_REPLY : MACHINE_FAILED_REPLY
+    } finally {
+      clearTimeout(timeout)
+    }
   }
 
   // Debate a pedido (RM-027): só leitura do problema, sem tarefa, sem workspace e sem publicação. Desligado, informa o limite.

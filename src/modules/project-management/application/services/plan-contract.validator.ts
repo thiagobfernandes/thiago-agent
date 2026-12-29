@@ -1,3 +1,4 @@
+import { basename } from 'node:path'
 import { policies } from '../../../../shared/agent-kit/domain/operation-policy.js'
 import type { PlannedTaskType } from '../../../agents/index.js'
 import type { ProjectEntity } from '../../domain/entities/project.entity.js'
@@ -38,13 +39,21 @@ export function findPlanContractViolations(
 
 // Repositórios efetivos: os que o plano declarou e o projeto tem; numa auditoria, só os que o pedido autorizou.
 export function findEffectiveRepositories(project: ProjectEntity, record: OperationalRecord, contract: PlanContractType): string[] {
-  const allowed = record.auditRepositories?.length ? record.auditRepositories : project.repositories
+  const allowed = findAllowedRepositories(project, record)
   const declared = (contract.repositories ?? []).filter((repository) => allowed.includes(repository))
   return declared.length ? declared : allowed
 }
 
+// Projeto sem lista é de um repositório só: vale o dele, senão todo plano que leu o código seria recusado. Fica aqui, e não
+// em ProjectEntity.repositories, porque aquela lista entra na assinatura das aprovações já dadas.
+function findAllowedRepositories(project: ProjectEntity, record: OperationalRecord): string[] {
+  if (record.auditRepositories?.length) return record.auditRepositories
+  if (project.repositories.length) return project.repositories
+  return [...new Set([...(project.workspacePath ? [basename(project.workspacePath)] : []), ...project.hostRepositories])]
+}
+
 function findForeignRepositories(project: ProjectEntity, record: OperationalRecord, repositories: string[]): string[] {
-  const allowed = record.auditRepositories?.length ? record.auditRepositories : project.repositories
+  const allowed = findAllowedRepositories(project, record)
   return repositories.filter((repository) => !allowed.includes(repository)).map((repository) => 'repositório fora do escopo autorizado: ' + repository)
 }
 

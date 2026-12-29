@@ -82,6 +82,27 @@ describe('ReceiveWhatsAppMessageUseCase', () => {
     expect(restartApplicationUseCase.execute).not.toHaveBeenCalled()
   })
 
+  it('should send one processing notice when the reply takes long and none when it is fast', async () => {
+    vi.useFakeTimers()
+    try {
+      const reply = buildConversationReply(ConversationActionEnum.REPLY, 'Pronto')
+      const { receiveWhatsAppMessageUseCase, handleConversationMessageUseCase, callOrder } = buildUseCase(reply, async () => ({ restartScheduled: true }))
+
+      await receiveWhatsAppMessageUseCase.execute(incomingMessage)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(callOrder).toEqual(['send:Pronto'])
+
+      handleConversationMessageUseCase.execute.mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve(reply), 180_000)))
+      const slowExecution = receiveWhatsAppMessageUseCase.execute(incomingMessage)
+      await vi.advanceTimersByTimeAsync(180_000)
+      await slowExecution
+
+      expect(callOrder).toEqual(['send:Pronto', expect.stringContaining('send:Recebi!'), 'send:Pronto'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('should confirm the delivery of the reply right after sending it', async () => {
     const reply = Object.assign(buildConversationReply(ConversationActionEnum.REPLY, 'Oi'), { eventId: 'm1' })
     const { receiveWhatsAppMessageUseCase, confirmReplySentUseCase, callOrder } = buildUseCase(reply, async () => ({ restartScheduled: true }))
@@ -254,7 +275,10 @@ describe('ReceiveWhatsAppMessageUseCase with audio', () => {
 
     expect(conversationReplyDTO).toBeUndefined()
     expect(handleConversationMessageUseCase.execute).not.toHaveBeenCalled()
-    expect(whatsAppMessenger.sendText).toHaveBeenCalledExactlyOnceWith(CHAT_JID, 'Não consegui transcrever seu áudio. Pode mandar de novo ou escrever em texto?')
+    expect(whatsAppMessenger.sendText).toHaveBeenCalledExactlyOnceWith(
+      CHAT_JID,
+      'Não consegui transcrever seu áudio. Pode mandar de novo ou escrever em texto?',
+    )
   })
 
   it('should warn the chat without transcribing when the audio download fails', async () => {
@@ -280,7 +304,10 @@ describe('ReceiveWhatsAppMessageUseCase with audio', () => {
 
     expect(transcribeAudioUseCase.execute).not.toHaveBeenCalled()
     expect(handleConversationMessageUseCase.execute).not.toHaveBeenCalled()
-    expect(whatsAppMessenger.sendText).toHaveBeenCalledExactlyOnceWith(CHAT_JID, 'Não consegui transcrever seu áudio. Pode mandar de novo ou escrever em texto?')
+    expect(whatsAppMessenger.sendText).toHaveBeenCalledExactlyOnceWith(
+      CHAT_JID,
+      'Não consegui transcrever seu áudio. Pode mandar de novo ou escrever em texto?',
+    )
   })
 
   it('should not log the transcript when the audio is transcribed', async () => {

@@ -33,6 +33,8 @@ export type ProjectManagerInputType = {
   recentActivities: string[]
   // Diretório do projeto: o Atlas lê o código e as regras dele antes de planejar. Sem ele, planeja sem ferramentas de leitura.
   workspacePath?: string
+  // Outras pastas da máquina que ele pode ler ao planejar (nunca as de projeto profissional ou confidencial).
+  readablePaths?: string[]
 }
 
 export type ProjectManagerOutputType = AgentOutputType<typeof ProjectManagerPlanningDefinition>

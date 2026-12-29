@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { Injectable, Logger, Optional } from '@nestjs/common'
+import { AgentRoleEnum } from '../../../../shared/agent-kit/domain/agent-role.enum.js'
 import { redactSecretText } from '../../../../shared/application/secret-text.redactor.js'
 import { createEnvironment } from '../../../../shared/infrastructure/configuration/environment.configuration.js'
 import { LogEventEnum } from '../../../../shared/observability/logger/log-event.enum.js'
@@ -47,7 +48,7 @@ export class ArgosService {
     try {
       return await this.reviewEligible(argosSubject)
     } catch (error) {
-      this.logger.error({ event: LogEventEnum.ARGOS_REVIEW_FAILED, error })
+      this.logger.error({ event: LogEventEnum.ARGOS_REVIEW_FAILED, agentRole: AgentRoleEnum.ARGOS, error })
       return undefined
     }
   }
@@ -66,7 +67,7 @@ export class ArgosService {
         payload: { text: buildDeliveryNotice(argosReview) },
       })
     } catch (error) {
-      this.logger.error({ event: LogEventEnum.ARGOS_REVIEW_FAILED, error })
+      this.logger.error({ event: LogEventEnum.ARGOS_REVIEW_FAILED, agentRole: AgentRoleEnum.ARGOS, error })
     }
   }
 
@@ -107,6 +108,7 @@ export class ArgosService {
     await this.argosReviewRepository.append(argosReview)
     this.logger.log({
       event: LogEventEnum.ARGOS_REVIEW_RECORDED,
+      agentRole: AgentRoleEnum.ARGOS,
       verdict: argosReview.verdict,
       action: argosReview.recommendedAction,
       provider,
@@ -184,7 +186,7 @@ export class ArgosService {
 
   private registerFailure(error: unknown): void {
     this.consecutiveFailures += 1
-    this.logger.warn({ event: LogEventEnum.ARGOS_REVIEW_FAILED, consecutiveFailures: this.consecutiveFailures, error })
+    this.logger.warn({ event: LogEventEnum.ARGOS_REVIEW_FAILED, agentRole: AgentRoleEnum.ARGOS, consecutiveFailures: this.consecutiveFailures, error })
     if (this.consecutiveFailures < this.environment.ARGOS_CIRCUIT_FAILURES) return
     this.circuitOpenUntil = Date.now() + this.environment.ARGOS_CIRCUIT_COOLDOWN_MS
     this.consecutiveFailures = 0

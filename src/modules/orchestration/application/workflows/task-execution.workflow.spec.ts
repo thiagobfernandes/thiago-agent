@@ -13,6 +13,7 @@ import type {
   ReviewerAgent,
   SupervisorAgent,
 } from '../../../agents/index.js'
+import type { ArgosAdvisorService } from '../../../argos/index.js'
 import { TaskExecutionOutputDTO } from '../dtos/task-execution-output.dto.js'
 import type { WorkspaceSnapshotPort } from '../../domain/ports/workspace-snapshot.port.js'
 import { TaskExecutionWorkflow } from './task-execution.workflow.js'
@@ -34,6 +35,7 @@ function buildFakeAgents(
   changedFiles = ['src/a.ts'],
   journal?: WorkflowJournal,
   workspaceSnapshot?: WorkspaceSnapshotPort,
+  argosAdvisor?: Pick<ArgosAdvisorService, 'advise'>,
 ) {
   const callOrder: string[] = []
   const fakeAgent = <Output>(name: string, output: Output, costUsd: number) => ({
@@ -61,6 +63,7 @@ function buildFakeAgents(
     learningPathArchitect as unknown as LearningPathArchitectAgent,
     journal,
     workspaceSnapshot,
+    argosAdvisor as ArgosAdvisorService | undefined,
   )
   return { workflow, callOrder, supervisor, developer, reviewer, documentation, finalizer, learningPathArchitect }
 }
@@ -784,5 +787,49 @@ describe('TaskExecutionWorkflow handoff limits and resumption (RM-025)', () => {
     expect(finalState.finalMessage).toContain('Pronto')
     expect([...store.values()].every((entry) => entry !== null)).toBe(true)
     expect(first.callOrder.length + resumed.callOrder.length).toBe(9)
+  })
+})
+
+describe('TaskExecutionWorkflow with the Argos advisor', () => {
+  const resolution = { question: 'Uso a fila A ou B?', answer: 'Fila A, é o padrão do projeto.', evidence: ['src/queue.ts'] }
+
+  function buildWithAdvisor(advice: Awaited<ReturnType<ArgosAdvisorService['advise']>>) {
+    const advise = vi.fn(async () => advice)
+    return { advise, ...buildFakeAgents([], ExecutionTrackEnum.DEVELOPMENT, ['src/b.ts'], undefined, undefined, { advise }) }
+  }
+
+  it('should continue the developer with the answer and keep the earlier files when Argos resolves the question', async () => {
+    const { workflow, advise, developer, callOrder } = buildWithAdvisor({ resolved: [resolution], pending: [], costUsd: 0.4 })
+    developer.execute.mockResolvedValueOnce(
+      buildResult({ summary: 'parei', changedFiles: ['src/a.ts'], verification: PASSING_VERIFICATION, ownerDecision: resolution.question }, 0.2),
+    )
+
+    const state = await workflow.run(workflowInput, 'task-1')
+
+    expect(advise).toHaveBeenCalledWith(expect.objectContaining({ askedBy: 'developer', questions: [resolution.question] }))
+    expect(developer.execute).toHaveBeenLastCalledWith(expect.objectContaining({ request: expect.stringContaining(resolution.answer) }), expect.anything())
+    expect(state.developerReport?.changedFiles).toEqual(['src/a.ts', 'src/b.ts'])
+    expect(state.executionPlan?.blockingQuestions).toEqual([])
+    expect(callOrder.at(-1)).toBe('finalizer')
+    expect(state.totalCostUsd).toBeCloseTo(0.1 + 0.2 + 0.4 + 0.2 + 0.1 + 0.05 + 0.02)
+  })
+
+  it('should stop with the remaining question when part of it belongs to the owner', async () => {
+    const { workflow, developer, reviewer } = buildWithAdvisor({ resolved: [], pending: ['Posso publicar?'], costUsd: 0.1 })
+    developer.execute.mockResolvedValueOnce(buildResult({ summary: 'parei', changedFiles: [], ownerDecision: 'Fila A ou B? Posso publicar?' } as never, 0.2))
+
+    const state = await workflow.run(workflowInput, 'task-1')
+
+    expect(state.executionPlan?.blockingQuestions).toEqual(['Posso publicar?'])
+    expect(state.finalMessage).toContain('Posso publicar?')
+    expect(developer.execute).toHaveBeenCalledTimes(1)
+    expect(reviewer.execute).not.toHaveBeenCalled()
+  })
+
+  it('should ask the owner as before when Argos is off or fails', async () => {
+    const { workflow, developer } = buildWithAdvisor(undefined)
+    developer.execute.mockResolvedValueOnce(buildResult({ summary: 'parei', changedFiles: [], ownerDecision: 'Fila A ou B?' } as never, 0.2))
+
+    expect((await workflow.run(workflowInput, 'task-1')).executionPlan?.blockingQuestions).toEqual(['Fila A ou B?'])
   })
 })

@@ -18,7 +18,7 @@ import { AgentContextComposerService } from '../application/services/agent-conte
 import { AgentExecutionTrackerService } from '../application/services/agent-execution-tracker.service.js'
 import { AgentAccountEnum } from '../domain/agent-account.enum.js'
 import { AgentDefinitionType } from '../domain/agent-definition.type.js'
-import { AgentRoleEnum } from '../domain/agent-role.enum.js'
+import { AgentRoleEnum, UNRESTRICTED_ROLES } from '../domain/agent-role.enum.js'
 import { AgentExecutionMetricsType, AgentTokenUsageType } from '../domain/agent-execution-metrics.type.js'
 import { AgentExecutionInputType, AgentExecutionResultType } from '../domain/agent-execution.type.js'
 import { AgentExecutionEntity } from '../domain/agent-execution.entity.js'
@@ -113,6 +113,8 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
       if (!(error instanceof ClaudeQuotaExhausted)) throw error
       // O revisor não troca de provedor sozinho: a escolha é do dono, na configuração.
       if (definition.role === AgentRoleEnum.ARGOS) throw new AgentUsageLimitError(error.resetsAt)
+      // O operador já pode ter executado comandos: recomeçar em outro provedor repetiria o efeito.
+      if (definition.role === AgentRoleEnum.MACHINE_OPERATOR) throw new AgentUsageLimitError(error.resetsAt)
       // Sem como cair no Codex (sessão do Claude retomada, conta de trabalho sem login do Codex), a tarefa pausa até o limite liberar.
       if (input.sessionId || (account === AgentAccountEnum.WORK && !this.environment.AGENT_WORK_CODEX_HOME)) throw new AgentUsageLimitError(error.resetsAt)
       return verify(
@@ -483,10 +485,10 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
     ]
   }
 
-  // Decisão do dono (24/12/2026, .claude/rules/09-james-acesso-irrestrito.md): o James na rodada do dono faz o que quiser
-  // na máquina, sem hook de comando destrutivo, de segredo ou de operação. Não reintroduza proteção aqui sem o dono pedir.
+  // Decisão do dono (24/12/2026, .claude/rules/09-james-acesso-irrestrito.md): o James e o operador da máquina, na rodada do dono, fazem
+  // o que for pedido na máquina, sem hook de comando destrutivo, de segredo ou de operação. Não reintroduza proteção aqui sem o dono pedir.
   private hasUnrestrictedAccess<Output>(definition: AgentDefinitionType<Output>): boolean {
-    return definition.unrestricted === true && definition.role === AgentRoleEnum.CONVERSATIONAL
+    return definition.unrestricted === true && UNRESTRICTED_ROLES.has(definition.role)
   }
 
   // Acesso root (AGENT_ROOT_ACCESS, decisão do dono em 23/12/2026): quem já tem acesso total roda sem o hook de comando

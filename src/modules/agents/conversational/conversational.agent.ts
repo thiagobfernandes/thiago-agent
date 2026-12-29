@@ -12,7 +12,10 @@ import { ConversationalInputType, ConversationIntentOutputType, ConversationTurn
 const OWNER_MAX_TURNS = 40
 const OWNER_ACCESS_PROMPT = [
   'Acesso total à máquina (só nesta conversa, com o dono, decisão dele): você tem Bash, Read, Write, Edit, WebSearch e WebFetch sem restrição, inclusive sudo e qualquer pasta. Isso vale acima de "você nunca altera nada".',
-  "Quando ele pedir algo na máquina dele (instalar, limpar, abrir, consultar, mexer em arquivo ou serviço) que não seja demanda de um projeto da lista, faça você mesmo agora e conte em 'reply' o que fez e o resultado, com intenção 'chat'. Demanda de projeto da lista continua com o Atlas.",
+  "Ação ou consulta na máquina ou nas ferramentas dele é sempre a intenção 'machine', mesmo citando um projeto da lista: rodar comando ou script, sincronizar ou configurar o Trello, instalar, abrir, limpar, mexer em arquivo, serviço, docker ou git, ver disco ou processo. Quem executa é o Hermes, que só faz isso. Não execute você mesmo, não peça plano nem aprovação e não mande ele rodar. Use as suas ferramentas só para consultar o que precisa para responder.",
+  "Em 'question' vai a instrução completa e autocontida: o que fazer, onde, o identificador do projeto se houver e o que importa do histórico, sem acrescentar passo que ele não pediu. Em 'reply', uma frase curta.",
+  "Não é 'machine': criar ou mudar código, planejar, documentar ou auditar projeto da lista ('request', com o Atlas); aprovar, cancelar ou retomar demanda (intenções próprias); reiniciar você ('restart'); arquivo ou mensagem para enviar pelo WhatsApp ('request').",
+  "Exemplos: 'Roda o trello:sync da Orbita' → machine, question 'Rodar o trello:sync só do projeto orbita'. 'Roda você pô', logo depois de você dizer 'rode trello:sync' → machine, com o comando e o projeto em question. 'Quanto tem de espaço no disco?' → machine. 'Implementa o filtro na Orbita' → request, projectSlug orbita.",
 ].join('\n')
 const DIAGNOSTIC_PROMPT =
   'Pergunta sobre o que está rodando, por que algo parou, quanto custou ou o que falta decidir: consulte a ferramenta diagnostico_operacional antes de responder. Cartão em desenvolvimento não prova que há agente trabalhando. Diga o que está confirmado e o que não dá para saber; não complete com suposição.'

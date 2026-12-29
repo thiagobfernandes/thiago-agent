@@ -12,6 +12,7 @@ import { ExceptionStatusEnum } from '../../../../shared/domain/enums/exception-s
 import { DomainException } from '../../../../shared/domain/exceptions/domain.exception.js'
 import { CreateTaskUseCase, FindTaskByIdUseCase, RequeueTaskUseCase, TaskOriginEnum, TaskStatusEnum } from '../../../tasks/index.js'
 import type { ProjectEntity } from '../../domain/entities/project.entity.js'
+import { ProjectCategoryEnum } from '../../domain/enums/project-category.enum.js'
 import type { ProjectTaskEntity } from '../../domain/entities/project-task.entity.js'
 import { ProjectExecutionStageEnum as Stage } from '../../domain/enums/project-execution-stage.enum.js'
 import { ProjectTaskStatusEnum as Status } from '../../domain/enums/project-task-status.enum.js'
@@ -193,7 +194,7 @@ export class ProjectExecutionService {
         task.code + ' · Pergunta respondida pelo proprietário. Continua com a decisão dele.',
         'answer:' + execution.id,
       )
-      return task.code + ' destravada com a sua resposta. Sigo assim que o cartão estiver em Desenvolvimento, sem abrir demanda nova.'
+      return task.code + ' destravada com a sua resposta. Está na fila e eu aviso aqui quando um agente começar, sem abrir demanda nova.'
     })
   }
 
@@ -448,9 +449,16 @@ export class ProjectExecutionService {
         reviewer: [...(this.gateway?.tools(project, AgentRoleEnum.REVIEWER) ?? []), ...this.findRepositoryTools(project, AgentRoleEnum.REVIEWER)],
       },
       workspacePath: project.workspacePath,
+      readablePaths: policy?.professional || policy?.confidential ? [] : await this.findOwnProjectPaths(),
       context: project.knowledgeContext,
       taskBudget: project.findSettingNumber('taskBudgetUsd') ?? this.config.PROJECT_TASK_BUDGET_USD,
     }
+  }
+
+  // Todos menos os profissionais: código de trabalho não entra em tarefa da conta pessoal.
+  private async findOwnProjectPaths(): Promise<string[]> {
+    const ownProjects = (await this.projects.findAllActive()).filter((project) => project.category !== ProjectCategoryEnum.PROFESSIONAL)
+    return [...new Set(ownProjects.flatMap((project) => project.workspacePath ?? []))]
   }
 
   private findRepositoryTools(project: ProjectEntity, role: AgentRoleEnum) {

@@ -22,9 +22,11 @@ export type AgentDefinitionType<Output = string> = {
   maxTurns: number
   outputSchema?: z.ZodType<Output>
   economyModel?: boolean
-  // Decisão do dono (24/12/2026, regra .claude/rules/09-james-acesso-irrestrito.md): o James, na rodada do dono, roda sem
+  // Decisão do dono (24/12/2026, regra .claude/rules/09-james-acesso-irrestrito.md): o James e o operador da máquina, na rodada do dono, rodam sem
   // nenhuma restrição na máquina (todas as ferramentas, sem hook de comando destrutivo nem de segredo). Não restringir.
   unrestricted?: boolean
+  // Consultor de uma tarefa aprovada (Argos): roda dentro dela só com leitura. Nos outros papéis não tem efeito.
+  taskAdvisor?: boolean
   model?: string
   // Provedor escolhido pela configuração. Só vale para o Argos; os outros agentes seguem o roteamento por conta.
   provider?: AgentProviderEnum

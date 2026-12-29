@@ -47,6 +47,10 @@ export enum LogEventEnum {
   WHATSAPP_STARTUP_PHONE_UNCONFIRMED = 'whatsapp.startup.phone_unconfirmed',
 
   AUDIO_TRANSCRIPTION_FINISHED = 'audio.transcription.finished',
+  ARGOS_ADVICE_GIVEN = 'argos.advice.given',
+  ARGOS_ADVICE_FAILED = 'argos.advice.failed',
+  MACHINE_OPERATION_FAILED = 'machine.operation.failed',
+  WHATSAPP_PROCESSING_NOTICE_FAILED = 'whatsapp.processing_notice.failed',
   AUDIO_TRANSCRIPTION_FAILED = 'audio.transcription.failed',
   PROFILE_ENTRY_INVALID = 'profile.entry.invalid',
   TASK_WORKSPACE_PREPARED = 'task.workspace.prepared',

@@ -73,3 +73,15 @@ Regras:
 - **Git só leitura**: libere `allowCommand('git diff:*')`, `git status:*` e `git log:*` um a um (como o Reviewer), nunca `git:*`. No Codex eles viram a ferramenta `GitCommand` com as formas exatas, em `bwrap` só leitura.
 - `AGENT_MAX_BUDGET_USD` (opcional) interrompe a execução que passar do custo estimado.
 - O worker da fila que executa workflows roda com `concurrency: 1` enquanto os agentes compartilharem o mesmo workspace.
+
+## Argos consultor (decisão do dono, 27/12/2026)
+
+- Quando Supervisor, Developer ou Reviewer iam parar a tarefa com pergunta ao dono, o `TaskExecutionWorkflow` (`withAdvisor`) consulta antes o `ArgosAdvisorService`. Dúvida técnica resolvida: o agente continua. O resto vai ao dono com o que o Argos apurou.
+- Só leitura: a pasta da tarefa e, em projeto não profissional, os outros projetos não profissionais cadastrados. Em projeto profissional, só a pasta da tarefa.
+- O backend confere a resposta: assunto do dono (aprovação, gasto, prazo, credencial, instalação, push, deploy, exclusão...) nunca é respondido por ele, e a evidência precisa existir nas pastas liberadas.
+- Até 2 consultas por execução. O dono recebe no WhatsApp a dúvida e a resposta dada. Liga e desliga em `ARGOS_ADVISOR_ENABLED`, independente do `ARGOS_MODE` (revisor).
+
+## Leitura do Atlas (decisão do dono, 28/12/2026)
+
+- Ao planejar ou montar roadmap, o Atlas lê, além da pasta do projeto, as pastas normais da home (`readable-folders.finder.ts`). Continua só leitura.
+- Ficam de fora: pastas ocultas, arquivos soltos na home, atalhos e projetos profissionais ou confidenciais. Planejando um desses, só a pasta dele. O `secret-file.hook.ts` continua valendo.

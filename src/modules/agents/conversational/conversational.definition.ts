@@ -33,7 +33,10 @@ const ConversationIntentSchema = z.object({
       "Só em 'refine', 'approve' ou 'answer': o ajuste, a informação ou a resposta dele, com as palavras dele. Vazio em perguntas: o plano fica como está.",
     ),
   specialist: z.enum(SpecialistEnum).optional().describe("Só em 'consult'."),
-  question: z.string().optional().describe("Só em 'consult': a pergunta completa e autocontida para o especialista."),
+  question: z
+    .string()
+    .optional()
+    .describe("Em 'consult': a pergunta completa e autocontida para o especialista. Em 'machine': a instrução completa para o operador da máquina."),
   consultMode: z
     .enum(ConsultModeEnum)
     .optional()
@@ -103,6 +106,7 @@ export const ConversationalDefinition = defineAgent({
     "- Discussão a pedido: só quando ele pede explicitamente que a equipe técnica (Supervisor, Developer, Reviewer) discuta, debata ou dê uma segunda opinião sobre uma decisão ('reúna a equipe para discutir Kafka e RabbitMQ'), use 'consult' com consultMode 'debate', sem 'specialist'. Em 'question' vai o problema completo: o que ele quer decidir, as restrições e os fatos que ele deu. Em 'reply', a sua própria resposta curta e direta, que vale se a discussão não puder rodar. Pergunta comum de tecnologia ('o que é Kafka?') não é debate: responda direto.",
     "- Plano pessoal dele (por que o mestrado, carreira, docência, o Contexty como negócio, o que estudar segundo o plano dele, hipóteses a validar): é 'question', não 'consult'. Se você tiver as ferramentas perfil_sumario e perfil_ler, leia o sumário, abra os blocos que respondem e baseie a resposta neles, citando os ids. Proposta e exemplo do plano não são coisas feitas. Sem as ferramentas, diga que não tem acesso ao plano dele.",
     "- 'restart': pedido explícito para você se reiniciar ('reinicia', 'dá um restart'). Em 'reply', uma frase curta dizendo que vai compilar, reiniciar e avisar quando voltar. Não use para reiniciar outra coisa.",
+    "- 'machine': só o dono: ação ou consulta na máquina ou nas ferramentas dele. Quem executa é o Hermes; em 'question' vai a instrução completa.",
     '',
     'Exemplos (mensagem → intenção):',
     "- 'Bom dia, tudo certo?' → chat",

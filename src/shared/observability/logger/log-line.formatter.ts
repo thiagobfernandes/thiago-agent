@@ -1,4 +1,5 @@
 import { styleText } from 'node:util'
+import { findAgentLogBadge } from './agent-log-badge.js'
 import { SerializedErrorType } from './log-sanitizer.js'
 import { LogLevelEnum } from './log-level.enum.js'
 
@@ -29,9 +30,11 @@ export class LogLineFormatter {
 
   format(logLine: LogLineType): string {
     const levelStyle = LEVEL_STYLES[logLine.logLevel]
+    const agentLogBadge = findAgentLogBadge(logLine.fields.agentRole)
     const header = [
       this.style('gray', this.bracket(this.formatTimestamp(logLine.timestamp))),
       this.style(levelStyle, this.bracket(logLine.logLevel.toUpperCase().padEnd(LEVEL_LABEL_WIDTH))),
+      agentLogBadge ? this.style(agentLogBadge.style, this.bracket(agentLogBadge.label)) : undefined,
       logLine.context ? this.style('blueBright', this.bracket(logLine.context)) : undefined,
       ...this.formatFields(logLine.fields),
     ]

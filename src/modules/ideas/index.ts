@@ -1,0 +1,12 @@
+export { IdeasModule } from './ideas.module.js'
+export { RegisterIdeaUseCase } from './application/use-cases/register-idea.use-case.js'
+export { ListIdeasUseCase } from './application/use-cases/list-ideas.use-case.js'
+export { SearchIdeasUseCase } from './application/use-cases/search-ideas.use-case.js'
+export { AmbiguousIdeaException, ComplementIdeaUseCase } from './application/use-cases/complement-idea.use-case.js'
+export { IdeaOutputDTO } from './application/dtos/idea-output.dto.js'
+export type { RegisterIdeaDTO } from './application/dtos/register-idea.dto.js'
+export type { ListIdeasDTO } from './application/dtos/list-ideas.dto.js'
+export type { SearchIdeasDTO } from './application/dtos/search-ideas.dto.js'
+export type { ComplementIdeaDTO } from './application/dtos/complement-idea.dto.js'
+// Só para o executor de migrations (nous.cli).
+export { CreateIdeas2026122200000 } from './infrastructure/persistence/migrations/2026122200000-CreateIdeas.js'

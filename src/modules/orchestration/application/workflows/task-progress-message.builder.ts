@@ -15,7 +15,15 @@ const PROGRESS_BUILDER_BY_NODE: Partial<Record<string, TaskProgressBuilderType>>
 }
 
 export function buildTaskProgressText(workflowStep: WorkflowStepType<TaskExecutionStateType>): string | undefined {
-  return PROGRESS_BUILDER_BY_NODE[workflowStep.nodeName]?.(workflowStep.stateUpdate)
+  const sections = [buildAdvisorText(workflowStep.stateUpdate), PROGRESS_BUILDER_BY_NODE[workflowStep.nodeName]?.(workflowStep.stateUpdate)]
+  return sections.filter(Boolean).join('\n\n') || undefined
+}
+
+// O dono sempre vê o que foi respondido no lugar dele, para poder discordar.
+function buildAdvisorText({ advisorAnswers }: Partial<TaskExecutionStateType>): string | undefined {
+  if (!advisorAnswers?.length) return undefined
+  const answerLines = advisorAnswers.map(({ question, answer }) => `*Dúvida:* ${question}\n*Resposta:* ${answer}`)
+  return ['👁️ *O Argos respondeu uma dúvida técnica por você*', ...answerLines, 'Se discordar, me manda a correção com o código da tarefa.'].join('\n\n')
 }
 
 function buildPlanningProgressText(stateUpdate: Partial<TaskExecutionStateType>): string | undefined {

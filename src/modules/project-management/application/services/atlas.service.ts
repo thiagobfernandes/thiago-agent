@@ -1,5 +1,6 @@
 import { TaskManager } from './task-manager.service.js'
 import { ProjectResolver } from './project-resolver.service.js'
+import { findReadableFolders } from './readable-folders.finder.js'
 import { McpGateway } from './mcp-gateway.service.js'
 import { AgentRoleEnum } from '../../../../shared/agent-kit/domain/agent-role.enum.js'
 import { AgentAccountEnum } from '../../../../shared/agent-kit/domain/agent-account.enum.js'
@@ -431,6 +432,7 @@ export class AtlasService implements OnModuleInit {
 
   private async draftRoadmap(project: ProjectEntity, request: string): Promise<PlanningResultType<ProjectManagerOutputType>> {
     const tasks = await this.tasks.findManyByProject(project.id)
+    const readablePaths = await findReadableFolders(project, await this.projects.findAllActive())
     const runDrafter = async () =>
       (
         await this.agent.execute(
@@ -441,6 +443,7 @@ export class AtlasService implements OnModuleInit {
             tasks: toTaskSnapshots(tasks.slice(-40)),
             recentActivities: [],
             workspacePath: project.workspacePath,
+            readablePaths,
             tools: [...trelloTools(this.board, project), ...this.gateway.tools(project, AgentRoleEnum.PROJECT_MANAGER)],
           },
           { account: isProfessional(project) ? AgentAccountEnum.WORK : AgentAccountEnum.PERSONAL },
@@ -917,6 +920,7 @@ export class AtlasService implements OnModuleInit {
       reply: '',
       complexity: undefined,
     })
+    const readablePaths = plan ? await findReadableFolders(project, await this.projects.findAllActive()) : []
     const runPlanner = async (correction?: string) =>
       (
         await this.agent.execute(
@@ -927,6 +931,7 @@ export class AtlasService implements OnModuleInit {
             tasks: toTaskSnapshots(tasks.slice(-40)),
             recentActivities: [],
             workspacePath: project.workspacePath,
+            readablePaths,
             tools: card || ownerDeliveryKey ? [] : [...trelloTools(this.board, project), ...this.gateway.tools(project, AgentRoleEnum.PROJECT_MANAGER)],
           },
           { account: professional ? AgentAccountEnum.WORK : AgentAccountEnum.PERSONAL },
