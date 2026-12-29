@@ -109,20 +109,17 @@ export class ProjectTaskTrackerService {
   }
 
   // A chave leva a versão: cada mudança gera uma entrega, e reentregar a mesma versão não duplica nada.
+  // O tbfernandes vem primeiro. Se ele falhar, o cartão do Trello sai mesmo assim e a retentativa iguala os dois depois.
   async enqueueSync(projectTaskEntity: ProjectTaskEntity): Promise<void> {
-    const rootId = projectTaskEntity.demandId
     for (const [target, operation] of [
-      [ProjectIntegrationTargetEnum.TRELLO, TRELLO_CARD_SYNC_OPERATION],
       [ProjectIntegrationTargetEnum.TBFERNANDES, TBFERNANDES_TASK_SYNC_OPERATION],
+      [ProjectIntegrationTargetEnum.TRELLO, TRELLO_CARD_SYNC_OPERATION],
     ] as const) {
       await this.outboxService.enqueue({
         target,
         operation,
         idempotencyKey: `${target}:${operation}:${projectTaskEntity.id}:v${projectTaskEntity.version}`,
-        payload:
-          target === ProjectIntegrationTargetEnum.TBFERNANDES
-            ? { projectTaskId: rootId }
-            : { projectTaskId: projectTaskEntity.id, taskVersion: projectTaskEntity.version },
+        payload: { projectTaskId: projectTaskEntity.id, taskVersion: projectTaskEntity.version },
       })
     }
   }

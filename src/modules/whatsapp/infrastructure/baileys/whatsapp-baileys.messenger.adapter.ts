@@ -191,11 +191,12 @@ export class WhatsAppBaileysMessengerAdapter extends WhatsAppMessengerPort imple
     }
   }
 
-  // Texto ou áudio; o resto (imagem, figurinha...) não é entregue.
+  // Texto, áudio ou documento; o resto (imagem, figurinha...) não é entregue.
   private mapIncomingMessage(waMessage: WAMessage, senderPhone?: string): WhatsAppIncomingMessageType | undefined {
-    const text = WhatsAppBaileysMessageMapper.extractText(waMessage)
+    const whatsAppBaileysDocument = WhatsAppBaileysMessageMapper.extractDocument(waMessage)
+    const text = whatsAppBaileysDocument ? whatsAppBaileysDocument.caption : WhatsAppBaileysMessageMapper.extractText(waMessage)
     const whatsAppBaileysAudio = text ? undefined : WhatsAppBaileysMessageMapper.extractAudio(waMessage)
-    if (!text && !whatsAppBaileysAudio) return undefined
+    if (!text && !whatsAppBaileysAudio && !whatsAppBaileysDocument) return undefined
     const quotedText = WhatsAppBaileysMessageMapper.extractQuotedText(waMessage)
     return {
       messageId: waMessage.key.id as string,
@@ -204,6 +205,15 @@ export class WhatsAppBaileysMessengerAdapter extends WhatsAppMessengerPort imple
       ...(text ? { text } : {}),
       ...(whatsAppBaileysAudio
         ? { audio: { ...whatsAppBaileysAudio, download: () => this.downloadAudio(waMessage, whatsAppBaileysAudio.declaredBytes) } }
+        : {}),
+      ...(whatsAppBaileysDocument
+        ? {
+            document: {
+              fileName: whatsAppBaileysDocument.fileName,
+              declaredBytes: whatsAppBaileysDocument.declaredBytes,
+              download: () => this.downloadMedia(waMessage),
+            },
+          }
         : {}),
       ...(quotedText ? { quotedText } : {}),
       sentAt: WhatsAppBaileysMessageMapper.extractSentAt(waMessage),
@@ -229,6 +239,11 @@ export class WhatsAppBaileysMessengerAdapter extends WhatsAppMessengerPort imple
     if (declaredBytes && declaredBytes > this.environment.WHATSAPP_AUDIO_MAX_BYTES) {
       throw new DomainException('download-whatsapp-audio', 'audio too large', 'declared audio size is above the limit', ExceptionStatusEnum.BAD_REQUEST)
     }
+    return this.downloadMedia(waMessage)
+  }
+
+  // O mesmo tempo limite vale para documento.
+  private async downloadMedia(waMessage: WAMessage): Promise<Buffer> {
     return downloadMediaMessage(waMessage, 'buffer', { options: { signal: AbortSignal.timeout(this.environment.WHATSAPP_AUDIO_DOWNLOAD_TIMEOUT_MS) } })
   }
 

@@ -40,3 +40,20 @@ describe('WhatsAppBaileysMessageMapper.extractAudio', () => {
     expect(whatsAppAudio).toBeUndefined()
   })
 })
+
+describe('WhatsAppBaileysMessageMapper.extractDocument', () => {
+  const documentMessage = { fileName: 'plano.pdf', caption: ' monta ', fileLength: 2048 }
+  const expected = { fileName: 'plano.pdf', caption: 'monta', declaredBytes: 2048 }
+
+  it.each([
+    ['sent alone', { documentMessage }],
+    ['sent with a caption', { documentWithCaptionMessage: { message: { documentMessage } } }],
+    ['in a disappearing chat', { ephemeralMessage: { message: { documentWithCaptionMessage: { message: { documentMessage } } } } }],
+  ])('should return the document when it is %s', (_scenario, message) => {
+    expect(WhatsAppBaileysMessageMapper.extractDocument(buildMessage(message))).toEqual(expected)
+  })
+
+  it('should return undefined when the message is a text', () => {
+    expect(WhatsAppBaileysMessageMapper.extractDocument(buildMessage({ conversation: 'oi' }))).toBeUndefined()
+  })
+})

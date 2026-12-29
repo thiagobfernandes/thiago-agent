@@ -1,3 +1,4 @@
+import { parseRequestEnvelope } from '../../../../shared/agent-kit/domain/request-envelope.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { WorkflowJournal } from './workflow-journal.js'
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
@@ -215,7 +216,8 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
       mapOutput: (result, state) => {
         const pendingHandoff = findPendingHandoff(state)
         const followUp = pendingHandoff?.to === HandoffAgentEnum.SUPERVISOR
-        const plan = followUp && state.executionPlan ? { ...result.output, track: state.executionPlan.track } : result.output
+        const track = followUp ? state.executionPlan?.track : parseRequestEnvelope(state.request).studyPlan ? ExecutionTrackEnum.LEARNING_ROADMAP : undefined
+        const plan = track ? { ...result.output, track } : result.output
         if (followUp) return buildSupervisorAnswerUpdate(pendingHandoff, plan, result, state)
         if (requiresProjectCard(plan.track) && !state.trelloCardId && !plan.blockingQuestions.length) {
           return {

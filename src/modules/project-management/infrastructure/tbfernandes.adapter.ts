@@ -7,7 +7,7 @@ import { AgentMcpServersEnvironmentSchema } from '../../../shared/agent-kit/infr
 import { buildExternalMcpServers } from '../../../shared/agent-kit/infrastructure/agent-mcp-servers.factory.js'
 import { createEnvironment } from '../../../shared/infrastructure/configuration/environment.configuration.js'
 import { StrategicTrackerPort } from '../domain/ports/strategic-tracker.port.js'
-import type { StrategicTaskInputType, StrategicTaskStatusEnum } from '../domain/types/strategic-task.type.js'
+import type { StrategicTaskContentType, StrategicTaskInputType, StrategicTaskStatusEnum } from '../domain/types/strategic-task.type.js'
 import { ProjectManagementEnvironmentSchema } from './project-management-environment.schema.js'
 
 const task = z.object({ id: z.uuid(), title: z.string(), status: z.string() })
@@ -22,17 +22,20 @@ export class TbfernandesAdapter extends StrategicTrackerPort {
   async read(name: Parameters<StrategicTrackerPort['read']>[0], args: Record<string, string>) {
     return this.call(name, args)
   }
-  async listTasks(projectId: string) {
-    return z.array(task).parse(await this.call('list_tasks', { projectId }))
+  async listTasks(projectId?: string) {
+    return z.array(task).parse(await this.call('list_tasks', projectId ? { projectId } : {}))
   }
   async createTask(input: StrategicTaskInputType) {
     return task.parse(await this.call('create_task', input))
+  }
+  async updateTask(id: string, content: StrategicTaskContentType) {
+    await this.call('update_task', { id, ...content })
   }
   async changeTaskStatus(id: string, status: StrategicTaskStatusEnum) {
     await this.call('change_task_status', { id, status })
   }
   private async call(
-    name: Parameters<StrategicTrackerPort['read']>[0] | 'create_task' | 'change_task_status',
+    name: Parameters<StrategicTrackerPort['read']>[0] | 'create_task' | 'update_task' | 'change_task_status',
     args: Record<string, unknown>,
   ): Promise<unknown> {
     if ((!name.startsWith('list_') && !this.isEnabled()) || !this.config || !('command' in this.config)) throw new Error('MCP tbfernandes desabilitado')
