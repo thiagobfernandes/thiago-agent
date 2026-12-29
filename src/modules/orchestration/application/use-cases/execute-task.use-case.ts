@@ -1,3 +1,4 @@
+import { parseRequestEnvelope } from '../../../../shared/agent-kit/domain/request-envelope.js'
 import { TransientStepError, UncertainStepError, WorkflowJournal, findFailedNode } from '../workflows/workflow-journal.js'
 import { classifyRequest, policies } from '../../../../shared/agent-kit/domain/operation-policy.js'
 import {
@@ -113,19 +114,17 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
     }
     const taskOutputDTO = current?.status === TaskStatusEnum.RUNNING ? current : await this.startTaskUseCase.execute(executeTaskDTO.taskId)
     const attempt = (await this.failureLog?.countAll(taskOutputDTO.id)) ?? 0
+    // A categoria sai da instrução; o conteúdo de um documento não decide a rota. Plano de estudos não é trabalho de projeto.
+    const { instruction, studyPlan } = parseRequestEnvelope(taskOutputDTO.request)
+    const needsCard = !studyPlan && policies[classifyRequest(instruction)].card
     try {
       if (current?.status === TaskStatusEnum.RUNNING && !confirmedCardId) throw new UncertainStepError()
-      if (
-        !confirmedCardId &&
-        this.atlas &&
-        !policies[classifyRequest(taskOutputDTO.request)].card &&
-        (await this.atlas.privateContext())(taskOutputDTO.request)
-      )
+      if (!confirmedCardId && this.atlas && !needsCard && (await this.atlas.privateContext())(taskOutputDTO.request))
         throw Error('Dados restritos exigem contexto de projeto autorizado')
-      if (!confirmedCardId && this.atlas && policies[classifyRequest(taskOutputDTO.request)].card) {
+      if (!confirmedCardId && this.atlas && needsCard) {
         const result = TaskExecutionOutputDTO.stored(
           taskOutputDTO.id,
-          await this.atlas.proposeDevelopment(taskOutputDTO.request, taskOutputDTO.id, executeTaskDTO.workspacePath),
+          await this.atlas.proposeDevelopment(instruction, taskOutputDTO.id, executeTaskDTO.workspacePath),
         )
         await this.completeTask(result)
         await this.notifyRequesterSafely(taskOutputDTO, result.finalMessage)
@@ -363,7 +362,7 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
       !taskExecutionState.developerReport &&
       taskExecutionState.needsProjectPlan
     ) {
-      taskExecutionOutputDTO.finalMessage = await this.atlas.proposeDevelopment(taskOutputDTO.request, taskOutputDTO.id)
+      taskExecutionOutputDTO.finalMessage = await this.atlas.proposeDevelopment(parseRequestEnvelope(taskOutputDTO.request).instruction, taskOutputDTO.id)
     }
     if (project && taskWorkspace && !taskExecutionOutputDTO.awaitingAnswers && taskExecutionOutputDTO.reviewApproved !== false)
       taskExecutionOutputDTO.finalMessage += await this.deliverWorkspaceSafely(taskWorkspace, project.taskCode, project.taskTitle)
@@ -494,7 +493,7 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
       author: 'finalizer',
       // Sem contexto confirmado não dá para saber de quem é o conteúdo: trata como profissional e nenhum modelo vê.
       professional: project ? Boolean(project.policy?.professional || project.policy?.confidential) : Boolean(confirmedCardId),
-      goal: project?.request ?? taskOutputDTO.request,
+      goal: project?.request ?? parseRequestEnvelope(taskOutputDTO.request).instruction,
       answer: taskExecutionOutputDTO.finalMessage,
       evidence: buildDeliveryEvidence(taskExecutionOutputDTO),
       facts: {

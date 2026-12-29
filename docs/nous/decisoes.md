@@ -764,3 +764,9 @@ Correções:
 - **Segurança da operação:** nada muda se a pasta principal tiver alteração sem commit ou não estiver na main. Build ou teste quebrado na branch para antes do merge. Restart que falha volta sozinho para a versão anterior: revert do merge na main e restart. O resultado chega no aviso de on-line, porque o processo que recebeu o pedido morre no restart.
 - **Só tarefa concluída e só do próprio NOUS:** o Atlas recusa tarefa não concluída, e o script só acha worktree de branch do repositório que está rodando.
 
+## Documento recebido e plano de estudos (28/12/2026)
+
+- **O documento chega inteiro a quem executa.** O código anexa o texto ao plano pendente e à tarefa, sem passar pelo resumo do James. Fica no próprio campo de texto (`request-envelope.ts`), sem migration.
+- **O destino não depende do modelo.** Citar "Learning Path" basta, e a trilha `learning_roadmap` é fixada mesmo que o Supervisor escolha outra. O conteúdo do documento não muda rota nem categoria.
+- **Longo demais é recusado, não cortado.** Um corte em silêncio faria o agente registrar meio plano.
+- **Risco aceito:** na rodada do dono o James é irrestrito (regra 09) e lê o documento. O prompt manda tratar o conteúdo como dado, mas não há trava técnica contra instrução maliciosa dentro de um arquivo de terceiros.

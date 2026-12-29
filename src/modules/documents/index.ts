@@ -1,0 +1,5 @@
+export { DocumentsModule } from './documents.module.js'
+export { DOCUMENT_MAX_BYTES, ExtractDocumentTextUseCase } from './application/use-cases/extract-document-text.use-case.js'
+export type { DocumentTextOutputDTO, ExtractDocumentTextDTO } from './application/dtos/extract-document-text.dto.js'
+export { DocumentExtractionFailureEnum } from './domain/enums/document-extraction-failure.enum.js'
+export { DocumentExtractionException } from './domain/exceptions/document-extraction.exception.js'

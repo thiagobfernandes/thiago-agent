@@ -368,6 +368,7 @@ it('reconciles only strategic tasks in the associated project without an inferre
     isEnabled: () => true,
     listTasks: vi.fn(async () => [{ id: 'known', title: '[CTX-042] Login', status: 'blocked' }]),
     changeTaskStatus: vi.fn(),
+    updateTask: vi.fn(),
     createTask: vi.fn(),
   }
   new TbfernandesTaskOutboxHandler(registry, mock(tracker), mock({ ...projects, findOneById: async () => entity }), mock(tasks)).onModuleInit()
@@ -390,6 +391,54 @@ it('reconciles only strategic tasks in the associated project without an inferre
   tracker.listTasks.mockRejectedValueOnce(new Error('offline'))
   await expect(sync()).rejects.toThrow('offline')
   expect(tracker.changeTaskStatus).toHaveBeenCalledTimes(2)
+})
+
+it('creates every approved task in tbfernandes first, even without a linked project, and never duplicates it on retry', async () => {
+  const { project, projects, tasks, rows, registry, atlas, outbox } = setup()
+  await atlas.handle('Atlas planeje login Contexty', 'plan', 'owner')
+  outbox.enqueue.mockClear()
+  await atlas.handle('aprovo CTX-001', 'approval', 'owner')
+  const syncs = outbox.enqueue.mock.calls.map(([entry]) => entry).filter((entry) => ['card.sync', 'task.sync'].includes(entry.operation))
+  const [root, child] = [...rows.values()]
+  for (const task of [root, child]) {
+    const targets = syncs.filter((entry) => entry.payload.projectTaskId === task.id).map((entry) => entry.target)
+    expect(targets.length).toBeGreaterThan(0)
+    expect(targets).toEqual(targets.map((_, index) => (index % 2 === 0 ? 'tbfernandes' : 'trello')))
+  }
+
+  const remote: { id: string; title: string; status: string }[] = []
+  const tracker = {
+    isEnabled: () => true,
+    listTasks: vi.fn(async (_projectId?: string) => remote),
+    createTask: vi.fn(async (input: { title: string; status: string; tag?: string; projectId?: string }) => {
+      const created = { id: `t${remote.length + 1}`, title: input.title, status: input.status }
+      remote.push(created)
+      return created
+    }),
+    updateTask: vi.fn(),
+    changeTaskStatus: vi.fn(),
+  }
+  const save = vi.fn()
+  new TbfernandesTaskOutboxHandler(
+    registry,
+    mock(tracker),
+    mock({ ...projects, findOneById: async () => project }),
+    mock({ ...tasks, saveExternalReferences: save }),
+  ).onModuleInit()
+  const sync = (projectTaskId: string) =>
+    registry.find('tbfernandes')!(
+      OutboxMessageEntity.create({ target: 'tbfernandes', operation: 'task.sync', idempotencyKey: projectTaskId, payload: { projectTaskId } }),
+    )
+  tracker.createTask.mockRejectedValueOnce(new Error('offline'))
+  await expect(sync(root.id)).rejects.toThrow('offline')
+  await sync(root.id)
+  await sync(child.id)
+  await sync(child.id)
+
+  expect(remote.map((task) => task.title.slice(0, 9))).toEqual([`[${root.code}]`, `[${child.code}]`])
+  expect(tracker.createTask).toHaveBeenLastCalledWith(expect.objectContaining({ projectId: undefined, tag: 'contexty' }))
+  expect(tracker.updateTask).toHaveBeenCalledExactlyOnceWith('t2', expect.objectContaining({ checklistItems: expect.any(Array) }))
+  expect(save).toHaveBeenCalledWith(child.id, { tbfernandes: { taskId: 't2', projectId: undefined } })
 })
 
 it('escalates a final rejection and keeps dependent work on hold', async () => {

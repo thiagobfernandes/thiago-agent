@@ -1,3 +1,4 @@
+import { buildRequestEnvelope } from '../../../../shared/agent-kit/domain/request-envelope.js'
 import { buildTaskProgressText } from './task-progress-message.builder.js'
 import { WorkflowJournal, TransientStepError, UncertainStepError } from './workflow-journal.js'
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
@@ -274,6 +275,16 @@ describe('TaskExecutionOutputDTO', () => {
 })
 
 describe('TaskExecutionWorkflow learning roadmap track', () => {
+  it('should send a study plan with its whole document to the architect even when the supervisor picks another track', async () => {
+    const { workflow, callOrder, learningPathArchitect } = buildFakeAgents([], ExecutionTrackEnum.TEXT_DELIVERY)
+    const request = buildRequestEnvelope({ instruction: 'Criar metas', studyPlan: true, document: { fileName: 'p.pdf', text: 'Semana 1' } })
+
+    await workflow.run({ ...workflowInput, request }, 'thread-study-plan')
+
+    expect(callOrder).toEqual(['supervisor', 'learning-path-architect'])
+    expect(learningPathArchitect.execute).toHaveBeenCalledWith(expect.objectContaining({ request }), expect.anything())
+  })
+
   it('should route a learning roadmap plan to the learning path architect and reply with its message', async () => {
     const { workflow, callOrder, developer, learningPathArchitect } = buildFakeAgents([], ExecutionTrackEnum.LEARNING_ROADMAP)
 

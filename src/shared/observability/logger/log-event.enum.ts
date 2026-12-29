@@ -52,6 +52,8 @@ export enum LogEventEnum {
   MACHINE_OPERATION_FAILED = 'machine.operation.failed',
   WHATSAPP_PROCESSING_NOTICE_FAILED = 'whatsapp.processing_notice.failed',
   AUDIO_TRANSCRIPTION_FAILED = 'audio.transcription.failed',
+  DOCUMENT_EXTRACTION_FINISHED = 'document.extraction.finished',
+  DOCUMENT_EXTRACTION_FAILED = 'document.extraction.failed',
   PROFILE_ENTRY_INVALID = 'profile.entry.invalid',
   TASK_WORKSPACE_PREPARED = 'task.workspace.prepared',
   TASK_WORKSPACE_FETCH_FAILED = 'task.workspace.fetch_failed',

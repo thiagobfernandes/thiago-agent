@@ -1,3 +1,4 @@
+import { parseRequestEnvelope } from '../../../shared/agent-kit/domain/request-envelope.js'
 import { ConsultModeEnum } from './consult-mode.enum.js'
 import { ConversationActionEnum as Action } from './conversation-action.enum.js'
 import { ConversationIntentEnum as Intent } from './conversation-intent.enum.js'
@@ -11,6 +12,9 @@ import { ProjectIntentEnum } from './project-intent.enum.js'
 
 const NOTE_INTENTS: readonly Intent[] = [Intent.REFINE, Intent.APPROVE, Intent.ANSWER]
 const DEMAND_CODE_FORMAT = /^[A-Z][A-Z0-9]{1,5}-\d{3,}$/
+
+// Citar o agente pelo nome basta, mesmo que o modelo não marque o campo.
+const LEARNING_PATH_MENTION = /\blearning[\s-]?path\b/i
 
 export const UNKNOWN_PROJECT_REPLY = 'Não achei esse projeto entre os cadastrados. De qual deles você está falando?'
 export const MISSING_TARGET_REPLY = 'De qual demanda você está falando? Me passa o código (tipo ORB-001) ou o nome do projeto.'
@@ -30,10 +34,18 @@ type ResolutionContextType = {
 // intenção sem alvo confiável vira pergunta sem efeito. A existência do código na demanda é conferida pelo Atlas.
 export function resolveConversationDecision(intentOutput: ConversationIntentOutputType, input: ConversationalInputType): ResolvedConversationDecisionType {
   // A resposta a uma demanda parada é o texto dele; sem nota do modelo, vale a mensagem inteira.
-  if (intentOutput.intent === Intent.ANSWER && !intentOutput.note?.trim()) intentOutput = { ...intentOutput, note: input.message }
+  if (intentOutput.intent === Intent.ANSWER && !intentOutput.note?.trim())
+    intentOutput = { ...intentOutput, note: parseRequestEnvelope(input.message).instruction }
   // A máquina é só do dono. O projeto citado é contexto do pedido, não o destino.
   if (intentOutput.intent === Intent.MACHINE && !input.ownerTurn) return clarify(intentOutput, MACHINE_OWNER_ONLY_REPLY)
   if (intentOutput.intent === Intent.MACHINE) intentOutput = { ...intentOutput, projectSlug: undefined }
+  if (isStudyPlan(intentOutput, input))
+    return {
+      ...baseDecision({ intentOutput, hasPendingPlan: Boolean(input.pendingPlan), pendingProjectPlan: false }),
+      action: Action.PROPOSE_PLAN,
+      development: undefined,
+      studyPlan: true,
+    }
   const knownSlugs = (input.projects ?? []).map((projectLine) => projectLine.split(':')[0].trim())
   const suggestedSlug = intentOutput.projectSlug?.trim().toLowerCase() || undefined
   if (suggestedSlug && knownSlugs.length && !knownSlugs.includes(suggestedSlug)) return clarify(intentOutput, UNKNOWN_PROJECT_REPLY)
@@ -45,6 +57,15 @@ export function resolveConversationDecision(intentOutput: ConversationIntentOutp
     pendingProjectPlan: Boolean(input.pendingProjectPlan),
   }
   return { ...baseDecision(context), ...routeIntent(context) }
+}
+
+// Plano de estudos vai sempre ao Learning Path Architect, nunca a um projeto: "cria as tarefas no tbfernandes" fala da conta, não do repositório.
+function isStudyPlan(intentOutput: ConversationIntentOutputType, input: ConversationalInputType): boolean {
+  if (input.pendingProjectPlan || normalizeDemandCode(intentOutput.demandCode)) return false
+  const pendingStudyPlan = Boolean(input.pendingPlan && parseRequestEnvelope(input.pendingPlan).studyPlan)
+  if (intentOutput.intent === Intent.REFINE) return pendingStudyPlan
+  if (intentOutput.intent !== Intent.REQUEST) return false
+  return Boolean(intentOutput.studyPlan) || LEARNING_PATH_MENTION.test(parseRequestEnvelope(input.message).instruction)
 }
 
 function routeIntent(context: ResolutionContextType): Partial<ConversationDecisionType> {

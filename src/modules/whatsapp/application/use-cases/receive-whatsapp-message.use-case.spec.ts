@@ -2,6 +2,8 @@ import { Logger } from '@nestjs/common'
 import { ConversationActionEnum } from '../../../agents/index.js'
 import { ConversationChannelEnum, ConversationReplyDTO } from '../../../conversations/index.js'
 import type { ConfirmReplySentUseCase, HandleConversationMessageUseCase } from '../../../conversations/index.js'
+import { DOCUMENT_MAX_BYTES, DocumentExtractionException, DocumentExtractionFailureEnum } from '../../../documents/index.js'
+import type { ExtractDocumentTextUseCase } from '../../../documents/index.js'
 import type { ApplicationRestartOutputDTO, RestartApplicationUseCase } from '../../../system/index.js'
 import { AudioTranscriptionException, AudioTranscriptionFailureEnum } from '../../../transcription/index.js'
 import type { AudioTranscriptionOutputDTO, TranscribeAudioDTO, TranscribeAudioUseCase } from '../../../transcription/index.js'
@@ -50,6 +52,7 @@ function buildUseCase(
     }),
   }
   const transcribeAudioUseCase = { execute: vi.fn(transcribe) }
+  const extractDocumentTextUseCase = { execute: vi.fn(async ({ fileName }: { fileName: string }) => ({ fileName, text: 'Semana 1: álgebra' })) }
   const receiveWhatsAppMessageUseCase = new ReceiveWhatsAppMessageUseCase(
     whatsAppAccessPolicy,
     whatsAppMessenger,
@@ -57,6 +60,7 @@ function buildUseCase(
     restartApplicationUseCase as unknown as RestartApplicationUseCase,
     confirmReplySentUseCase as unknown as ConfirmReplySentUseCase,
     transcribeAudioUseCase as unknown as TranscribeAudioUseCase,
+    extractDocumentTextUseCase as unknown as ExtractDocumentTextUseCase,
   )
   return {
     receiveWhatsAppMessageUseCase,
@@ -65,6 +69,7 @@ function buildUseCase(
     restartApplicationUseCase,
     confirmReplySentUseCase,
     transcribeAudioUseCase,
+    extractDocumentTextUseCase,
     callOrder,
   }
 }
@@ -339,5 +344,61 @@ describe('ReceiveWhatsAppMessageUseCase with audio', () => {
     expect(audioMessage.audio.download).not.toHaveBeenCalled()
     expect(transcribeAudioUseCase.execute).not.toHaveBeenCalled()
     expect(whatsAppMessenger.sendText).not.toHaveBeenCalled()
+  })
+})
+
+describe('ReceiveWhatsAppMessageUseCase with a document', () => {
+  const buildDocumentUseCase = (isAllowedSender = true) =>
+    buildUseCase(buildConversationReply(ConversationActionEnum.REPLY, 'li'), async () => ({ restartScheduled: true }), isAllowedSender)
+  const buildDocumentMessage = (text?: string, declaredBytes = 10) => ({
+    ...incomingMessage,
+    text,
+    document: { fileName: 'plano.pdf', declaredBytes, download: vi.fn(async () => Buffer.from('pdf')) },
+  })
+
+  it.each([
+    ['the caption', 'passa pro Learning Path Architect', 'passa pro Learning Path Architect'],
+    ['a fixed text when there is no caption', undefined, 'Te mandei o documento plano.pdf.'],
+  ])('should hand the extracted document over with %s', async (_scenario, caption, text) => {
+    const { receiveWhatsAppMessageUseCase, handleConversationMessageUseCase } = buildDocumentUseCase()
+
+    await receiveWhatsAppMessageUseCase.execute(buildDocumentMessage(caption))
+
+    expect(handleConversationMessageUseCase.execute).toHaveBeenCalledWith(
+      expect.objectContaining({ text, document: { fileName: 'plano.pdf', text: 'Semana 1: álgebra' } }),
+    )
+  })
+
+  it('should not download the document of a sender outside the allowlist', async () => {
+    const { receiveWhatsAppMessageUseCase } = buildDocumentUseCase(false)
+    const message = buildDocumentMessage()
+
+    await receiveWhatsAppMessageUseCase.execute(message)
+
+    expect(message.document.download).not.toHaveBeenCalled()
+  })
+
+  it('should refuse a document declared above the limit without downloading it', async () => {
+    const { receiveWhatsAppMessageUseCase, handleConversationMessageUseCase, whatsAppMessenger } = buildDocumentUseCase()
+    const message = buildDocumentMessage('segue', DOCUMENT_MAX_BYTES + 1)
+
+    await receiveWhatsAppMessageUseCase.execute(message)
+
+    expect(message.document.download).not.toHaveBeenCalled()
+    expect(handleConversationMessageUseCase.execute).not.toHaveBeenCalled()
+    expect(whatsAppMessenger.sendText).toHaveBeenCalledWith(CHAT_JID, expect.stringContaining('10 MB'))
+  })
+
+  it.each([
+    [new DocumentExtractionException(DocumentExtractionFailureEnum.NO_TEXT), 'só imagem'],
+    [new Error('socket'), 'baixar'],
+  ])('should tell the sender why the document was not read and not call James', async (error, expected) => {
+    const { receiveWhatsAppMessageUseCase, handleConversationMessageUseCase, extractDocumentTextUseCase, whatsAppMessenger } = buildDocumentUseCase()
+    extractDocumentTextUseCase.execute.mockRejectedValue(error)
+
+    await receiveWhatsAppMessageUseCase.execute(buildDocumentMessage('segue'))
+
+    expect(handleConversationMessageUseCase.execute).not.toHaveBeenCalled()
+    expect(whatsAppMessenger.sendText).toHaveBeenCalledWith(CHAT_JID, expect.stringContaining(expected))
   })
 })
