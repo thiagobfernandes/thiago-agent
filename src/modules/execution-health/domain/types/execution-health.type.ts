@@ -58,6 +58,16 @@ export type ExecutionRecoveryType = {
   createdAt: Date
 }
 
+// Material da versão completa: o plano exibido e o que cada etapa da última execução entregou.
+export type TaskDetailsType = {
+  code: string
+  title: string
+  objective?: string
+  taskStatus: string
+  planText?: string
+  steps: { nodeKey: string; result: Record<string, unknown> }[]
+}
+
 export type TimelineEntryType = { at: Date; summary: string }
 
 export type ExecutionCostType = {

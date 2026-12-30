@@ -21,3 +21,5 @@ export { ProjectManagementEnvironmentSchema } from './infrastructure/project-man
 export type { HumanAnswerTargetType } from './application/services/human-decision.service.js'
 export { HumanDecisionService, buildQuestionPreview } from './application/services/human-decision.service.js'
 export { EXECUTION_SAMPLE_CTE } from './infrastructure/reports/demand-cost-report.sql.js'
+export { HumanAnswerKindEnum, classifyHumanAnswer } from './application/services/human-decision.interpreter.js'
+export type { HumanDecisionType } from './domain/types/human-decision.type.js'

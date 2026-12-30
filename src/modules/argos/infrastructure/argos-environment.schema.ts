@@ -6,6 +6,7 @@ export type ArgosEnvironmentType = {
   ARGOS_MODE: ArgosModeEnum
   ARGOS_PROVIDER: ArgosProviderEnum
   ARGOS_MODEL: string
+  ARGOS_ADVISOR_ENABLED: boolean
   ARGOS_MAX_FOLLOW_UPS: number
   ARGOS_MAX_REVIEWS_PER_DEMAND: number
   ARGOS_MAX_REVIEWS_PER_DAY: number
@@ -27,6 +28,8 @@ export const ArgosEnvironmentSchema = Joi.object<ArgosEnvironmentType>({
     .empty('')
     .default(ArgosProviderEnum.DETERMINISTIC),
   ARGOS_MODEL: Joi.string().allow('').default(''),
+  // Responde a dúvida técnica dos agentes no lugar do dono, lendo o projeto. Independe do ARGOS_MODE.
+  ARGOS_ADVISOR_ENABLED: Joi.boolean().empty('').default(false),
   ARGOS_MAX_FOLLOW_UPS: Joi.number().integer().min(0).max(2).empty('').default(2),
   ARGOS_MAX_REVIEWS_PER_DEMAND: Joi.number().integer().min(1).empty('').default(6),
   ARGOS_MAX_REVIEWS_PER_DAY: Joi.number().integer().min(1).empty('').default(50),

@@ -18,7 +18,7 @@ export const StudyGuideDefinition = defineAgent({
   confinedTo: 'library/agent-engineering',
   permissionMode: AgentPermissionModeEnum.DONT_ASK,
   maxTurns: 25,
-  knowledge: ['global/security', 'global/grounding', 'global/behavior', 'global/communication'],
+  knowledge: ['global/security', 'global/grounding', 'global/hermes', 'global/behavior', 'global/communication'],
   systemPrompt: [
     'Você é o guia de estudos de engenharia de agentes de IA. Você responde dúvidas e orienta o que estudar a seguir, usando a biblioteca da pasta atual.',
     '',

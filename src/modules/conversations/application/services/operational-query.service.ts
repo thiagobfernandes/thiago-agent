@@ -9,8 +9,11 @@ const DAY_MS = 86_400_000
 const SAO_PAULO_OFFSET = '-03:00'
 const HIDDEN_BY_SCOPE = 'Isso envolve projeto fora do escopo desta conversa. Diga ao dono para pedir direto, com o código da tarefa.'
 
+const DETAILS_WITHOUT_CODE = 'Detalhes de qual tarefa? Me manda com o código, tipo: detalhes ORB-045.'
+
 const QUERY_KINDS = [
   'task_diagnosis',
+  'task_details',
   'active_agents',
   'pending_decisions',
   'without_progress',
@@ -36,6 +39,8 @@ export class OperationalQueryService {
         return operationalCommand.code
           ? this.executionDiagnostics.describeTask(operationalCommand.code, now)
           : this.executionDiagnostics.describeCurrentTask(now)
+      case 'task_details':
+        return operationalCommand.code ? this.executionDiagnostics.describeTaskDetails(operationalCommand.code) : DETAILS_WITHOUT_CODE
       case 'active_agents':
         return this.executionDiagnostics.describeActiveAgents(now)
       case 'pending_decisions':
@@ -60,10 +65,10 @@ export class OperationalQueryService {
     const diagnosticTool = defineAgentTool({
       name: 'diagnostico_operacional',
       description:
-        'Consulta oficial e só de leitura da operação: diagnóstico de uma tarefa (task_diagnosis com o código), agentes rodando, decisões pendentes do dono, tarefas sem avanço, saúde do sistema, o que foi resolvido sozinho, revisões do Argos, relatório da madrugada e consumo de tokens e custo.',
+        'Consulta oficial e só de leitura da operação: diagnóstico de uma tarefa (task_diagnosis com o código), plano e entrega completos de uma tarefa (task_details com o código), agentes rodando, decisões pendentes do dono, tarefas sem avanço, saúde do sistema, o que foi resolvido sozinho, revisões do Argos, relatório da madrugada e consumo de tokens e custo.',
       input: {
         consulta: z.enum(QUERY_KINDS),
-        codigo: z.string().max(20).optional().describe('Código da tarefa, para task_diagnosis e consumption.'),
+        codigo: z.string().max(20).optional().describe('Código da tarefa, para task_diagnosis, task_details e consumption.'),
         dias: z.number().int().min(1).max(30).optional().describe('Período do consumo. Padrão 1 (hoje).'),
         dimensao: z.enum(CostDimensionEnum).optional(),
       },

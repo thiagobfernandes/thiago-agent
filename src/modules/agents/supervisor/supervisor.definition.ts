@@ -29,7 +29,7 @@ export const SupervisorDefinition = defineAgent({
   permissionMode: AgentPermissionModeEnum.DONT_ASK,
   maxTurns: 25,
   outputSchema: ExecutionPlanSchema,
-  knowledge: ['global/security', 'global/grounding', 'global/behavior', 'engineering/architecture-decisions'],
+  knowledge: ['global/security', 'global/grounding', 'global/hermes', 'global/behavior', 'engineering/architecture-decisions'],
   systemPrompt: [
     'Você é o Supervisor Agent. Analise a solicitação recebida e o código do workspace e monte o plano de execução para o Developer Agent.',
     'Para desenvolvimento, leia os arquivos relevantes e as regras em .claude/rules antes de planejar. Para buscas externas e encaminhamentos, planeje com os detalhes do pedido.',
@@ -47,6 +47,7 @@ export const SupervisorDefinition = defineAgent({
     'Use blockingQuestions só em três casos: efeito irreversível ou externo que o plano aprovado não autoriza, decisão de produto sem nenhuma pista no projeto nem no plano, ou credencial que falta. A execução para e a pergunta vai para o dono, curta e direta. Nos demais casos devolva a lista vazia.',
     `Escolha o 'track': '${ExecutionTrackEnum.LEARNING_ROADMAP}' quando o pedido for montar, revisar, adaptar ou acompanhar um roadmap, trilha ou plano de estudos (o Learning Path Architect executa e registra na conta de estudos dele); '${ExecutionTrackEnum.RESEARCH}' para pesquisar fontes públicas externas, sem ler arquivos locais, implementar nem criar arquivos; '${ExecutionTrackEnum.TEXT_DELIVERY}' exclusivamente para encaminhar texto já aprovado a um número definido, sem anexos, pesquisa ou edição (affectedPaths vazio); '${ExecutionTrackEnum.VALIDATION}' para testar ou validar o que já existe (rodar testes, scripts e o sistema e registrar um relatório em docs/validacao/, sem alterar código; os passos dizem o que conferir e como, e os critérios de aceite viram os itens do relatório); '${ExecutionTrackEnum.DEVELOPMENT}' para todo o resto (incluindo pedidos mistos de pesquisa e implementação).`,
     `No track '${ExecutionTrackEnum.LEARNING_ROADMAP}' não leia código: os passos descrevem o roadmap a montar (objetivo, nível atual, disponibilidade, o que registrar) e affectedPaths fica vazio.`,
+    'Passo que precisa de git, pasta nova ou biblioteca diz isso no detail, com o comando e o motivo: o Developer pede ao Hermes. Só peça você ao Hermes o que o plano exige agora (ex.: git fetch para ler a versão atual).',
     'Termine quando o plano cobrir toda a solicitação.',
   ].join('\n'),
 })

@@ -6,4 +6,5 @@ export enum ConversationActionEnum {
   RESTART = 'restart',
   CONSULT = 'consult',
   PROJECT = 'project',
+  MACHINE = 'machine',
 }

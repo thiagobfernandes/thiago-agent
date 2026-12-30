@@ -4,7 +4,12 @@ export { ConversationActionEnum } from './conversational/conversation-action.enu
 export { ConversationIntentEnum } from './conversational/conversation-intent.enum.js'
 export { PreferenceKeyEnum } from './conversational/preference-key.enum.js'
 export { MemoryOperationEnum } from './conversational/memory-operation.enum.js'
-export { UNKNOWN_PROJECT_REPLY, MISSING_TARGET_REPLY, NOTHING_TO_APPROVE_REPLY } from './conversational/conversation-decision.resolver.js'
+export {
+  UNKNOWN_PROJECT_REPLY,
+  MISSING_TARGET_REPLY,
+  NOTHING_TO_APPROVE_REPLY,
+  MACHINE_OWNER_ONLY_REPLY,
+} from './conversational/conversation-decision.resolver.js'
 export { ASSISTANT_NAME } from './conversational/assistant-name.constant.js'
 export { SupervisorAgent } from './supervisor/supervisor.agent.js'
 export { DeveloperAgent } from './developer/developer.agent.js'
@@ -22,6 +27,10 @@ export { ConsultModeEnum } from './conversational/consult-mode.enum.js'
 export type { DebateOpinionOutputType } from './debate/debate-opinion.definition.js'
 export type { DebateSynthesisOutputType } from './debate/debate-synthesis.definition.js'
 export type { DebateBriefType, DebateOpinionRecordType } from './debate/debate.types.js'
+export { MachineOperatorAgent } from './machine-operator/machine-operator.agent.js'
+export { MachineTaskOperatorAgent } from './machine-operator/machine-task-operator.agent.js'
+export { MACHINE_OPERATOR_NAME } from './machine-operator/machine-operator.definition.js'
+export type { MachineOperatorInputType, MachineTaskOperatorInputType } from './machine-operator/machine-operator.types.js'
 export { MastersAdvisorAgent } from './masters-advisor/masters-advisor.agent.js'
 export { ProjectManagerAgent } from './project-manager/project-manager.agent.js'
 export { MAX_ROADMAP_ITEMS_PER_PHASE, MAX_ROADMAP_PHASES } from './project-manager/project-manager.definition.js'
@@ -67,6 +76,9 @@ export type { ReviewerInputType, ReviewIssueType, ReviewVerdictType } from './re
 export type { DocumentationInputType, DocumentationReportType } from './documentation/documentation.types.js'
 export type { FinalizerInputType } from './finalizer/finalizer.types.js'
 export type { LearningPathArchitectInputType, LearningRoadmapReportType } from './learning-path-architect/learning-path-architect.types.js'
+export { ArgosAdvisorAgent } from './argos/argos-advisor.agent.js'
+export { AdvisorDecisionEnum } from './argos/argos-advisor.definition.js'
+export type { ArgosAdvisorInputType, ArgosAdvisorOutputType } from './argos/argos-advisor.agent.js'
 export { ArgosAgent } from './argos/argos.agent.js'
 export { ArgosActionEnum, ArgosVerdictEnum } from './argos/argos.enums.js'
 export type { ArgosInputType, ArgosOutputType } from './argos/argos.types.js'

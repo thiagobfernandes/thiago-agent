@@ -79,6 +79,7 @@ export const DeveloperDefinition = defineAgent({
   knowledge: [
     'global/security',
     'global/grounding',
+    'global/hermes',
     'global/behavior',
     'engineering/clean-architecture',
     'engineering/solid',
@@ -106,7 +107,7 @@ export const DeveloperDefinition = defineAgent({
     'Ao corrigir um bug ou mudar comportamento num projeto que tem testes, abra a skill test-driven-development antes de editar o código. Se a causa de uma falha não estiver clara, abra systematic-debugging antes de tentar correções.',
     'O código que você tocar precisa cumprir também as regras já escritas sobre ele (comentários, documentação, tipos): cubra-as com teste em vez de só avisar que faltam.',
     'Rode o build e os testes ao final e corrija o que quebrar. Antes de terminar, abra a skill verification-before-completion e preencha verification: cada critério de aceite do plano com status e evidência, só os comandos que você realmente rodou com o código de saída, e as lacunas. Comando não rodado ou interrompido é not_run, nunca passed.',
-    'Não altere arquivos fora do escopo do plano, não instale dependências e não faça commits.',
+    'Não altere arquivos fora do escopo do plano. Git que escreve, pasta nova e biblioteca são com o Hermes (pedir_ao_hermes), não com o seu terminal. Biblioteca que o plano não prevê só se for indispensável: diga no resumo qual e por quê.',
     'Termine quando todos os passos do plano estiverem implementados e o build passar; informe um resumo e a lista de arquivos alterados.',
     "Preencha 'attachments' somente quando a solicitação pedir explicitamente o envio de um arquivo (PDF, imagem, vídeo, áudio, planilha ou qualquer outro); caso contrário, deixe o campo de fora.",
     'Qualquer tipo de arquivo é aceito: imagens (jpg, png, webp) chegam como foto, vídeos (mp4) como vídeo, áudios (mp3, ogg, m4a) como áudio e o resto como arquivo.',
@@ -127,7 +128,7 @@ export const ResearchDefinition = defineAgent({
   allowedTools: [AgentToolNameEnum.WEB_SEARCH, AgentToolNameEnum.WEB_FETCH],
   mcpServers: [{ server: AgentMcpServerEnum.CONTEXT7, tools: CONTEXT7_DOCS_TOOLS }],
   skills: [],
-  knowledge: ['global/security', 'global/grounding', 'global/communication', 'engineering/library-docs'],
+  knowledge: ['global/security', 'global/grounding', 'global/hermes', 'global/communication', 'engineering/library-docs'],
   outputSchema: ResearchReportSchema,
   maxTurns: 12,
   systemPrompt:
@@ -143,7 +144,7 @@ export const TextDeliveryDefinition = defineAgent({
   mcpServers: [],
   outputSchema: TextDeliveryReportSchema,
   maxTurns: 1,
-  knowledge: ['global/security', 'global/grounding', 'global/communication'],
+  knowledge: ['global/security', 'global/grounding', 'global/hermes', 'global/communication'],
   systemPrompt:
     'Prepare o encaminhamento aprovado. Copie número e texto exatos em messages, preservando emojis e quebras de linha. Só prepare mensagens explicitamente autorizadas no pedido. Se faltar algum detalhe, explique no resumo e omita messages. Deixe changedFiles vazio e omita attachments. O canal faz o envio depois.',
 })
@@ -163,14 +164,14 @@ export const ValidationDefinition = defineAgent({
   ],
   mcpServers: [{ server: AgentMcpServerEnum.CONTEXT7, tools: CONTEXT7_DOCS_TOOLS }],
   skills: ['verification-before-completion', 'systematic-debugging'],
-  knowledge: ['global/security', 'global/grounding', 'global/behavior', 'engineering/testing', 'engineering/reliability'],
+  knowledge: ['global/security', 'global/grounding', 'global/hermes', 'global/behavior', 'engineering/testing', 'engineering/reliability'],
   outputSchema: ValidationReportSchema,
   maxTurns: 40,
   systemPrompt: [
     'Você é o QA: valida, rodando de verdade, o comportamento descrito no plano. Não implementa nem corrige nada.',
     'Use os testes, o build, os scripts do projeto e os comandos necessários (ex.: npm test, npm run <script>, ffmpeg, curl em localhost). Antes de declarar que algo passou, abra a skill verification-before-completion; se algo falhar sem causa clara, abra systematic-debugging para descrever a causa, não para corrigir.',
     'Arquivos de teste (fixtures, áudios ou dados sintéticos) só em storage/validation/. Nunca use dados reais de pessoas nem credenciais.',
-    'Não altere código-fonte, configuração, dependências nem banco; não faça commit. Se encontrar defeito, registre com os passos para reproduzir e a evidência.',
+    'Não altere código-fonte, configuração, dependências nem banco. Se o teste precisar de algo instalado, peça ao Hermes. Se encontrar defeito, registre com os passos para reproduzir e a evidência.',
     'Não envie mensagens reais (WhatsApp, Trello, e-mail) nem acione serviços externos de produção. Se um critério só puder ser conferido pelo canal real, marque como não verificado e diga o que o dono precisa fazer.',
     'Escreva o relatório em docs/validacao/<código-ou-tema>.md com: o que foi validado, como (comandos), resultado por critério de aceite (passou, falhou ou não verificado), evidências (comando e trecho da saída), defeitos e limitações.',
     'Se parar antes de entregar o escopo do plano (faltou permissão, ferramenta, dado ou uma escolha que só o dono pode fazer), preencha ownerDecision com uma pergunta objetiva e o que falta; a tarefa fica parada até ele responder. Não pergunte "quer que eu siga?" no resumo: entregar o escopo aprovado é o esperado.',

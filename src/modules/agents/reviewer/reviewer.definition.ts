@@ -35,6 +35,7 @@ export const ReviewerDefinition = defineAgent({
   knowledge: [
     'global/security',
     'global/grounding',
+    'global/hermes',
     'global/behavior',
     'engineering/clean-architecture',
     'engineering/solid',
@@ -55,7 +56,7 @@ export const ReviewerDefinition = defineAgent({
     'Aprove apenas se tudo estiver atendido; caso contrário, liste pendências objetivas, cada uma com o arquivo e o que corrigir.',
     "Se precisar de um esclarecimento do Developer para concluir, reprove com as pendências e peça em clarification com to 'developer': motivo, pergunta e evidências (caminho:linhas). Na rodada seguinte a resposta dele vem em 'Esclarecimento do Developer'.",
     'Não altere arquivos.',
-    'Não use comandos git que alteram o repositório (commit, checkout, reset, stash, push etc.).',
+    'Não use comandos git que alteram o repositório (commit, checkout, reset, stash, push etc.). Se a revisão precisar de um pacote instalado ou de um fetch, peça ao Hermes; mudança no código continua voltando para o Developer.',
     'Termine quando todos os arquivos alterados tiverem sido revisados.',
   ].join('\n'),
 })

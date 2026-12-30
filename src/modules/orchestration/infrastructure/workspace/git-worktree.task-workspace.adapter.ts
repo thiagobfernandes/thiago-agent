@@ -38,8 +38,10 @@ export class GitWorktreeTaskWorkspaceAdapter extends TaskWorkspacePort {
   async deliver(taskWorkspace: TaskWorkspaceType, { taskCode, title }: DeliverTaskWorkspacePropsType): Promise<TaskDeliveryType> {
     await git(taskWorkspace.path, ['add', '-A'])
     const selfRepository = await isSameDirectory(taskWorkspace.repositoryPath, process.cwd())
-    if (!(await this.hasStagedChanges(taskWorkspace.path))) return { branch: taskWorkspace.branch, committed: false, selfRepository }
-    await git(taskWorkspace.path, ['commit', '-q', '-m', buildCommitMessage(taskCode, title)])
+    const hasStagedChanges = await this.hasStagedChanges(taskWorkspace.path)
+    if (hasStagedChanges) await git(taskWorkspace.path, ['commit', '-q', '-m', buildCommitMessage(taskCode, title)])
+    // O Hermes pode ter commitado durante a tarefa: a entrega existe mesmo sem nada novo para gravar agora.
+    if (!hasStagedChanges && !(await this.hasOwnCommits(taskWorkspace))) return { branch: taskWorkspace.branch, committed: false, selfRepository }
     const commitSha = (await git(taskWorkspace.path, ['rev-parse', '--short', 'HEAD'])).trim()
     return { branch: taskWorkspace.branch, committed: true, commitSha, selfRepository }
   }
@@ -84,6 +86,11 @@ export class GitWorktreeTaskWorkspaceAdapter extends TaskWorkspacePort {
     if (current.split('\n').includes('/' + entry)) return
     await mkdir(path.dirname(excludePath), { recursive: true })
     await appendFile(excludePath, (current && !current.endsWith('\n') ? '\n' : '') + '/' + entry + '\n')
+  }
+
+  private async hasOwnCommits({ path: worktreePath, base }: TaskWorkspaceType): Promise<boolean> {
+    if (base === 'HEAD') return false
+    return Number((await git(worktreePath, ['rev-list', '--count', `${base}..HEAD`])).trim()) > 0
   }
 
   private async hasStagedChanges(worktreePath: string): Promise<boolean> {

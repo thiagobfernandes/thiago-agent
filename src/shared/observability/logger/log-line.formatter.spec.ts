@@ -16,6 +16,14 @@ describe('LogLineFormatter', () => {
     expect(formattedLine).toBe('[2026-12-16 14:12:00.007] [WARN ] [RequestContextMiddleware] [requestId=req-1] <-- GET /tasks 404 3ms')
   })
 
+  it('should highlight the agent right after the level when the line belongs to one', () => {
+    const formatAgentLine = (agentRole: string) => new LogLineFormatter(false).format({ ...logLine, fields: { agentRole } })
+
+    expect(formatAgentLine('project_manager')).toContain('[WARN ] [🧑‍💼 ATLAS] [RequestContextMiddleware] [agentRole=project_manager]')
+    expect(formatAgentLine('argos')).toContain('[WARN ] [👁️ ARGOS] ')
+    expect(formatAgentLine('study_guide')).toContain('[WARN ] [🤖 STUDY_GUIDE] ')
+  })
+
   it('should color the message with the level color when colors are enabled', () => {
     const formattedLine = new LogLineFormatter(true).format(logLine)
 

@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common'
 import { AgentKitModule } from '../../shared/agent-kit/agent-kit.module.js'
 import { KnowledgeModule } from '../knowledge/index.js'
 import { ProfileModule } from '../profile/index.js'
+import { ArgosAdvisorAgent } from './argos/argos-advisor.agent.js'
 import { ArgosAgent } from './argos/argos.agent.js'
 import { ConversationalAgent } from './conversational/conversational.agent.js'
 import { DebateOpinionAgent } from './debate/debate-opinion.agent.js'
@@ -13,6 +14,8 @@ import { FinalizerAgent } from './finalizer/finalizer.agent.js'
 import { LearningPathArchitectAgent } from './learning-path-architect/learning-path-architect.agent.js'
 import { LibraryAgentKnowledgeAdapter } from './knowledge/library-agent-knowledge.adapter.js'
 import { PersonalProfileTools } from './profile/personal-profile.tools.js'
+import { MachineOperatorAgent } from './machine-operator/machine-operator.agent.js'
+import { MachineTaskOperatorAgent } from './machine-operator/machine-task-operator.agent.js'
 import { MastersAdvisorAgent } from './masters-advisor/masters-advisor.agent.js'
 import { ProjectManagerAgent } from './project-manager/project-manager.agent.js'
 import { ReviewerAgent } from './reviewer/reviewer.agent.js'
@@ -34,6 +37,9 @@ const agents = [
   DebateOpinionAgent,
   DebateSynthesisAgent,
   ArgosAgent,
+  ArgosAdvisorAgent,
+  MachineOperatorAgent,
+  MachineTaskOperatorAgent,
 ]
 
 @Module({

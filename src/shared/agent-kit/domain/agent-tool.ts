@@ -28,12 +28,19 @@ export const AgentToolPresets = {
   CODE_WRITE: [AgentToolNameEnum.READ, AgentToolNameEnum.GLOB, AgentToolNameEnum.GREP, AgentToolNameEnum.EDIT, AgentToolNameEnum.WRITE],
 } as const satisfies Record<string, readonly AgentToolRuleType[]>
 
+const READ_TOOL_NAMES = [AgentToolNameEnum.READ, AgentToolNameEnum.GLOB, AgentToolNameEnum.GREP] as const
+
 // Com './**' a regra vale só para a pasta de trabalho; sem isso, Read liberaria o disco inteiro.
 export const WORKSPACE_READ_TOOLS = [
   `${AgentToolNameEnum.READ}(./**)`,
   `${AgentToolNameEnum.GLOB}(./**)`,
   `${AgentToolNameEnum.GREP}(./**)`,
 ] as const satisfies readonly AgentToolRuleType[]
+
+// Leitura de uma pasta fora da de trabalho ('//' = caminho absoluto na regra do SDK).
+export function allowReadingFolder(folderPath: string): AgentToolRuleType[] {
+  return READ_TOOL_NAMES.map((toolName): AgentToolRuleType => `${toolName}(/${folderPath}/**)`)
+}
 
 export function allowWebDomain(domain: string): AgentToolRuleType {
   return `${AgentToolNameEnum.WEB_FETCH}(domain:${domain})`

@@ -23,6 +23,8 @@ const project = ProjectEntity.create({
   objectives: [],
 })
 
+const singleRepositoryProject = ProjectEntity.create({ ...project.toProps(), workspacePath: '/tmp/orbita-app', settings: {} })
+
 const recordFor = (category: Operation, auditRepositories?: string[]): OperationalRecord => ({
   category,
   fingerprint: 'f',
@@ -62,6 +64,16 @@ describe('findPlanContractViolations', () => {
     expect(findPlanContractViolations(project, audit, [research], { repositories: ['orbita-front'] })).toEqual([
       'repositório fora do escopo autorizado: orbita-front',
     ])
+  })
+
+  it('should accept only the project own repository when the project declares no list', () => {
+    const record = recordFor(Operation.Development)
+
+    expect(findPlanContractViolations(singleRepositoryProject, record, [task()], { repositories: ['orbita-app'] })).toEqual([])
+    expect(findPlanContractViolations(singleRepositoryProject, record, [task()], { repositories: ['outro'] })).toEqual([
+      'repositório fora do escopo autorizado: outro',
+    ])
+    expect(findEffectiveRepositories(singleRepositoryProject, record, {})).toEqual(['orbita-app'])
   })
 
   it('should refuse write tasks in a read operation and non documentation tasks in a documentation one', () => {

@@ -8,6 +8,8 @@ import { DemandMessageActivities2026122200001 } from './persistence/migrations/2
 import { HumanDecisions2026122700000 } from './persistence/migrations/2026122700000-HumanDecisions.js'
 import { ExecutionSignals2026122700001 } from './persistence/migrations/2026122700001-ExecutionSignals.js'
 import { ArgosReviews2026122700002 } from './persistence/migrations/2026122700002-ArgosReviews.js'
+import { MachineOperatorRole2026122700003 } from './persistence/migrations/2026122700003-MachineOperatorRole.js'
+import { MachineOperations2026122800000 } from './persistence/migrations/2026122800000-MachineOperations.js'
 import { PlanRevisionOrmEntity } from './persistence/plan-revision.orm-entity.js'
 import { TrackProjectWorkflow2026122000003 } from './persistence/migrations/2026122000003-TrackProjectWorkflow.js'
 import { AddProjectTaskDue2026122000002 } from './persistence/migrations/2026122000002-AddProjectTaskDue.js'
@@ -34,8 +36,15 @@ import { ProjectTaskTypeormRepository } from './persistence/project-task.typeorm
 import { CreateProjectManagement2026122000000 } from './persistence/migrations/2026122000000-CreateProjectManagement.js'
 import { CreateDelivery2026122000001 } from './persistence/migrations/2026122000001-CreateDelivery.js'
 
+const PROJECT_OPTION = '--project='
+
 async function main() {
-  const [command, ...args] = process.argv.slice(2)
+  const [command, ...rawArgs] = process.argv.slice(2)
+  // --project=<slug>: sem ele, o comando vale para todos os projetos ativos.
+  const projectSlug = ['trello:setup', 'trello:sync'].includes(command)
+    ? rawArgs.find((arg) => arg.startsWith(PROJECT_OPTION))?.slice(PROJECT_OPTION.length)
+    : undefined
+  const args = projectSlug ? rawArgs.filter((arg) => !arg.startsWith(PROJECT_OPTION)) : rawArgs
   const dryRun = args.includes('--dry-run')
   const offline = command === 'trello:setup' && dryRun && args.includes('--offline') && args.length === 2
   if (offline || command === 'trello:bootstrap') {
@@ -114,6 +123,8 @@ async function main() {
       HumanDecisions2026122700000,
       ExecutionSignals2026122700001,
       ArgosReviews2026122700002,
+      MachineOperatorRole2026122700003,
+      MachineOperations2026122800000,
     ],
   })
   try {
@@ -190,8 +201,10 @@ async function main() {
         return definitions.map((d) => d.slug)
       })
     }
-    if (trello && command === 'trello:setup') return await new ProvisionBoardsService(trello, projects).execute(dryRun)
-    const active = await projects.findAllActive()
+    const active = (await projects.findAllActive()).filter((project) => !projectSlug || project.slug === projectSlug)
+    if (projectSlug && !active.length) throw new Error('Projeto não encontrado ou inativo: ' + projectSlug)
+    if (trello && command === 'trello:setup')
+      return await new ProvisionBoardsService(trello, { findAllActive: async () => active, save: (project) => projects.save(project) }).execute(dryRun)
     if (trello && command === 'trello:webhooks') {
       const result = []
       for (const project of active) if (project.integrations.trello) result.push(await trello.ensureWebhook(project.integrations.trello.boardId, dryRun))

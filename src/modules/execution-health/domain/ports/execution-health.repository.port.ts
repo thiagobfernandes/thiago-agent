@@ -5,6 +5,7 @@ import type {
   ExecutionRecoveryType,
   ExecutionSnapshotType,
   FlowMetricsType,
+  TaskDetailsType,
   TimelineEntryType,
 } from '../types/execution-health.type.js'
 
@@ -12,6 +13,7 @@ export abstract class ExecutionHealthRepositoryPort {
   // Execuções vigentes ainda abertas e tarefas em andamento, uma linha por tarefa.
   abstract findOpenExecutions(): Promise<ExecutionSnapshotType[]>
   abstract findByTaskCode(code: string): Promise<ExecutionSnapshotType | undefined>
+  abstract findTaskDetails(code: string): Promise<TaskDetailsType | undefined>
   abstract findRunningAgents(): Promise<AgentActivityType[]>
   abstract findTimeline(projectTaskId: string, limit: number): Promise<TimelineEntryType[]>
   abstract findToolUsage(executionTaskId: string): Promise<{ toolName: string; calls: number }[]>

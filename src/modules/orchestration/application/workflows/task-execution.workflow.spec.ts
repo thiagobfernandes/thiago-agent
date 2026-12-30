@@ -1,5 +1,5 @@
 import { buildRequestEnvelope } from '../../../../shared/agent-kit/domain/request-envelope.js'
-import { buildTaskProgressText } from './task-progress-message.builder.js'
+import { buildStepFinishedText } from './task-progress-message.builder.js'
 import { WorkflowJournal, TransientStepError, UncertainStepError } from './workflow-journal.js'
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
 import { Operation } from '../../../../shared/agent-kit/domain/operation-policy.js'
@@ -14,6 +14,8 @@ import type {
   ReviewerAgent,
   SupervisorAgent,
 } from '../../../agents/index.js'
+import type { ArgosAdvisorService } from '../../../argos/index.js'
+import type { TeamMachineService } from '../../../machine/index.js'
 import { TaskExecutionOutputDTO } from '../dtos/task-execution-output.dto.js'
 import type { WorkspaceSnapshotPort } from '../../domain/ports/workspace-snapshot.port.js'
 import { TaskExecutionWorkflow } from './task-execution.workflow.js'
@@ -35,6 +37,8 @@ function buildFakeAgents(
   changedFiles = ['src/a.ts'],
   journal?: WorkflowJournal,
   workspaceSnapshot?: WorkspaceSnapshotPort,
+  argosAdvisor?: Pick<ArgosAdvisorService, 'advise'>,
+  teamMachine?: Pick<TeamMachineService, 'takeCost'>,
 ) {
   const callOrder: string[] = []
   const fakeAgent = <Output>(name: string, output: Output, costUsd: number) => ({
@@ -62,6 +66,8 @@ function buildFakeAgents(
     learningPathArchitect as unknown as LearningPathArchitectAgent,
     journal,
     workspaceSnapshot,
+    argosAdvisor as ArgosAdvisorService | undefined,
+    teamMachine as TeamMachineService | undefined,
   )
   return { workflow, callOrder, supervisor, developer, reviewer, documentation, finalizer, learningPathArchitect }
 }
@@ -167,7 +173,7 @@ describe('TaskExecutionWorkflow questions and progress', () => {
     const progressTexts: string[] = []
 
     const finalState = await workflow.run(workflowInput, 'loop', (workflowStep) => {
-      const progressText = buildTaskProgressText(workflowStep)
+      const progressText = buildStepFinishedText(workflowStep)
       if (progressText) progressTexts.push(progressText)
     })
 
@@ -177,7 +183,7 @@ describe('TaskExecutionWorkflow questions and progress', () => {
     expect(finalState.finalMessage).toBe('Parei no meio da execução porque preciso de uma decisão sua:\n- Pode remover a coluna antiga?')
     expect(finalState.technicalHandoffs.at(-1)).toMatchObject({ status: 'rejected', rejection: 'hop_limit', remainingHops: 0 })
     expect(TaskExecutionOutputDTO.fromState(finalState).awaitingAnswers).toBe(true)
-    expect(progressTexts.filter((progressText) => progressText.includes('Plano montado'))).toHaveLength(1)
+    expect(progressTexts.filter((progressText) => progressText.includes('0 passos'))).toHaveLength(1)
   })
 
   it('should stop after the supervisor and ask the requester when the plan has blocking questions', async () => {
@@ -795,5 +801,68 @@ describe('TaskExecutionWorkflow handoff limits and resumption (RM-025)', () => {
     expect(finalState.finalMessage).toContain('Pronto')
     expect([...store.values()].every((entry) => entry !== null)).toBe(true)
     expect(first.callOrder.length + resumed.callOrder.length).toBe(9)
+  })
+})
+
+describe('TaskExecutionWorkflow with the Argos advisor', () => {
+  const resolution = { question: 'Uso a fila A ou B?', answer: 'Fila A, é o padrão do projeto.', evidence: ['src/queue.ts'] }
+
+  function buildWithAdvisor(advice: Awaited<ReturnType<ArgosAdvisorService['advise']>>) {
+    const advise = vi.fn(async () => advice)
+    return { advise, ...buildFakeAgents([], ExecutionTrackEnum.DEVELOPMENT, ['src/b.ts'], undefined, undefined, { advise }) }
+  }
+
+  it('should continue the developer with the answer and keep the earlier files when Argos resolves the question', async () => {
+    const { workflow, advise, developer, callOrder } = buildWithAdvisor({ resolved: [resolution], pending: [], costUsd: 0.4 })
+    developer.execute.mockResolvedValueOnce(
+      buildResult({ summary: 'parei', changedFiles: ['src/a.ts'], verification: PASSING_VERIFICATION, ownerDecision: resolution.question }, 0.2),
+    )
+
+    const state = await workflow.run(workflowInput, 'task-1')
+
+    expect(advise).toHaveBeenCalledWith(expect.objectContaining({ askedBy: 'developer', questions: [resolution.question] }))
+    expect(developer.execute).toHaveBeenLastCalledWith(expect.objectContaining({ request: expect.stringContaining(resolution.answer) }), expect.anything())
+    expect(state.developerReport?.changedFiles).toEqual(['src/a.ts', 'src/b.ts'])
+    expect(state.executionPlan?.blockingQuestions).toEqual([])
+    expect(callOrder.at(-1)).toBe('finalizer')
+    expect(state.totalCostUsd).toBeCloseTo(0.1 + 0.2 + 0.4 + 0.2 + 0.1 + 0.05 + 0.02)
+  })
+
+  it('should stop with the remaining question when part of it belongs to the owner', async () => {
+    const { workflow, developer, reviewer } = buildWithAdvisor({ resolved: [], pending: ['Posso publicar?'], costUsd: 0.1 })
+    developer.execute.mockResolvedValueOnce(buildResult({ summary: 'parei', changedFiles: [], ownerDecision: 'Fila A ou B? Posso publicar?' } as never, 0.2))
+
+    const state = await workflow.run(workflowInput, 'task-1')
+
+    expect(state.executionPlan?.blockingQuestions).toEqual(['Posso publicar?'])
+    expect(state.finalMessage).toContain('Posso publicar?')
+    expect(developer.execute).toHaveBeenCalledTimes(1)
+    expect(reviewer.execute).not.toHaveBeenCalled()
+  })
+
+  it('should ask the owner as before when Argos is off or fails', async () => {
+    const { workflow, developer } = buildWithAdvisor(undefined)
+    developer.execute.mockResolvedValueOnce(buildResult({ summary: 'parei', changedFiles: [], ownerDecision: 'Fila A ou B?' } as never, 0.2))
+
+    expect((await workflow.run(workflowInput, 'task-1')).executionPlan?.blockingQuestions).toEqual(['Fila A ou B?'])
+  })
+})
+
+describe('TaskExecutionWorkflow with Hermes', () => {
+  it('adds what Hermes spent to the task', async () => {
+    const teamMachine = { takeCost: vi.fn(() => 0.01) }
+    const plain = await buildFakeAgents().workflow.run(workflowInput, 'plain')
+    const { workflow } = buildFakeAgents([], undefined, undefined, undefined, undefined, undefined, teamMachine)
+
+    const finalState = await workflow.run(workflowInput, 'machine-cost')
+
+    expect(finalState.totalCostUsd).toBeCloseTo(plain.totalCostUsd + 0.01 * teamMachine.takeCost.mock.calls.length)
+    expect(teamMachine.takeCost).toHaveBeenCalledTimes(4)
+  })
+
+  it('announces each agent when it takes over', async () => {
+    const started: string[] = []
+    await buildFakeAgents().workflow.run(workflowInput, 'machine-start', vi.fn(), async (nodeName) => void started.push(nodeName))
+    expect(started).toEqual(['supervisor', 'developer', 'reviewer', 'documentation', 'finalizer'])
   })
 })

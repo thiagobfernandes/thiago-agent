@@ -78,7 +78,9 @@ it('runs James on the work account when the conversation is about a listed profe
   expect(routeContextProjectAccount(Role.CONVERSATIONAL, { slug: 'orbita', professional: true }, settings).account).toBe(Account.WORK)
   expect(routeContextProjectAccount(Role.CONVERSATIONAL, { slug: 'pessoal', professional: false }, settings).account).toBe(Account.PERSONAL)
   expect(() => routeContextProjectAccount(Role.CONVERSATIONAL, { slug: 'orbita-copy', professional: true }, settings)).toThrow('lista')
-  expect(() => routeContextProjectAccount(Role.FINALIZER, { slug: 'orbita', professional: true }, settings)).toThrow('exclusivo do Atlas e do James')
+  expect(() => routeContextProjectAccount(Role.FINALIZER, { slug: 'orbita', professional: true }, settings)).toThrow(
+    'exclusivo do Atlas, do James e do operador da máquina',
+  )
 })
 
 it('plans a professional project on the work account only for the Atlas and only for listed projects', () => {

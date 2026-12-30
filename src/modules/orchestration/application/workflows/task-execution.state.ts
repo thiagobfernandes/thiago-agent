@@ -8,6 +8,7 @@ import type {
   ReviewVerdictType,
   SupervisorReadingType,
 } from '../../../agents/index.js'
+import type { AdvisorResolutionType } from '../../../argos/index.js'
 import { mergeHandoffs, type TechnicalHandoffType } from './technical-handoff.js'
 
 export const TaskExecutionState = Annotation.Root({
@@ -29,6 +30,10 @@ export const TaskExecutionState = Annotation.Root({
   // Trilha das transferências técnicas (pedido, resposta e efeito), gravada no diário junto com cada etapa.
   technicalHandoffs: Annotation<TechnicalHandoffType[]>({ reducer: mergeHandoffs, default: () => [] }),
   pendingHandoffId: Annotation<string | undefined>(),
+  // Respostas do Argos a dúvidas técnicas desta execução. Valem para todos os agentes seguintes.
+  advisorAnswers: Annotation<AdvisorResolutionType[]>({ reducer: (current, next) => [...current, ...next], default: () => [] }),
+  advisorRounds: Annotation<number>({ reducer: (_current, next) => next, default: () => 0 }),
+  readablePaths: Annotation<string[] | undefined>(),
   questionRounds: Annotation<number>({ reducer: (_current, next) => next, default: () => 0 }),
   reviewRounds: Annotation<number>({ reducer: (_current, next) => next, default: () => 0 }),
   // Retomada de uma revisão esgotada ganha novas rodadas a partir das que já aconteceram.

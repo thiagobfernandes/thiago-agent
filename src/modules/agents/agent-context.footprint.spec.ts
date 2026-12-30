@@ -16,6 +16,7 @@ import { ReviewerDefinition } from './reviewer/reviewer.definition.js'
 import { StudyGuideDefinition } from './study-guide/study-guide.definition.js'
 import { SupervisorDefinition } from './supervisor/supervisor.definition.js'
 import { measureAgentContext } from './agent-context.footprint.js'
+import { ArgosAdvisorDefinition } from './argos/argos-advisor.definition.js'
 
 import { buildDebateOpinionDefinition } from './debate/debate-opinion.definition.js'
 import { DebatePerspectiveEnum } from './debate/debate-perspective.enum.js'
@@ -44,16 +45,16 @@ const definitions = {
 // Teto do contexto fixo (system prompt + conhecimento, em caracteres), medido em 22/12/2026 com folga de ~10%.
 // Subir um teto é decisão consciente: registre o motivo em docs/nous/decisoes.md (RM-022).
 const CONTEXT_BUDGET_CHARS: Record<keyof typeof definitions, number> = {
-  james: 25_500,
+  james: 26_500,
   summarizer: 9_000,
   supervisor: 18_500,
   developer: 32_000,
-  research: 13_000,
+  research: 13_500,
   textDelivery: 11_500,
   validation: 19_500,
   reviewer: 31_500,
   documentation: 12_500,
-  finalizer: 11_500,
+  finalizer: 12_500,
   learningPath: 19_500,
   studyGuide: 17_500,
   mastersAdvisor: 17_500,
@@ -94,6 +95,13 @@ describe('contexto fixo por agente (RM-022)', () => {
     for (const conversational of [footprints.james, footprints.atlasConversation, footprints.summarizer])
       expect(conversational.knowledge.some((knowledgeId) => planningOnly.includes(knowledgeId))).toBe(false)
     expect(footprints.atlasConversation.totalChars).toBeLessThan(footprints.atlasPlanning.totalChars)
+  })
+
+  // Decisão do dono (28/12/2026): todo agente sabe que git, pasta e instalação são com o Hermes. Resumo e debate não agem nem orientam.
+  it('todo agente que trabalha ou conversa com o dono sabe pedir ao Hermes', () => {
+    const withoutMachine = ['summarizer', 'debateRisk', 'debateSynthesis']
+    for (const [key, footprint] of Object.entries(footprints)) expect(footprint.knowledge.includes('global/hermes'), key).toBe(!withoutMachine.includes(key))
+    expect(ArgosAdvisorDefinition.knowledge).toContain('global/hermes')
   })
 
   it('métodos longos de implementação ficam sob demanda e a revisão mantém os critérios obrigatórios sempre carregados', () => {

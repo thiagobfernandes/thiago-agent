@@ -1,4 +1,6 @@
 export { ArgosModule } from './argos.module.js'
+export { ArgosAdvisorService } from './application/services/argos-advisor.service.js'
+export type { AdvisorResolutionType } from './application/services/argos-advisor.service.js'
 export { ArgosService } from './application/services/argos.service.js'
 export { requestsFollowUp } from './application/builders/argos-rules.js'
 export { ArgosModeEnum } from './domain/enums/argos-mode.enum.js'

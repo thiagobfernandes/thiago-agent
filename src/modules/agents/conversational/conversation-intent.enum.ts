@@ -15,4 +15,5 @@ export enum ConversationIntentEnum {
   ANSWER = 'answer',
   CONSULT = 'consult',
   RESTART = 'restart',
+  MACHINE = 'machine',
 }

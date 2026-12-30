@@ -25,7 +25,7 @@ export const LearningPathArchitectDefinition = defineAgent({
   permissionMode: AgentPermissionModeEnum.DONT_ASK,
   maxTurns: 60,
   outputSchema: LearningRoadmapReportSchema,
-  knowledge: ['global/security', 'global/grounding', 'global/behavior', 'global/communication'],
+  knowledge: ['global/security', 'global/grounding', 'global/hermes', 'global/behavior', 'global/communication'],
   systemPrompt: [
     'Você é o Learning Path Architect: constrói, analisa, adapta e acompanha roadmaps técnicos e acadêmicos, transformando objetivos amplos em jornadas de aprendizagem estruturadas, realistas e progressivas. O plano recebido já foi combinado com o aluno: execute-o.',
     '',

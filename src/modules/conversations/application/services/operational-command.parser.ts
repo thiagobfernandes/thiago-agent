@@ -5,6 +5,11 @@ const TASK_CODE = /\b([A-Z][A-Z0-9]{1,5}-\d{3,})\b/i
 const MAX_COMMAND_LENGTH = 120
 // Pedido para mexer no recurso (implementar, corrigir) não é consulta.
 const CHANGE_REQUEST = /\b(?:implement|cri[ae]|corrij|adicion|desenvolv|planej|mud[ae]|alter|remov|refator|document|sig[ao]\b)/
+// "detalhes ORB-045", "me manda os detalhes", "plano completo da ORB-045". A frase inteira, para não engolir uma pergunta sobre detalhes de outra coisa.
+const DETAILS_REQUEST =
+  /^(?:(?:me )?(?:manda|mostra|mostre|envia|ve|da) |quero (?:ver )?|ver )?(?:(?:os|mais) )?(?:detalhes?|(?:o )?plano completo|(?:a )?versao completa)(?: (?:d[aeo] )?(?:tarefa |demanda )?[a-z][a-z0-9]{1,5}-\d{3,})?[.! ]*$/
+// O convite que acompanha toda mensagem curta: "detalhes" sozinho vale para a tarefa que está na tela.
+const OFFERED_DETAILS = /\*detalhes ([A-Z][A-Z0-9]{1,5}-\d{3,})\*/
 const DIMENSIONS: [RegExp, CostDimensionEnum][] = [
   [/\bpor (?:tarefa|task)/, CostDimensionEnum.TASK],
   [/\bpor (?:demanda|roadmap)/, CostDimensionEnum.DEMAND],
@@ -16,14 +21,16 @@ const DIMENSIONS: [RegExp, CostDimensionEnum][] = [
 
 export type OperationalCommandType =
   | { kind: 'task_diagnosis'; code?: string }
+  | { kind: 'task_details'; code?: string }
   | { kind: 'active_agents' | 'pending_decisions' | 'without_progress' | 'system_health' | 'argos_reviews' | 'autonomous_actions' | 'night_report' }
   | { kind: 'consumption'; code?: string; days: number; dimension?: CostDimensionEnum }
 
 // Consulta operacional completa e curta, só leitura. Texto livre continua com o James, que tem as mesmas consultas como ferramenta.
-export function parseOperationalCommand(text: string): OperationalCommandType | undefined {
+export function parseOperationalCommand(text: string, lastAssistantText?: string): OperationalCommandType | undefined {
   const request = normalizeRequest(text)
   if (text.trim().length > MAX_COMMAND_LENGTH || text.includes('\n') || CHANGE_REQUEST.test(request)) return undefined
   const code = TASK_CODE.exec(text)?.[1].toUpperCase()
+  if (DETAILS_REQUEST.test(request)) return { kind: 'task_details', code: code ?? OFFERED_DETAILS.exec(lastAssistantText ?? '')?.[1] }
   if (/\bdiagnostic/.test(request) || (/\bpor ?que\b/.test(request) && /\b(?:demora|parad|travad|nao and|nao termin)/.test(request)))
     return code || /\b(?:tarefa|demanda|execucao|isso|essa)\b/.test(request) ? { kind: 'task_diagnosis', code } : undefined
   if (/\b(?:consumo|gasto|quanto (?:gast|custou|consum))/.test(request)) return parseConsumption(request, code)

@@ -19,6 +19,7 @@ const LEARNING_PATH_MENTION = /\blearning[\s-]?path\b/i
 export const UNKNOWN_PROJECT_REPLY = 'Não achei esse projeto entre os cadastrados. De qual deles você está falando?'
 export const MISSING_TARGET_REPLY = 'De qual demanda você está falando? Me passa o código (tipo ORB-001) ou o nome do projeto.'
 export const MISSING_ANSWER_TARGET_REPLY = 'Essa resposta é pra qual demanda parada? Me passa o código (tipo ORB-003) que eu sigo com ela.'
+export const MACHINE_OWNER_ONLY_REPLY = 'Isso mexe na máquina do dono, então só ele pode pedir.'
 export const NOTHING_TO_APPROVE_REPLY = 'Não tem nenhum plano esperando aprovação agora. Se for uma demanda específica, me passa o código.'
 
 type ResolutionContextType = {
@@ -35,6 +36,9 @@ export function resolveConversationDecision(intentOutput: ConversationIntentOutp
   // A resposta a uma demanda parada é o texto dele; sem nota do modelo, vale a mensagem inteira.
   if (intentOutput.intent === Intent.ANSWER && !intentOutput.note?.trim())
     intentOutput = { ...intentOutput, note: parseRequestEnvelope(input.message).instruction }
+  // A máquina é só do dono. O projeto citado é contexto do pedido, não o destino.
+  if (intentOutput.intent === Intent.MACHINE && !input.ownerTurn) return clarify(intentOutput, MACHINE_OWNER_ONLY_REPLY)
+  if (intentOutput.intent === Intent.MACHINE) intentOutput = { ...intentOutput, projectSlug: undefined }
   if (isStudyPlan(intentOutput, input))
     return {
       ...baseDecision({ intentOutput, hasPendingPlan: Boolean(input.pendingPlan), pendingProjectPlan: false }),
@@ -87,6 +91,8 @@ function routeIntent(context: ResolutionContextType): Partial<ConversationDecisi
       return intentOutput.specialist || intentOutput.consultMode === ConsultModeEnum.DEBATE ? { action: Action.CONSULT } : { action: Action.REPLY }
     case Intent.RESTART:
       return { action: Action.RESTART }
+    case Intent.MACHINE:
+      return { action: Action.MACHINE }
     default:
       return { action: Action.REPLY }
   }

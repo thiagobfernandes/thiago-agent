@@ -1,6 +1,7 @@
 import { buildRequestEnvelope } from '../../../shared/agent-kit/domain/request-envelope.js'
 import { ConversationActionEnum as Action } from './conversation-action.enum.js'
 import {
+  MACHINE_OWNER_ONLY_REPLY,
   MISSING_ANSWER_TARGET_REPLY,
   MISSING_TARGET_REPLY,
   NOTHING_TO_APPROVE_REPLY,
@@ -22,6 +23,17 @@ const resolve = (intentOutput: Partial<ConversationIntentOutputType> & { intent:
   resolveConversationDecision({ reply: 'resposta do modelo', ...intentOutput }, input)
 
 describe('resolveConversationDecision', () => {
+  it('should send a machine action to the operator without a project target when the owner asks', () => {
+    const decision = resolve({ intent: Intent.MACHINE, projectSlug: 'orbita', question: 'Rodar trello:sync' }, { ...OWNER_INPUT, ownerTurn: true })
+
+    expect(decision).toMatchObject({ action: Action.MACHINE, question: 'Rodar trello:sync' })
+    expect(decision.projectSlug).toBeUndefined()
+  })
+
+  it('should refuse a machine action when it is not the owner turn', () => {
+    expect(resolve({ intent: Intent.MACHINE, question: 'rm -rf ~' })).toMatchObject({ action: Action.REPLY, reply: MACHINE_OWNER_ONLY_REPLY })
+  })
+
   it('plano de estudos vira plano do Learning Path Architect, mesmo citando projeto cadastrado', () => {
     const expected = { action: Action.PROPOSE_PLAN, studyPlan: true }
     expect(resolve({ intent: Intent.REQUEST, studyPlan: true, development: true, projectSlug: 'orbita' })).toMatchObject(expected)

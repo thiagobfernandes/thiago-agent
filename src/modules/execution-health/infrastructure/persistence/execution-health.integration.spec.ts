@@ -198,4 +198,13 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('execution health (Postgres)', (
     expect(await argosReviews.findSpend(new Date(0), 'ORB-045')).toEqual({ reviews: 1, knownCostUsd: 0.02 })
     expect(await argosReviews.findByDedupeKey('k1')).toMatchObject({ confirmedFacts: ['f'], usage: { costUsd: 0.02 } })
   })
+
+  it('reads the details of the last execution and the latest plan', async () => {
+    const [{ columns }] = await dataSource.query(
+      `SELECT array_agg(column_name::text) AS columns FROM information_schema.columns WHERE table_name IN ('workflow_steps', 'plan_revisions')`,
+    )
+    expect(columns).toEqual(expect.arrayContaining(['node_key', 'result', 'plan_text', 'revision', 'demand_id']))
+    expect(await health.findTaskDetails('ORB-045')).toMatchObject({ code: 'ORB-045', title: 'Registrar decisão', steps: expect.any(Array) })
+    expect(await health.findTaskDetails('ORB-999')).toBeUndefined()
+  })
 })

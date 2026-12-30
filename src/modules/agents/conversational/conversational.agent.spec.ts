@@ -23,6 +23,7 @@ describe('ConversationalAgent', () => {
     const [[ownerDefinition], [otherDefinition]] = run.mock.calls as unknown as [[typeof ConversationalDefinition], [typeof ConversationalDefinition]]
     expect(ownerDefinition).toMatchObject({ unrestricted: true, maxTurns: 40, customTools: [profileTool] })
     expect(ownerDefinition.systemPrompt).toContain('Acesso total à máquina')
+    expect(ownerDefinition.systemPrompt).toContain("sempre a intenção 'machine'")
     expect(otherDefinition).toBe(ConversationalDefinition)
   })
 
@@ -121,7 +122,7 @@ describe('ConversationalAgent', () => {
     const knowledge = ConversationalDefinition.knowledge ?? []
 
     expect(new Set(knowledge).size).toBe(knowledge.length)
-    expect(knowledge).toEqual(['global/security', 'global/grounding', 'global/communication', 'global/behavior', 'conversational/personality'])
+    expect(knowledge).toEqual(['global/security', 'global/grounding', 'global/hermes', 'global/communication', 'global/behavior', 'conversational/personality'])
   })
 
   it('should route a request for a registered project to the Atlas as a plan', async () => {

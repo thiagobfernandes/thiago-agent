@@ -1,56 +1,117 @@
 import type { WorkflowStepType } from '../../../../shared/agent-kit/application/workflow/base.workflow.js'
-import type { ExecutionPlanType } from '../../../agents/index.js'
-import { MAX_REVIEW_ROUNDS, TaskExecutionNodeEnum } from './task-execution.workflow.js'
+import { AgentRoleEnum } from '../../../../shared/agent-kit/domain/agent-role.enum.js'
+import { shortenText } from '../../../../shared/application/text.shortener.js'
+import { findAgentLogBadge } from '../../../../shared/observability/logger/agent-log-badge.js'
+import { ExecutionTrackEnum } from '../../../agents/index.js'
+import type { MachineNoticeType } from '../../../machine/index.js'
+import { TaskExecutionNodeEnum as Node } from './task-execution.workflow.js'
 import type { TaskExecutionStateType } from './task-execution.state.js'
 
-const MAX_LISTED_STEPS = 6
+const SUMMARY_LIMIT = 180
+const MAX_LISTED_COMMANDS = 3
+const COMMAND_LIMIT = 100
 
-type TaskProgressBuilderType = (stateUpdate: Partial<TaskExecutionStateType>) => string | undefined
+type StateUpdateType = Partial<TaskExecutionStateType>
 
-// Documentation e Finalizer não avisam: logo depois deles chega a mensagem final.
-const PROGRESS_BUILDER_BY_NODE: Partial<Record<string, TaskProgressBuilderType>> = {
-  [TaskExecutionNodeEnum.SUPERVISOR]: buildPlanningProgressText,
-  [TaskExecutionNodeEnum.DEVELOPER]: buildDevelopmentProgressText,
-  [TaskExecutionNodeEnum.REVIEWER]: buildReviewProgressText,
+const DEVELOPER_TRACK_TEXTS: Partial<Record<ExecutionTrackEnum, string>> = {
+  [ExecutionTrackEnum.RESEARCH]: 'pesquisando',
+  [ExecutionTrackEnum.VALIDATION]: 'testando de verdade',
+  [ExecutionTrackEnum.TEXT_DELIVERY]: 'preparando o envio',
 }
 
-export function buildTaskProgressText(workflowStep: WorkflowStepType<TaskExecutionStateType>): string | undefined {
-  return PROGRESS_BUILDER_BY_NODE[workflowStep.nodeName]?.(workflowStep.stateUpdate)
+const START_BUILDERS: Record<Node, (state: TaskExecutionStateType) => string> = {
+  [Node.SUPERVISOR]: (state) => (state.pendingHandoffId ? 'respondendo a dúvida do Developer' : 'lendo o projeto e montando os passos'),
+  [Node.DEVELOPER]: buildDeveloperStart,
+  [Node.REVIEWER]: (state) => (state.reviewRounds ? `conferindo de novo (rodada ${state.reviewRounds + 1})` : 'conferindo as mudanças'),
+  [Node.DOCUMENTATION]: () => 'atualizando a documentação',
+  [Node.FINALIZER]: () => 'escrevendo o resumo pra você',
+  [Node.LEARNING_PATH_ARCHITECT]: () => 'montando e registrando o plano de estudos',
 }
 
-function buildPlanningProgressText(stateUpdate: Partial<TaskExecutionStateType>): string | undefined {
-  const executionPlan = stateUpdate.executionPlan
-  if (!executionPlan || executionPlan.blockingQuestions.length > 0 || isTechnicalAnswer(stateUpdate)) return undefined
-  return ['📋 *Plano montado*', executionPlan.summary.trim(), buildStepsText(executionPlan.steps)].filter((section) => section.length > 0).join('\n\n')
+// Finalizer e Learning Path não têm aviso de fim: a mensagem final chega logo depois.
+const FINISH_BUILDERS: Partial<Record<string, (stateUpdate: StateUpdateType) => string | undefined>> = {
+  [Node.SUPERVISOR]: buildSupervisorFinish,
+  [Node.DEVELOPER]: buildDeveloperFinish,
+  [Node.REVIEWER]: buildReviewerFinish,
+  [Node.DOCUMENTATION]: buildDocumentationFinish,
 }
 
-// A resposta do Supervisor a uma dúvida do Developer é conversa interna da equipe, não um plano novo para o dono.
-function isTechnicalAnswer(stateUpdate: Partial<TaskExecutionStateType>): boolean {
-  return (stateUpdate.questionRounds ?? 0) > 0
+export function buildStepStartedText(nodeName: Node, state: TaskExecutionStateType): string {
+  return `▶️ ${describeAgentName(nodeName)} começou: ${START_BUILDERS[nodeName](state)}.`
 }
 
-function buildStepsText(steps: ExecutionPlanType['steps']): string {
-  if (steps.length === 0) return ''
-  const stepLines = steps.slice(0, MAX_LISTED_STEPS).map((step, stepIndex) => `${stepIndex + 1}. ${step.title}`)
-  const hiddenStepsCount = steps.length - stepLines.length
-  const hiddenStepsLines = hiddenStepsCount > 0 ? [`_e mais ${pluralize(hiddenStepsCount, 'passo', 'passos')}_`] : []
-  return ['*O que vou fazer:*', ...stepLines, ...hiddenStepsLines].join('\n')
+// Parada com pergunta fica em silêncio aqui: a própria pergunta é a próxima mensagem.
+export function buildStepFinishedText({ nodeName, stateUpdate }: WorkflowStepType<TaskExecutionStateType>): string | undefined {
+  if (stateUpdate.executionPlan?.blockingQuestions.length) return undefined
+  const outcome = FINISH_BUILDERS[nodeName]?.(stateUpdate)
+  return outcome && `✅ ${describeAgentName(nodeName)} terminou: ${outcome}`
 }
 
-function buildDevelopmentProgressText(stateUpdate: Partial<TaskExecutionStateType>): string | undefined {
-  if (stateUpdate.developerReport?.technicalQuestion) return undefined
-  const changedFilesCount = stateUpdate.developerReport?.changedFiles.length ?? 0
-  if (changedFilesCount === 0) return undefined
-  return `Alterações feitas em ${pluralize(changedFilesCount, 'arquivo', 'arquivos')}. Agora vou revisar tudo.`
+export function buildMachineNoticeText({ requestedBy, commands, success }: MachineNoticeType): string {
+  const agentName = describeAgentName(AgentRoleEnum.MACHINE_OPERATOR)
+  if (success === undefined) return [`▶️ ${agentName} começou, a pedido do ${requestedBy}:`, ...buildCommandLines(commands)].join('\n')
+  return success
+    ? `✅ ${agentName} terminou e devolveu pro ${requestedBy}.`
+    : `⚠️ ${agentName} não conseguiu terminar. O ${requestedBy} recebeu o erro e segue daí.`
 }
 
-function buildReviewProgressText(stateUpdate: Partial<TaskExecutionStateType>): string | undefined {
-  const reviewVerdict = stateUpdate.reviewVerdict
+// O dono sempre vê o que foi respondido no lugar dele, para poder discordar.
+export function buildAdvisorText({ advisorAnswers }: StateUpdateType): string | undefined {
+  if (!advisorAnswers?.length) return undefined
+  const answerLines = advisorAnswers.map(({ question, answer }) => `*Dúvida:* ${question}\n*Resposta:* ${answer}`)
+  return ['👁️ *O Argos respondeu uma dúvida técnica por você*', ...answerLines, 'Se discordar, me manda a correção com o código da tarefa.'].join('\n\n')
+}
+
+// Mesmos nomes e emojis do log, com a caixa normal do WhatsApp.
+function describeAgentName(role: string): string {
+  const [emoji, ...words] = (findAgentLogBadge(role)?.label ?? role).split(' ')
+  const name = words
+    .join(' ')
+    .replaceAll('_', ' ')
+    .toLowerCase()
+    .replace(/(^|\s)\S/g, (initial) => initial.toUpperCase())
+  return `${emoji} *${name}*`
+}
+
+function buildDeveloperStart(state: TaskExecutionStateType): string {
+  const issuesCount = state.reviewVerdict?.approved === false ? state.reviewVerdict.issues.length : 0
+  if (issuesCount) return `corrigindo ${pluralize(issuesCount, 'ponto', 'pontos')} da revisão`
+  const track = state.executionPlan?.track
+  const trackText = track && DEVELOPER_TRACK_TEXTS[track]
+  if (trackText) return trackText
+  return state.questionRounds
+    ? 'continuando com a resposta do Supervisor'
+    : `implementando ${pluralize(state.executionPlan?.steps.length ?? 0, 'passo', 'passos')}`
+}
+
+function buildSupervisorFinish({ executionPlan, questionRounds }: StateUpdateType): string | undefined {
+  if (!executionPlan) return undefined
+  if (questionRounds) return 'dúvida respondida.'
+  return `${pluralize(executionPlan.steps.length, 'passo', 'passos')}. ${shortenText(executionPlan.summary, SUMMARY_LIMIT)}`
+}
+
+function buildDeveloperFinish({ developerReport }: StateUpdateType): string | undefined {
+  if (!developerReport) return undefined
+  if (developerReport.technicalQuestion) return 'ficou com uma dúvida técnica e passou pro Supervisor.'
+  const changedFilesCount = developerReport.changedFiles.length
+  return changedFilesCount ? `${pluralize(changedFilesCount, 'arquivo alterado', 'arquivos alterados')}.` : 'sem alterar arquivos.'
+}
+
+function buildReviewerFinish({ reviewVerdict }: StateUpdateType): string | undefined {
   if (!reviewVerdict) return undefined
-  if (reviewVerdict.approved) return 'Revisão ok! Vou só atualizar a documentação e já te conto o resultado.'
-  const issuesText = pluralize(reviewVerdict.issues.length, 'ponto', 'pontos')
-  if ((stateUpdate.reviewRounds ?? 0) >= MAX_REVIEW_ROUNDS) return `Ainda ficaram ${issuesText} da revisão em aberto. Vou fechar e te conto o que falta.`
-  return `Na revisão encontrei ${issuesText} para ajustar. Já estou corrigindo.`
+  return reviewVerdict.approved ? 'aprovado.' : `${pluralize(reviewVerdict.issues.length, 'ponto', 'pontos')} para ajustar.`
+}
+
+function buildDocumentationFinish({ documentationReport }: StateUpdateType): string | undefined {
+  if (!documentationReport) return undefined
+  const updatedFilesCount = documentationReport.updatedFiles.length
+  return updatedFilesCount ? `${pluralize(updatedFilesCount, 'documento atualizado', 'documentos atualizados')}.` : 'nada para atualizar.'
+}
+
+function buildCommandLines(commands: string[]): string[] {
+  const commandLines = commands.slice(0, MAX_LISTED_COMMANDS).map((command) => `$ ${shortenText(command, COMMAND_LIMIT)}`)
+  const hiddenCount = commands.length - commandLines.length
+  return hiddenCount > 0 ? [...commandLines, `_e mais ${hiddenCount}_`] : commandLines
 }
 
 function pluralize(count: number, singular: string, plural: string): string {

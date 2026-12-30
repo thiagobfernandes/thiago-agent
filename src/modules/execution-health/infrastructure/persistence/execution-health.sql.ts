@@ -42,6 +42,13 @@ LEFT JOIN tasks t ON t.id::text = pt.execution_task_ids->>-1
 ${SNAPSHOT_JOINS}
 WHERE pt.code = $1`
 
+export const TASK_DETAILS_SQL = `SELECT pt.code, pt.title, pt.objective, pt.status::text AS task_status, pt.execution_task_ids->>-1 AS execution_task_id, plan.plan_text
+FROM project_tasks pt
+LEFT JOIN LATERAL (SELECT r.plan_text FROM plan_revisions r WHERE r.demand_id = pt.demand_id ORDER BY r.revision DESC LIMIT 1) plan ON true
+WHERE pt.code = $1`
+
+export const TASK_STEPS_SQL = `SELECT node_key, result FROM workflow_steps WHERE task_id = $1 AND result IS NOT NULL ORDER BY created_at`
+
 export const RUNNING_AGENTS_SQL = `SELECT a.id, a.agent_role::text AS agent_role, a.status::text AS status, a.model, a.started_at, a.last_heartbeat_at, a.last_progress_at, pt.code
 FROM agent_executions a
 LEFT JOIN project_tasks pt ON pt.execution_task_ids ? a.task_id::text

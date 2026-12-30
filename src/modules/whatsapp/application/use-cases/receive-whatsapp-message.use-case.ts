@@ -14,6 +14,8 @@ import type { WhatsAppIncomingAudioType, WhatsAppIncomingDocumentType, WhatsAppI
 
 const VISIBLE_PHONE_DIGITS = 4
 const UNAVAILABLE_REPLY_TEXT = 'Opa, tive um problema aqui para processar sua mensagem. Pode mandar de novo daqui a pouco?'
+const PROCESSING_NOTICE_DELAY_MS = 20_000
+const PROCESSING_NOTICE_TEXT = 'Recebi! Tô trabalhando nisso e pode levar alguns minutos. Não precisa mandar de novo, te respondo aqui.'
 const AUDIO_NOT_TRANSCRIBED_TEXT = 'Não consegui transcrever seu áudio. Pode mandar de novo ou escrever em texto?'
 const DOCUMENT_DOWNLOAD_FAILED_TEXT = 'Não consegui baixar seu documento. Pode mandar de novo?'
 const DOCUMENT_FAILURE_TEXTS: Record<DocumentExtractionFailureEnum, string> = {
@@ -95,6 +97,7 @@ export class ReceiveWhatsAppMessageUseCase implements UseCasePort<WhatsAppIncomi
     text: string,
     document?: DocumentTextOutputDTO,
   ): Promise<ConversationReplyDTO> {
+    const processingNotice = setTimeout(() => void this.sendProcessingNotice(whatsAppIncomingMessage.chatJid), PROCESSING_NOTICE_DELAY_MS)
     try {
       return await this.handleConversationMessageUseCase.execute({
         channel: ConversationChannelEnum.WHATSAPP,
@@ -113,6 +116,17 @@ export class ReceiveWhatsAppMessageUseCase implements UseCasePort<WhatsAppIncomi
     } catch (error) {
       await this.whatsAppMessenger.sendText(whatsAppIncomingMessage.chatJid, UNAVAILABLE_REPLY_TEXT)
       throw error
+    } finally {
+      clearTimeout(processingNotice)
+    }
+  }
+
+  // Planejar leva minutos: sem aviso, parece travado e o solicitante reenvia. É só cortesia, então falhar não afeta a resposta.
+  private async sendProcessingNotice(chatJid: string): Promise<void> {
+    try {
+      await this.whatsAppMessenger.sendText(chatJid, PROCESSING_NOTICE_TEXT)
+    } catch (error) {
+      this.logger.warn({ event: LogEventEnum.WHATSAPP_PROCESSING_NOTICE_FAILED, error })
     }
   }
 

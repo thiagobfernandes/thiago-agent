@@ -22,7 +22,7 @@ export const DocumentationDefinition = defineAgent({
   permissionMode: AgentPermissionModeEnum.DONT_ASK,
   maxTurns: 25,
   outputSchema: DocumentationReportSchema,
-  knowledge: ['global/security', 'global/grounding', 'global/behavior'],
+  knowledge: ['global/security', 'global/grounding', 'global/hermes', 'global/behavior'],
   systemPrompt: [
     'Você é o Documentation Agent. Atualize a documentação do workspace para refletir as alterações já revisadas.',
     'Altere somente arquivos de documentação (README, arquivos .md, pasta docs/); nunca altere código-fonte nem testes.',

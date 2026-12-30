@@ -2,7 +2,15 @@ import { redactSecretText } from '../../../../shared/application/secret-text.red
 import { classifyRequest, policies } from '../../../../shared/agent-kit/domain/operation-policy.js'
 import { buildRequestEnvelope, parseRequestEnvelope, type ReceivedDocumentType } from '../../../../shared/agent-kit/domain/request-envelope.js'
 import { isInvalidStructuredOutput } from '../../../../shared/agent-kit/domain/agent-output.error.js'
-import { AtlasService, type AtlasTurn, type ConversationScopeType, type HumanAnswerTargetType } from '../../../project-management/index.js'
+import { OwnerMachineService, type OwnerMachineRequestType } from '../../../machine/index.js'
+import {
+  AtlasService,
+  HumanAnswerKindEnum,
+  classifyHumanAnswer,
+  type AtlasTurn,
+  type ConversationScopeType,
+  type HumanAnswerTargetType,
+} from '../../../project-management/index.js'
 import { Injectable, Logger } from '@nestjs/common'
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
 import { LogEventEnum } from '../../../../shared/observability/logger/log-event.enum.js'
@@ -17,6 +25,7 @@ import {
   ConversationActionEnum,
   ConversationIntentEnum,
   ConversationalAgent,
+  MACHINE_OWNER_ONLY_REPLY,
   MastersAdvisorAgent,
   ProjectIntentEnum,
   SpecialistEnum,
@@ -55,6 +64,8 @@ import {
 
 const INVALID_DECISION_REPLY = 'Não consegui entender direito o que você quer agora. Me fala de outro jeito?'
 const PROJECT_MANAGER_UNAVAILABLE_REPLY = 'A gestão de projetos está desligada agora, então não consegui passar isso pro Atlas.'
+
+const MACHINE_UNAVAILABLE_REPLY = 'O Hermes, que mexe na máquina, está desligado agora. Não executei nada.'
 
 const RESTRICTED_CONTEXT_REPLY =
   'Contexto restrito. Para consultar o andamento, informe o projeto e peça o status. Para trabalho técnico, descreva a tarefa no projeto.'
@@ -96,6 +107,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     private readonly technicalDebate?: TechnicalDebateService,
     private readonly operationalQueries?: OperationalQueryService,
     private readonly replyReview?: ReplyReviewService,
+    private readonly ownerMachine?: OwnerMachineService,
   ) {}
 
   // Entrega repetida do mesmo evento do canal (reconexão, reinício) não decide de novo nem duplica efeitos.
@@ -225,17 +237,32 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     const routeInput: RouteInputType = { text, ownerMessageId, requesterId, turn, legacyPlan }
     const directRoute = routeBeforeInterpretation(routeContext)
     // Resposta à pergunta que parou uma tarefa: determinística e antes do modelo, só para o dono.
+    const lastAssistantText = recentMessages.findLast((message) => !message.isFromRequester())?.text
     const humanAnswer = ownerMessageId
       ? await this.atlas?.resolveHumanAnswer({
           text,
           quotedText: handleConversationMessageDTO.quotedText,
-          lastAssistantText: recentMessages.findLast((message) => !message.isFromRequester())?.text,
+          lastAssistantText,
           approvalRequestOpen,
         })
       : undefined
     if (humanAnswer) return replyManaged(await this.followHumanAnswer(humanAnswer, routeInput))
-    const operationalReply = ownerMessageId && !directRoute ? await this.answerOperationalCommand(text) : undefined
+    const operationalReply = ownerMessageId && !directRoute ? await this.answerOperationalCommand(text, lastAssistantText) : undefined
     if (operationalReply) return replyManaged(operationalReply)
+    // "Sim" à pergunta que o Hermes deixou na tela: volta para ele com a proposta inteira, sem virar pedido solto ao Atlas.
+    const machineProposal = ownerMessageId && !approvalRequestOpen ? await this.findConfirmedProposal(requesterId, text, lastAssistantText) : undefined
+    // Proposta de projeto fora do escopo da rodada não segue: iria para a conta errada.
+    if (machineProposal && (!scope || scope.isVisible(machineProposal)))
+      return replyManaged(
+        await this.operateMachine({
+          eventKey: inboundEventKey?.eventId,
+          requesterId,
+          instruction: 'O dono confirmou a sua última proposta. Faça o que você propôs nela, só isso:\n' + machineProposal,
+          originalMessage: text,
+          history: (scope ? filterVisibleHistory(recentMessages, scope) : recentMessages).map(mapConversationTurn),
+          project: scope?.project && { slug: scope.project.slug, professional: scope.project.professional },
+        }),
+      )
     const managed = directRoute
       ? await this.followRoute(directRoute, routeInput)
       : await this.atlas?.handle(text, ownerMessageId, requesterId, { ...turn, commandsOnly: Boolean(ownerMessageId) })
@@ -257,7 +284,10 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     const activeDocument = document ?? (pendingPlan && pendingEnvelope?.document ? undefined : findRecentDocument(recentMessages, text, isDocumentVisible))
     const projects = ownerMessageId ? await this.atlas?.projectNames(scope) : undefined
     // Sem plano pendente, o último plano exibido continua consultável (resumir o que foi aprovado, C15).
-    const recentPlan = ownerMessageId && !pendingPlan ? await this.atlas?.recentPlan(requesterId, scope) : undefined
+    const lastShownPlan = ownerMessageId ? await this.atlas?.recentPlan(requesterId, scope) : undefined
+    const recentPlan = pendingPlan ? undefined : lastShownPlan
+    // O dono viu a versão curta; o James precisa da completa para responder sobre o plano.
+    const discussedPlan = pendingPlan && pending?.code && lastShownPlan?.startsWith(pending.code + ' ') ? lastShownPlan : pendingPlan
     // Só o dono: o estado vem do banco e da outbox, não do histórico, e respeita o escopo da rodada.
     const demandStatus = ownerMessageId ? await this.findDemandStatus(requesterId, text, scope) : undefined
     // Memória só depois do estado: sem estado confiável, o resumo antigo não entra (não vira base de ação nem de status).
@@ -269,7 +299,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
       this.decideInScope(scope, () =>
         this.decideNextStep(conversationEntity, safeHistory, message, {
           projects,
-          pendingPlan,
+          pendingPlan: discussedPlan,
           recentPlan,
           demandStatus,
           directives,
@@ -298,6 +328,20 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     const routedReply = await this.followRoute(route, routeInput)
     if (routedReply) return replyManaged(routedReply)
 
+    if (initialDecision.action === ConversationActionEnum.MACHINE)
+      return replyManaged(
+        ownerMessageId
+          ? await this.operateMachine({
+              eventKey: inboundEventKey?.eventId,
+              requesterId,
+              instruction: initialDecision.question?.trim() || text,
+              originalMessage: text,
+              history: safeHistory.map(mapConversationTurn),
+              document: activeDocument,
+              project: scope?.project && { slug: scope.project.slug, professional: scope.project.professional },
+            })
+          : MACHINE_OWNER_ONLY_REPLY,
+      )
     const consultedDecision = await this.consultSpecialistWhenNeeded(initialDecision, text, scope, activeDocument)
     // A rodada pedida pelo revisor não é do dono: roda só de leitura e dela só o texto é aproveitado.
     const conversationDecision =
@@ -320,8 +364,8 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
   }
 
   // Consulta operacional curta do dono: resposta do banco e da fila, sem gastar modelo. Na falha diz que não leu, em vez de deixar o James supor.
-  private async answerOperationalCommand(text: string): Promise<string | undefined> {
-    const operationalCommand = this.operationalQueries && parseOperationalCommand(text)
+  private async answerOperationalCommand(text: string, lastAssistantText?: string): Promise<string | undefined> {
+    const operationalCommand = this.operationalQueries && parseOperationalCommand(text, lastAssistantText)
     if (!operationalCommand) return undefined
     try {
       return await this.operationalQueries?.answer(operationalCommand)
@@ -563,6 +607,16 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     return { ...conversationDecision, reply: agentExecutionResult.output }
   }
 
+  // Fora da transação e sem revisão automática: a resposta é o relato do que foi feito.
+  private async operateMachine(ownerMachineRequest: OwnerMachineRequestType): Promise<string> {
+    return this.ownerMachine ? this.ownerMachine.operate(ownerMachineRequest) : MACHINE_UNAVAILABLE_REPLY
+  }
+
+  private async findConfirmedProposal(requesterId: string, text: string, lastAssistantText: string | undefined): Promise<string | undefined> {
+    if (!this.ownerMachine || !CONFIRMATIONS.includes(classifyHumanAnswer(text))) return undefined
+    return this.ownerMachine.findOpenProposal(requesterId, lastAssistantText)
+  }
+
   // Debate a pedido (RM-027): só leitura do problema, sem tarefa, sem workspace e sem publicação. Desligado, informa o limite.
   private async debateWhenEnabled(problem: string, scope?: ConversationScopeType): Promise<string> {
     if (!this.technicalDebate?.isEnabled()) return DEBATE_DISABLED_REPLY
@@ -616,6 +670,8 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     return taskOutputDTO.id
   }
 }
+
+const CONFIRMATIONS: readonly HumanAnswerKindEnum[] = [HumanAnswerKindEnum.AFFIRMATION, HumanAnswerKindEnum.CONTINUE]
 
 const PROJECT_ROUTES: readonly ConversationRouteKindEnum[] = [ConversationRouteKindEnum.ATLAS_PROJECT, ConversationRouteKindEnum.ATLAS_PROPOSAL]
 

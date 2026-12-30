@@ -1,5 +1,5 @@
 import { TBFERNANDES_PROGRESS_TOOLS, TBFERNANDES_TOOLS } from '../../domain/agent-mcp-server.js'
-import { AgentRoleEnum as Role } from '../../domain/agent-role.enum.js'
+import { AgentRoleEnum as Role, UNRESTRICTED_ROLES } from '../../domain/agent-role.enum.js'
 import type { AgentDefinitionType } from '../../domain/agent-definition.type.js'
 import { AgentToolNameEnum as Tool, WORKSPACE_READ_TOOLS, type AgentToolRuleType } from '../../domain/agent-tool.js'
 import { policies, Operation, VALIDATION_WRITE_DIRS } from '../../domain/operation-policy.js'
@@ -13,13 +13,34 @@ const FULL_ACCESS_ROLES: readonly Role[] = [Role.DEVELOPER, Role.DOCUMENTATION]
 
 const VALIDATION_WRITE_TOOLS = VALIDATION_WRITE_DIRS.flatMap((dir): AgentToolRuleType[] => [`${Tool.WRITE}(./${dir}/**)`, `${Tool.EDIT}(./${dir}/**)`])
 
+const READ_RULE = /^(?:Read|Glob|Grep)\(/
+
+// Argos consultor: mesma tarefa aprovada, só leitura. Em projeto profissional não sai da pasta da tarefa.
+function buildTaskAdvisor<T>(definition: AgentDefinitionType<T>, scope: CorrelationContextType, taskId?: string): AgentDefinitionType<T> {
+  if (!scope.policy?.approved || !scope.trelloCardId || !taskId || taskId !== scope.taskId)
+    throw new Error('Consulta exige tarefa aprovada com cartão confirmado')
+  const restricted = scope.policy.professional || scope.policy.confidential
+  const allowedTools = restricted ? WORKSPACE_READ_TOOLS : definition.allowedTools.filter((tool) => READ_RULE.test(tool))
+  return { ...definition, allowedTools, customTools: [], mcpServers: [], skills: [], unrestricted: false }
+}
+
+// Hermes a pedido de um agente da equipe: mesma tarefa aprovada e só os comandos do pedido.
+function buildTaskOperator<T>(definition: AgentDefinitionType<T>, scope: CorrelationContextType, taskId?: string): AgentDefinitionType<T> {
+  if (!definition.commandAllowlist?.length) throw new Error('Operador da máquina só roda em tarefa de projeto com comandos validados')
+  if (!scope.policy?.approved || !scope.trelloCardId || !taskId || taskId !== scope.taskId)
+    throw new Error('Operação na máquina exige tarefa aprovada com cartão confirmado')
+  return { ...definition, allowedTools: [...WORKSPACE_READ_TOOLS, Tool.BASH], customTools: [], mcpServers: [], skills: [], unrestricted: false }
+}
+
 export function applyPolicy<T>(definition: AgentDefinitionType<T>, scope: CorrelationContextType, taskId?: string, fullAccess = false): AgentDefinitionType<T> {
   const { role, allowedTools } = definition
   if (role === Role.ARGOS) {
+    if (scope.projectId && definition.taskAdvisor) return buildTaskAdvisor(definition, scope, taskId)
     if (scope.projectId) throw new Error('Argos não roda dentro de tarefa de projeto')
     return { ...definition, allowedTools: [], customTools: [], mcpServers: [], skills: [], unrestricted: false }
   }
-  if (definition.unrestricted && role === Role.CONVERSATIONAL) return { ...definition, allowedTools: [...FULL_ACCESS_TOOLS] }
+  if (role === Role.MACHINE_OPERATOR && scope.projectId) return buildTaskOperator(definition, scope, taskId)
+  if (definition.unrestricted && UNRESTRICTED_ROLES.has(role)) return { ...definition, allowedTools: [...FULL_ACCESS_TOOLS] }
   const writes =
     role === Role.DOCUMENTATION || allowedTools.some((tool) => /^(Write|Edit)(\(|$)/.test(tool) || (role === Role.DEVELOPER && tool.startsWith('Bash')))
   if ((writes || scope.projectId || scope.policy) && (!scope.projectId || !scope.trelloCardId || !taskId || taskId !== scope.taskId))

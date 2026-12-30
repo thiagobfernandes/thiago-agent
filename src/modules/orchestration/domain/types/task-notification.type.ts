@@ -5,4 +5,6 @@ export type TaskNotificationType = {
   origin: TaskOriginEnum
   requesterId?: string
   text: string
+  // Aviso de andamento: chega no canal e não entra no histórico, para não tirar da vez a pergunta que o dono ainda vai responder.
+  transient?: boolean
 }

@@ -1,73 +1,73 @@
 import { ExecutionTrackEnum } from '../../../agents/index.js'
-import { MAX_REVIEW_ROUNDS, TaskExecutionNodeEnum } from './task-execution.workflow.js'
-import { buildTaskProgressText } from './task-progress-message.builder.js'
+import type { TaskExecutionStateType } from './task-execution.state.js'
+import { TaskExecutionNodeEnum as Node } from './task-execution.workflow.js'
+import { buildAdvisorText, buildMachineNoticeText, buildStepFinishedText, buildStepStartedText } from './task-progress-message.builder.js'
 
 const executionPlan = {
   track: ExecutionTrackEnum.DEVELOPMENT,
   summary: 'criar GET /health',
-  steps: [],
+  steps: [{ title: 'Criar a rota', detail: 'x' }],
   acceptanceCriteria: [],
   affectedPaths: [],
   blockingQuestions: [],
 }
 
-describe('buildTaskProgressText', () => {
-  const buildPlanText = (stepTitles: string[]) =>
-    buildTaskProgressText({
-      nodeName: TaskExecutionNodeEnum.SUPERVISOR,
-      stateUpdate: { executionPlan: { ...executionPlan, steps: stepTitles.map((title) => ({ title, detail: 'detalhe técnico' })) } },
+const buildState = (state: Partial<TaskExecutionStateType> = {}) => ({ executionPlan, reviewRounds: 0, questionRounds: 0, ...state }) as TaskExecutionStateType
+
+describe('buildStepStartedText', () => {
+  it.each([
+    [Node.SUPERVISOR, {}, 'Supervisor', 'montando os passos'],
+    [Node.DEVELOPER, {}, 'Developer', 'implementando 1 passo'],
+    [Node.DEVELOPER, { reviewVerdict: { approved: false, issues: [{ file: 'a', detail: 'b' }] } }, 'Developer', 'corrigindo 1 ponto da revisão'],
+    [Node.DEVELOPER, { executionPlan: { ...executionPlan, track: ExecutionTrackEnum.RESEARCH } }, 'Developer', 'pesquisando'],
+    [Node.REVIEWER, { reviewRounds: 1 }, 'Reviewer', 'rodada 2'],
+    [Node.DOCUMENTATION, {}, 'Documentation', 'documentação'],
+    [Node.FINALIZER, {}, 'Finalizer', 'resumo'],
+  ] as const)('names the agent that takes over: %s', (nodeName, state, agentName, expected) => {
+    const text = buildStepStartedText(nodeName, buildState(state as unknown as Partial<TaskExecutionStateType>))
+    expect(text).toContain(`*${agentName}* começou`)
+    expect(text).toContain(expected)
+    expect(text).not.toContain('\n')
+  })
+})
+
+describe('buildStepFinishedText', () => {
+  it('says in one short line what each agent delivered', () => {
+    const supervisor = buildStepFinishedText({ nodeName: Node.SUPERVISOR, stateUpdate: { executionPlan: { ...executionPlan, summary: 'a '.repeat(900) } } })
+    const developer = buildStepFinishedText({ nodeName: Node.DEVELOPER, stateUpdate: { developerReport: { summary: 'feito', changedFiles: ['a.ts'] } } })
+    const reviewer = buildStepFinishedText({
+      nodeName: Node.REVIEWER,
+      stateUpdate: { reviewVerdict: { approved: false, issues: [{ file: 'a.ts', detail: 'x' }] } },
     })
 
-  it('should send the plan in sections with numbered steps when the supervisor finishes without questions', () => {
-    expect(buildPlanText(['Criar a rota', 'Testar a resposta'])).toBe(
-      ['📋 *Plano montado*', '', 'criar GET /health', '', '*O que vou fazer:*', '1. Criar a rota', '2. Testar a resposta'].join('\n'),
-    )
+    expect(supervisor).toContain('*Supervisor* terminou: 1 passo.')
+    expect(supervisor!.length).toBeLessThan(260)
+    expect(developer).toContain('*Developer* terminou: 1 arquivo alterado.')
+    expect(reviewer).toContain('*Reviewer* terminou: 1 ponto para ajustar.')
   })
 
-  it('should leave the steps section out when the plan has no steps', () => {
-    expect(buildPlanText([])).not.toContain('O que vou fazer')
-  })
-
-  it('should summarize the remaining steps when the plan is long', () => {
-    const planText = buildPlanText(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'])
-
-    expect(planText).toContain('6. f\n_e mais 2 passos_')
-    expect(planText).not.toContain('7. g')
-  })
-
-  it('should stay silent when the supervisor has blocking questions', () => {
+  it('stays silent when the step stopped with a question, because the question is the next message', () => {
     const stateUpdate = { executionPlan: { ...executionPlan, blockingQuestions: ['Qual porta?'] } }
-    expect(buildTaskProgressText({ nodeName: TaskExecutionNodeEnum.SUPERVISOR, stateUpdate })).toBeUndefined()
+    expect(buildStepFinishedText({ nodeName: Node.SUPERVISOR, stateUpdate })).toBeUndefined()
   })
 
-  it('should keep the team conversation out of the owner chat when the developer asks the supervisor', () => {
-    const answer = { executionPlan: { ...executionPlan, steps: [{ title: 'Usar Edit', detail: 'x' }] }, questionRounds: 1 }
-    const question = { developerReport: { summary: '', changedFiles: [], technicalQuestion: 'Edit ou Write?' } }
-
-    expect(buildTaskProgressText({ nodeName: TaskExecutionNodeEnum.SUPERVISOR, stateUpdate: answer })).toBeUndefined()
-    expect(buildTaskProgressText({ nodeName: TaskExecutionNodeEnum.DEVELOPER, stateUpdate: question })).toBeUndefined()
+  it('mentions a question inside the team without showing its content', () => {
+    const stateUpdate = { developerReport: { summary: '', changedFiles: [], technicalQuestion: 'Edit ou Write?' } }
+    const text = buildStepFinishedText({ nodeName: Node.DEVELOPER, stateUpdate })
+    expect(text).toContain('passou pro Supervisor')
+    expect(text).not.toContain('Edit ou Write')
   })
+})
 
-  it('should count the changed files when the developer finishes', () => {
-    const stateUpdate = { developerReport: { summary: 'feito', changedFiles: ['src/a.ts'] } }
-    expect(buildTaskProgressText({ nodeName: TaskExecutionNodeEnum.DEVELOPER, stateUpdate })).toBe('Alterações feitas em 1 arquivo. Agora vou revisar tudo.')
+describe('buildMachineNoticeText', () => {
+  it('tells who asked Hermes, which commands and how it ended', () => {
+    const commands = ['git fetch', 'npm install zod', 'git add -A', 'git status']
+    expect(buildMachineNoticeText({ requestedBy: 'Developer', commands })).toMatch(/começou, a pedido do Developer:\n\$ git fetch\n[^]*_e mais 1_$/)
+    expect(buildMachineNoticeText({ requestedBy: 'Developer', commands, success: true })).toContain('terminou')
+    expect(buildMachineNoticeText({ requestedBy: 'Developer', commands, success: false })).toContain('não conseguiu')
   })
+})
 
-  it('should tell whether the review passed, needs fixes or ran out of rounds', () => {
-    const issue = { file: 'src/a.ts', detail: 'falta teste' }
-    const buildReviewText = (approved: boolean, reviewRounds: number) =>
-      buildTaskProgressText({
-        nodeName: TaskExecutionNodeEnum.REVIEWER,
-        stateUpdate: { reviewVerdict: { approved, issues: approved ? [] : [issue, issue] }, reviewRounds },
-      })
-
-    expect(buildReviewText(true, 1)).toBe('Revisão ok! Vou só atualizar a documentação e já te conto o resultado.')
-    expect(buildReviewText(false, 1)).toBe('Na revisão encontrei 2 pontos para ajustar. Já estou corrigindo.')
-    expect(buildReviewText(false, MAX_REVIEW_ROUNDS)).toBe('Ainda ficaram 2 pontos da revisão em aberto. Vou fechar e te conto o que falta.')
-  })
-
-  it('should not notify the documentation and finalizer steps', () => {
-    expect(buildTaskProgressText({ nodeName: TaskExecutionNodeEnum.DOCUMENTATION, stateUpdate: {} })).toBeUndefined()
-    expect(buildTaskProgressText({ nodeName: TaskExecutionNodeEnum.FINALIZER, stateUpdate: {} })).toBeUndefined()
-  })
+it('shows the owner what Argos answered in their place', () => {
+  expect(buildAdvisorText({ advisorAnswers: [] })).toBeUndefined()
 })
