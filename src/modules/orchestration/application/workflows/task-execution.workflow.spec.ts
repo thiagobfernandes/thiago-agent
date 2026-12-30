@@ -18,7 +18,7 @@ import type { ArgosAdvisorService } from '../../../argos/index.js'
 import type { TeamMachineService } from '../../../machine/index.js'
 import { TaskExecutionOutputDTO } from '../dtos/task-execution-output.dto.js'
 import type { WorkspaceSnapshotPort } from '../../domain/ports/workspace-snapshot.port.js'
-import { TaskExecutionWorkflow } from './task-execution.workflow.js'
+import { buildTrackForOperation, TaskExecutionWorkflow, withGeneratedAttachments } from './task-execution.workflow.js'
 import type { TaskExecutionStateType } from './task-execution.state.js'
 
 const PASSING_VERIFICATION = {
@@ -222,6 +222,19 @@ describe('approved text delivery', () => {
     const { workflow, callOrder } = buildFakeAgents([], track, ['src/a.ts'])
     await workflow.run(workflowInput, 'thread-unexpected-changes')
     expect(callOrder).toEqual(['supervisor', 'developer', 'reviewer', 'documentation', 'finalizer'])
+  })
+
+  it('sends a visual piece straight to the finalizer with the generated images as attachments', async () => {
+    const { workflow, callOrder, developer } = buildFakeAgents([], ExecutionTrackEnum.VISUAL_ASSET, [])
+    developer.execute.mockImplementationOnce(async () => {
+      callOrder.push('developer')
+      return { ...buildResult({ summary: 'arte pronta', changedFiles: [], caption: 'Atendimento 24h' }, 0), generatedFiles: ['/g/imagem-1.png'] }
+    })
+
+    const state = await workflow.run(workflowInput, 'thread-visual')
+
+    expect(callOrder).toEqual(['supervisor', 'developer', 'finalizer'])
+    expect(state.developerReport?.attachments).toEqual([{ path: '/g/imagem-1.png', fileName: 'imagem-1.png', caption: 'Atendimento 24h' }])
   })
 
   it('sends a validation straight to the finalizer, even with the report written', async () => {
@@ -864,5 +877,18 @@ describe('TaskExecutionWorkflow with Hermes', () => {
     const started: string[] = []
     await buildFakeAgents().workflow.run(workflowInput, 'machine-start', vi.fn(), async (nodeName) => void started.push(nodeName))
     expect(started).toEqual(['supervisor', 'developer', 'reviewer', 'documentation', 'finalizer'])
+  })
+})
+
+describe('visual piece helpers', () => {
+  it('should force the visual track when the operation is a visual piece, whatever the access', () => {
+    expect(buildTrackForOperation(Operation.VisualAsset, 'read')).toBe(ExecutionTrackEnum.VISUAL_ASSET)
+    expect(buildTrackForOperation(Operation.Audit, 'read')).toBe(ExecutionTrackEnum.RESEARCH)
+  })
+
+  it('should keep the report as is when nothing was generated', () => {
+    const output = { summary: 's', changedFiles: [] }
+
+    expect(withGeneratedAttachments(buildResult(output, 0))).toBe(output)
   })
 })

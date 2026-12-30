@@ -3,6 +3,7 @@ import { ModelPolicyEnum } from '../domain/model-decision.type.js'
 
 export type AnthropicEnvironmentType = {
   AGENT_WORK_PROJECTS: string
+  AGENT_NATIVE_PROJECTS: string
   AGENT_STANDARD_MODEL?: string
   AGENT_SUPPORT_MODEL?: string
   AGENT_MODEL_POLICY: ModelPolicyEnum
@@ -24,6 +25,8 @@ export type AnthropicEnvironmentType = {
 
 export const AnthropicEnvironmentSchema = Joi.object<AnthropicEnvironmentType>({
   AGENT_WORK_PROJECTS: Joi.string().allow('').default(''),
+  // Projetos cujo .claude/ (CLAUDE.md, rules, skills, hooks) é carregado para Supervisor, Developer, Reviewer e Documentation.
+  AGENT_NATIVE_PROJECTS: Joi.string().allow('').default(''),
   AGENT_STANDARD_MODEL: Joi.string().trim().empty(''),
   AGENT_SUPPORT_MODEL: Joi.string().trim().empty('').default('sonnet'),
   // complexity: plano e revisão simples ou médios no AGENT_SUPPORT_MODEL; principal: todo papel técnico no ANTHROPIC_MODEL.

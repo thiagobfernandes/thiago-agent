@@ -323,7 +323,8 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
               const changedFilesCount = update.developerReport.changedFiles.length
               const goesToReview =
                 track !== ExecutionTrackEnum.VALIDATION &&
-                (changedFilesCount > 0 || (track !== ExecutionTrackEnum.RESEARCH && track !== ExecutionTrackEnum.TEXT_DELIVERY))
+                (changedFilesCount > 0 ||
+                  (track !== ExecutionTrackEnum.RESEARCH && track !== ExecutionTrackEnum.TEXT_DELIVERY && track !== ExecutionTrackEnum.VISUAL_ASSET))
               freshStep =
                 (await this.projects?.record({
                   executionTaskId,

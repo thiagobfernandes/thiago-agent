@@ -80,6 +80,13 @@ Regras:
 - Só leitura: a pasta da tarefa e, em projeto não profissional, os outros projetos não profissionais cadastrados. Em projeto profissional, só a pasta da tarefa.
 - O backend confere a resposta: assunto do dono (aprovação, gasto, prazo, credencial, instalação, push, deploy, exclusão...) nunca é respondido por ele, e a evidência precisa existir nas pastas liberadas.
 - Até 2 consultas por execução. O dono recebe no WhatsApp a dúvida e a resposta dada. Liga e desliga em `ARGOS_ADVISOR_ENABLED`, independente do `ARGOS_MODE` (revisor).
+- Camada sem modelo (`ARGOS_ADVISOR_DETERMINISTIC`, 30/12/2026): assunto do dono vai a ele sem chamar modelo; resposta já dada no mesmo projeto (`argos_advice_memory`, com a evidência ainda existindo) se repete; comando de teste/lint/build sai do `package.json`. O modelo recebe só o resto, com linhas de `CLAUDE.md`/`AGENTS.md`/`.claude/rules` como pista.
+- Consulta durante o trabalho (`ARGOS_ADVISOR_TOOL`): ferramenta `perguntar_ao_argos` para Supervisor, Developer, Reviewer e Documentation em tarefa aprovada com cartão. Mesmas checagens, teto por etapa e aviso ao dono. O `withAdvisor` continua como rede para quem não perguntou.
+
+## Regras do projeto alvo e peça visual (decisão do dono, 30/12/2026)
+
+- `AGENT_NATIVE_PROJECTS`: na tarefa de um projeto da lista, Supervisor, Developer, Reviewer e Documentation carregam o `.claude/` dele (CLAUDE.md, rules, skills, hooks) pelo `settingSources: ['project']`. Os hooks de segurança do NOUS rodam junto; o CLAUDE.md das pastas acima não entra. Os outros papéis seguem com `settingSources: []`.
+- Imagem é a operação `visual_asset`: perfil `VisualAssetDefinition` com `generatesImages`, que vai sempre ao Codex com `image_generation` ligado. As imagens voltam em `generatedFiles` e viram anexo; o modelo não escolhe caminho. Nenhum outro agente liga a geração de imagem.
 
 ## Leitura do Atlas (decisão do dono, 28/12/2026)
 

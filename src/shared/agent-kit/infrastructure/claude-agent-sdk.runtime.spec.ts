@@ -1,5 +1,7 @@
 import { CorrelationContext } from '../../observability/context/correlation-context.js'
 import { Operation } from '../domain/operation-policy.js'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import type { HookInput } from '@anthropic-ai/claude-agent-sdk'
@@ -789,5 +791,80 @@ describe('ClaudeAgentSdkRuntime provided tools', () => {
 
     expect(requests).toEqual([])
     expect(findQueryOptions().allowedTools).not.toContain('mcp__agent-tools__pedir_ao_hermes')
+  })
+})
+
+describe('ClaudeAgentSdkRuntime project settings and images', () => {
+  const projectPath = mkdtempSync(path.join(tmpdir(), 'native-project-'))
+  mkdirSync(path.join(projectPath, '.claude', 'skills', 'marca'), { recursive: true })
+  writeFileSync(path.join(projectPath, '.claude', 'skills', 'marca', 'SKILL.md'), '---\nname: marca\n---\n')
+  const policy = {
+    slug: 'contexty',
+    professional: false,
+    confidential: false,
+    operation: Operation.Development,
+    complexity: 'medium' as const,
+    approved: true,
+    repositories: [],
+  }
+  const scope = { taskId: 't', projectId: 'p', trelloCardId: 'c', projectAgents: ['developer'], policy }
+  const developer = { ...reviewerDefinition, name: 'developer', role: AgentRoleEnum.DEVELOPER }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.stubEnv('AGENT_NATIVE_PROJECTS', 'contexty')
+    vi.stubEnv('AGENT_CODEX_MODEL', 'codex-test')
+  })
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('should load the project .claude folder and its skills when the project is listed', async () => {
+    const agentExecutionTracker = buildTracker()
+    mockSdkStream([buildResultMessage({ subtype: 'success', result: 'ok' })])
+
+    await CorrelationContext.run(scope, () => buildRuntime(agentExecutionTracker).run(developer, { taskId: 't', workspacePath: projectPath, prompt: 'p' }))
+
+    const queryOptions = findQueryOptions()
+    expect(queryOptions.settingSources).toEqual(['project'])
+    expect(queryOptions.skills).toEqual(['marca'])
+    expect(queryOptions.tools).toContain('Skill')
+    expect((queryOptions.settings as { claudeMdExcludes: string[] }).claudeMdExcludes).toContain(path.join(path.dirname(projectPath), 'CLAUDE.md'))
+    expect(agentExecutionTracker.start.mock.calls[0][0].metadata.projectSettings).toBe(true)
+  })
+
+  it.each([
+    ['the project is not listed', { ...scope, policy: { ...policy, slug: 'outro' } }, developer],
+    [
+      'the agent is the Finalizer',
+      { ...scope, projectAgents: ['developer', 'finalizer'] },
+      { ...reviewerDefinition, name: 'finalizer', role: AgentRoleEnum.FINALIZER, allowedTools: [] },
+    ],
+  ])('should keep the NOUS isolation when %s', async (_reason, correlation, definition) => {
+    mockSdkStream([buildResultMessage({ subtype: 'success', result: 'ok' })])
+
+    await CorrelationContext.run(correlation, () => buildRuntime().run(definition, { taskId: 't', workspacePath: projectPath, prompt: 'p' }))
+
+    expect(findQueryOptions().settingSources).toEqual([])
+    expect(findQueryOptions()).not.toHaveProperty('settings')
+  })
+
+  it('should run a visual piece on Codex with image generation and return the generated files', async () => {
+    vi.mocked(runLocalCodex).mockResolvedValueOnce({
+      output: 'ok',
+      sessionId: 'codex:img',
+      turns: 1,
+      tokenUsage: { inputTokens: 1, outputTokens: 1, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 },
+      generatedFiles: ['/x/imagem-1.png'],
+    })
+
+    const result = await CorrelationContext.run(scope, () =>
+      buildRuntime().run({ ...developer, generatesImages: true }, { taskId: 't', workspacePath: projectPath, prompt: 'arte' }),
+    )
+
+    expect(query).not.toHaveBeenCalled()
+    expect(runLocalCodex).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ model: 'codex-test', imagesDirectory: expect.stringContaining(path.join('storage', 'documents', 'generated')) }),
+    )
+    expect(result.generatedFiles).toEqual(['/x/imagem-1.png'])
   })
 })

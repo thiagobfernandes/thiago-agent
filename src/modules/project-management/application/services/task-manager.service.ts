@@ -78,6 +78,7 @@ export class TaskManager {
       [Operation.Management]: 'Gestão do projeto',
       [Operation.Prospecting]: 'Prospecção comercial',
       [Operation.Validation]: 'Validação',
+      [Operation.VisualAsset]: 'Peça visual',
     }
     return {
       ref: 'principal',

@@ -4,15 +4,17 @@ import { z } from 'zod'
 
 const envelope = z.object({
   id: z.union([z.number(), z.string()]).optional(), method: z.string().optional(),
-  result: z.unknown(), error: z.object({code:z.number(), message:z.string()}).optional(),
+  // Notificação não tem result; no Zod 4, z.unknown() sem optional() torna o campo obrigatório.
+  result: z.unknown().optional(), error: z.object({code:z.number(), message:z.string()}).optional(),
   params: z.record(z.string(), z.unknown()).optional(),
 })
 type Message = z.infer<typeof envelope>
 export class CodexRpcError extends Error {}
 
 // One app-server per execution. Stdio keeps prompts, tool inputs and configuration out of argv.
-export function openCodexServer(env: NodeJS.ProcessEnv, cwd: string) {
-  const disabled = ['apps','plugins','hooks','shell_tool','unified_exec','computer_use','image_generation','multi_agent','multi_agent_v2','code_mode','memories']
+export function openCodexServer(env: NodeJS.ProcessEnv, cwd: string, options: {imageGeneration?: boolean} = {}) {
+  // A geração de imagem só liga para a peça visual (generatesImages); o resto continua desligado em toda execução.
+  const disabled = ['apps','plugins','hooks','shell_tool','unified_exec','computer_use','image_generation','multi_agent','multi_agent_v2','code_mode','memories'].filter(name=>!(options.imageGeneration && name==='image_generation'))
   const child = spawn('codex',['app-server','--stdio',...disabled.flatMap((name)=>['--disable',name])],{cwd,env,stdio:['pipe','pipe','ignore']})
   const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]()
   let failure: Error | undefined

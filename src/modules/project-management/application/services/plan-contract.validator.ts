@@ -1,5 +1,5 @@
 import { basename } from 'node:path'
-import { policies } from '../../../../shared/agent-kit/domain/operation-policy.js'
+import { Operation, policies } from '../../../../shared/agent-kit/domain/operation-policy.js'
 import type { PlannedTaskType } from '../../../agents/index.js'
 import type { ProjectEntity } from '../../domain/entities/project.entity.js'
 import type { OperationalRecord } from '../../domain/entities/project-task.entity.js'
@@ -61,6 +61,8 @@ function findForeignRepositories(project: ProjectEntity, record: OperationalReco
 }
 
 function findIncompatibleTasks(record: OperationalRecord, proposals: PlannedTaskType[]): string[] {
+  // A peça visual não grava no repositório, qualquer que seja o tipo que o Atlas deu à tarefa.
+  if (record.category === Operation.VisualAsset) return []
   const access = policies[record.category]?.access
   if (access === 'read')
     return proposals

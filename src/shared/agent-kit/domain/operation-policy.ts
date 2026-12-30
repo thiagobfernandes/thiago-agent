@@ -12,6 +12,7 @@ export enum Operation {
   Infrastructure = 'infrastructure',
   Prospecting = 'prospecting',
   Validation = 'validation',
+  VisualAsset = 'visual_asset',
 }
 
 type Rules = { card: boolean; technical: boolean; access: 'none' | 'public' | 'read' | 'write' | 'docs' | 'test'; complexity: 'low' | 'medium' | 'high' }
@@ -27,6 +28,8 @@ export const policies: Record<Operation, Rules> = {
   [Operation.Infrastructure]: { card: true, technical: true, access: 'write', complexity: 'high' },
   [Operation.Prospecting]: { card: true, technical: false, access: 'public', complexity: 'medium' },
   [Operation.Validation]: { card: true, technical: true, access: 'test', complexity: 'medium' },
+  // Peça visual: lê o projeto (marca, guia) e gera imagem no Codex; não grava no repositório.
+  [Operation.VisualAsset]: { card: true, technical: true, access: 'read', complexity: 'medium' },
 }
 
 // Validação (QA) roda comandos à vontade, mas só grava o relatório e os arquivos de teste nestas pastas, nunca o código.
@@ -44,6 +47,11 @@ export function isValidationPath(filePath: string): boolean {
 // (critério "testar o login") não muda a operação. Escrever teste automatizado no código é desenvolvimento, reconhecido antes.
 const VALIDATION_REQUEST =
   /^(?:atlas[, ]+)?(?:por favor[, ]+)?(?:(?:quero|preciso) que (?:voce )?)?(?:valide|validar|valida|teste|testar|testa|homologue|homologar|reproduza|reproduzir|rode os testes|rodar os testes|faca (?:o |um )?qa)\b/
+
+// Pedido de peça visual (imagem, arte, banner...). Vem depois do desenvolvimento: "upload de imagem no endpoint" continua código.
+const VISUAL_ASSET_VERB = /\b(?:crie|cria|criar|gere|gera|gerar|faca|faz|fazer|quero|preciso|monte|montar|produza|produzir|desenhe)\b/
+const VISUAL_ASSET_PIECE =
+  /\b(?:imagem|imagens|arte|artes|banners?|criativos?|flyers?|thumbnails?|ilustracao|ilustracoes|peca visual|pecas visuais|post (?:de|para|pro|no) (?:instagram|linkedin|marketing|divulgacao))\b/
 
 export function normalizeRequest(text: string) {
   return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim()
@@ -77,6 +85,7 @@ export function classifyRequest(text: string): Operation {
       /\b(?:scripts?|skills?|rules?|codigo|endpoints?|migrations?|backend|frontend|bug|api|testes? automatizados)\b/.test(t))
   )
     return Operation.Development
+  if (VISUAL_ASSET_VERB.test(t) && VISUAL_ASSET_PIECE.test(t) && !requiresSpecificApproval(t)) return Operation.VisualAsset
   if (VALIDATION_REQUEST.test(t) && !requiresSpecificApproval(t)) return Operation.Validation
   if (
     /\b(?:planeje|planejar|organize|organizar|crie|criar|abra|registre|atualize|mova)\b.*\b(?:projeto|sprint|tarefas?|cards?|cartao|milestone|backlog|trello|quadro)\b/.test(
