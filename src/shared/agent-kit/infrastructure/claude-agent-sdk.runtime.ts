@@ -42,6 +42,7 @@ import { buildUndeclaredMcpToolHooks } from './undeclared-mcp-tool.hook.js'
 import { EffortPolicyEnum, TokenOptimizationEnvironmentSchema } from './token-optimization-environment.schema.js'
 import { buildTokenOptimizationHooks, TokenOptimizationHooksType } from './token-optimization.hooks.js'
 import { ToolOutputMeter } from './tool-output.meter.js'
+import { buildProjectSettingsOptions, parseProjectList, type ProjectSettingsOptionsType, usesProjectSettings } from './project-settings.factory.js'
 
 const CUSTOM_TOOLS_SERVER_NAME = 'agent-tools'
 const DIRECTORIES_SEPARATOR = ','
@@ -59,6 +60,8 @@ const SUPPORT_EFFORT_ROLES: ReadonlySet<string> = new Set([AgentRoleEnum.SUPERVI
 
 type CustomToolCallResultType = { content: Array<{ type: 'text'; text: string }>; isError?: boolean }
 
+// Dentro de storage/documents, que o envio pelo WhatsApp já aceita: a imagem gerada sai como anexo sem cópia extra.
+const GENERATED_IMAGES_PATH = 'storage/documents/generated'
 @Injectable()
 export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
   private readonly environment = createEnvironment(AnthropicEnvironmentSchema)
@@ -118,6 +121,7 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
     const codexModel = (definition.economyModel && this.environment.AGENT_CODEX_ECONOMY_MODEL) || this.environment.AGENT_CODEX_MODEL
     if (definition.role === AgentRoleEnum.ARGOS && definition.provider === AgentProviderEnum.CODEX)
       return this.runAttempt(definition, input, { model: definition.model ?? codexModel, provider: AgentProviderEnum.CODEX, decision })
+    if (definition.generatesImages) return this.runAttempt(definition, input, { model: codexModel, provider: AgentProviderEnum.CODEX, decision })
     if (input.sessionId?.startsWith('codex:'))
       return verify(await this.runAttempt(definition, input, { model: codexModel, provider: AgentProviderEnum.CODEX, decision }))
     try {
@@ -203,6 +207,7 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
         modelDecision: attemptRouting.decision,
         fallbackReason: attemptRouting.fallbackReason,
         effort: provider === AgentProviderEnum.ANTHROPIC ? this.findEffort(definition) : undefined,
+        projectSettings: provider === AgentProviderEnum.ANTHROPIC && this.usesProjectSettings(definition) ? true : undefined,
       },
     })
     const correlationContext = {
@@ -248,6 +253,7 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
         home,
         model,
         sessionId: input.sessionId?.slice('codex:'.length),
+        imagesDirectory: definition.generatesImages ? path.resolve(process.cwd(), GENERATED_IMAGES_PATH, execution.id) : undefined,
         onSession: async (id, model) => {
           CorrelationContext.assign({ sessionId: id })
           await this.agentExecutionTracker.recordSession(execution, id, model)
@@ -266,7 +272,15 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
         estimatedCostUsd: 0,
         metadata: { costAvailable: false, durationApiAvailable: false },
       })
-      return { output: result.output, executionId: execution.id, sessionId: result.sessionId, turns: result.turns, costUsd: 0, durationMs }
+      return {
+        output: result.output,
+        executionId: execution.id,
+        sessionId: result.sessionId,
+        turns: result.turns,
+        costUsd: 0,
+        durationMs,
+        ...(result.generatedFiles?.length ? { generatedFiles: result.generatedFiles } : {}),
+      }
     } catch (error) {
       await this.agentExecutionTracker.fail(execution, error instanceof Error ? error.message : 'Codex execution failed')
       throw error
@@ -502,11 +516,12 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
       ...this.buildCustomToolRules(definition),
       ...this.buildExternalToolRules(definition, mcpServers),
     ]
+    const projectSettings = this.buildProjectSettings(definition, input)
     return {
       model,
-      tools: [...toolNames, ...(agentSkillOptions?.toolNames ?? [])],
+      tools: this.buildToolNames(toolNames, agentSkillOptions?.toolNames, projectSettings),
       allowedTools,
-      skills: agentSkillOptions?.skills,
+      skills: this.buildSkillList(agentSkillOptions?.skills, projectSettings),
       plugins: agentSkillOptions?.plugins,
       hooks: this.buildHooks(definition, allowedTools, tokenHooks),
       mcpServers,
@@ -519,10 +534,32 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
       cwd: this.findWorkingDirectory(definition, input),
       resume: input.sessionId,
       ...(input.abortController ? { abortController: input.abortController } : {}),
-      settingSources: [],
+      settingSources: projectSettings?.settingSources ?? [],
+      ...(projectSettings ? { settings: projectSettings.settings } : {}),
       env: this.buildAccountEnvironment(definition, input.account),
       outputFormat: definition.outputSchema ? { type: 'json_schema', schema: this.buildJsonSchema(definition.outputSchema) } : undefined,
     }
+  }
+
+  private buildProjectSettings<Output>(definition: AgentDefinitionType<Output>, input: AgentExecutionInputType): ProjectSettingsOptionsType | undefined {
+    const workingDirectory = this.findWorkingDirectory(definition, input)
+    if (!workingDirectory || definition.confinedTo || !this.usesProjectSettings(definition)) return undefined
+    return buildProjectSettingsOptions(workingDirectory)
+  }
+
+  private usesProjectSettings<Output>(definition: AgentDefinitionType<Output>): boolean {
+    return usesProjectSettings(definition.role, CorrelationContext.get().policy?.slug, parseProjectList(this.environment.AGENT_NATIVE_PROJECTS))
+  }
+
+  private buildToolNames(toolNames: string[], skillToolNames: string[] = [], projectSettings?: ProjectSettingsOptionsType): string[] {
+    const projectSkillTools = projectSettings?.skillNames.length ? [SKILL_TOOL_NAME] : []
+    return [...new Set([...toolNames, ...skillToolNames, ...projectSkillTools])]
+  }
+
+  // `skills` é lista de permissão: sem os nomes do projeto, o SDK esconderia as skills que o .claude/ dele trouxe.
+  private buildSkillList(agentSkills: Options['skills'], projectSettings?: ProjectSettingsOptionsType): Options['skills'] {
+    if (!projectSettings?.skillNames.length || agentSkills === 'all') return agentSkills
+    return [...(agentSkills ?? []), ...projectSettings.skillNames]
   }
 
   // Segurança antes de economia (ADR-T02): o gate de leitura só vê o que os hooks de proteção deixaram passar.

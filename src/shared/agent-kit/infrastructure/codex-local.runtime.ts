@@ -1,4 +1,4 @@
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir, homedir } from 'node:os'
 import path from 'node:path'
 import { z } from 'zod'
@@ -11,6 +11,8 @@ import { makeCodexTools } from './codex-tools.js'
 
 type LocalRun = {
   prompt:string; instructions:string; workspace:string; skillsRoot:string; home?:string; model?:string; sessionId?:string
+  // Pasta onde as imagens geradas são gravadas; ausente = geração de imagem desligada.
+  imagesDirectory?:string
   mcpEnvironment:AgentMcpServersEnvironmentType
   onSession:(id:string,model:string)=>Promise<void>; onTool:(name:string)=>Promise<void>
 }
@@ -19,6 +21,7 @@ const quota = z.object({
   rateLimits:z.object({rateLimitReachedType:z.string().nullish(),spendControlReached:z.boolean().nullish()}).optional(),
 })
 const messageItem=z.object({type:z.literal('agentMessage'),text:z.string(),phase:z.string().nullish()})
+const imageItem=z.object({type:z.literal('imageGeneration'),savedPath:z.string().nullish(),result:z.string().nullish(),failure:z.object({type:z.string()}).nullish()})
 const usage=z.object({tokenUsage:z.object({last:z.object({inputTokens:z.number(),cachedInputTokens:z.number(),outputTokens:z.number(),cacheWriteInputTokens:z.number().optional()})})})
 
 function mcpConfig(definition:AgentDefinitionType<unknown>,settings:AgentMcpServersEnvironmentType,env:NodeJS.ProcessEnv, inherited:Record<string,unknown>) {
@@ -49,7 +52,9 @@ export async function runLocalCodex<Output>(definition:AgentDefinitionType<Outpu
   // Resolve secret header / stdio environment references before starting the child.
   const configured=mcpConfig(definition,run.mcpEnvironment,env,{})
   const cwd=await mkdtemp(path.join(tmpdir(),'thiago-codex-'))
-  const server=openCodexServer(env,cwd)
+  const server=openCodexServer(env,cwd,{imageGeneration:Boolean(run.imagesDirectory)})
+  const generatedFiles:string[]=[]
+  let imageFailure:string|undefined
   try {
     await server.request('initialize',{clientInfo:{name:'thiago_agent',version:'1'},capabilities:{experimentalApi:true}})
     server.send({method:'initialized'})
@@ -112,14 +117,31 @@ export async function runLocalCodex<Output>(definition:AgentDefinitionType<Outpu
         if(parsed.success && parsed.data.phase!=='commentary') answer=parsed.data.text
         const mcp=z.object({type:z.literal('mcpToolCall'),tool:z.string()}).safeParse(params.item)
         if(mcp.success) await run.onTool(mcp.data.tool)
+        const image=imageItem.safeParse(params.item)
+        if(image.success && run.imagesDirectory){
+          await run.onTool('image_generation')
+          if(image.data.failure) imageFailure=image.data.failure.type
+          else { const saved=await saveGeneratedImage(image.data,run.imagesDirectory,generatedFiles.length+1); if(saved) generatedFiles.push(saved) }
+        }
       }
       if(msg.method==='turn/completed'){
         const turn=z.object({status:z.string(),error:z.object({message:z.string()}).nullish()}).parse(params.turn)
         if(turn.status!=='completed') throw new Error(turn.error?.message??'Codex turn '+turn.status)
         if(answer===undefined) throw new Error('Codex returned no final answer')
+        if(imageFailure && !generatedFiles.length) throw new Error('Codex image generation failed: '+imageFailure)
         const output=definition.outputSchema? definition.outputSchema.parse(JSON.parse(answer)):answer as Output
-        return {output,sessionId,turns:Math.max(1,turns),tokenUsage}
+        return {output,sessionId,turns:Math.max(1,turns),tokenUsage,...(generatedFiles.length?{generatedFiles}:{})}
       }
     }
   } finally {server.close();await rm(cwd,{recursive:true,force:true})}
+}
+
+// O app-server entrega a imagem gravada (savedPath) ou o conteúdo em base64 (result). As duas viram arquivo na pasta da execução.
+export async function saveGeneratedImage(image:{savedPath?:string|null;result?:string|null},directory:string,index:number):Promise<string|undefined>{
+  if(!image.savedPath && !image.result) return undefined
+  await mkdir(directory,{recursive:true,mode:0o700})
+  const target=path.join(directory,`imagem-${index}${path.extname(image.savedPath??'')||'.png'}`)
+  if(image.savedPath) await copyFile(image.savedPath,target)
+  else await writeFile(target,Buffer.from(image.result!,'base64'),{mode:0o600})
+  return target
 }

@@ -115,6 +115,7 @@ const OPERATION_DESCRIPTIONS: Partial<Record<Operation, string>> = {
   [Operation.Management]: 'Mexe só no quadro do projeto.',
   [Operation.Prospecting]: 'Pesquisa pública, sem alterar repositórios.',
   [Operation.Validation]: 'Testa e valida: roda comandos e grava só o relatório, sem alterar o código.',
+  [Operation.VisualAsset]: 'Gera a imagem no Codex seguindo a marca do projeto e te manda aqui, sem alterar o código nem publicar.',
 }
 
 // O dono aprova sabendo se vai haver escrita: a categoria decide as ferramentas na execução.

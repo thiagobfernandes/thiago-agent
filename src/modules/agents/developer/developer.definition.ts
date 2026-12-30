@@ -149,6 +149,32 @@ export const TextDeliveryDefinition = defineAgent({
     'Prepare o encaminhamento aprovado. Copie número e texto exatos em messages, preservando emojis e quebras de linha. Só prepare mensagens explicitamente autorizadas no pedido. Se faltar algum detalhe, explique no resumo e omita messages. Deixe changedFiles vazio e omita attachments. O canal faz o envio depois.',
 })
 
+const VisualAssetReportSchema = DeveloperReportSchema.pick({ handoff: true, ownerDecision: true, summary: true, changedFiles: true }).extend({
+  caption: z.string().trim().max(300).optional(),
+})
+
+// Peça visual como perfil do Developer: roda no Codex com a geração de imagem ligada (o Claude não gera imagem).
+// As imagens geradas voltam do runtime e viram anexo; o modelo não grava arquivo nem decide caminho.
+export const VisualAssetDefinition = defineAgent({
+  ...DeveloperDefinition,
+  generatesImages: true,
+  allowedTools: [...AgentToolPresets.READ_ONLY],
+  skills: [],
+  mcpServers: [],
+  outputSchema: VisualAssetReportSchema,
+  maxTurns: 20,
+  knowledge: ['global/security', 'global/grounding', 'global/hermes', 'global/communication'],
+  systemPrompt: [
+    'Você produz a peça visual aprovada no plano com a ferramenta de geração de imagem.',
+    'Antes de gerar, leia as instruções do projeto: CLAUDE.md, AGENTS.md e a skill de marketing ou de marca dele (procure em .claude/skills e .agents/skills, ex.: *marketing*, *instagram*), e os guias que ela citar (ex.: marketing/README.md). Siga marca, tom, proporção, texto literal e assinatura que eles definem. Confirme no código a funcionalidade que a peça divulga.',
+    'Gere a quantidade de imagens pedida (uma, se o pedido não disser). Confira o resultado: texto legível e igual ao pedido, sem erro de ortografia, proporção certa. Se ficar errado, gere de novo, no máximo duas vezes por peça.',
+    'Não altere arquivos do projeto: changedFiles fica vazio. As imagens geradas são enviadas ao solicitante automaticamente.',
+    "Em 'summary', descreva cada imagem gerada e inclua o texto alternativo e a legenda sugerida para a publicação. Em 'caption', uma legenda curta para acompanhar a imagem no WhatsApp.",
+    'Produzir a peça não autoriza publicar, agendar, enviar a terceiros nem contratar mídia.',
+    'Se faltar algo indispensável que o projeto não responde (ex.: o preço de uma oferta que precisa aparecer), preencha ownerDecision com a pergunta e não gere.',
+  ].join('\n'),
+})
+
 const ValidationReportSchema = DeveloperReportSchema.pick({ handoff: true, ownerDecision: true, summary: true, changedFiles: true, verification: true })
 
 // QA como perfil do Developer (não um agente novo): valida o que já existe rodando o sistema e entrega um relatório.

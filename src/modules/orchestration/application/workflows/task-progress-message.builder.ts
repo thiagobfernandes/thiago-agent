@@ -17,6 +17,7 @@ const DEVELOPER_TRACK_TEXTS: Partial<Record<ExecutionTrackEnum, string>> = {
   [ExecutionTrackEnum.RESEARCH]: 'pesquisando',
   [ExecutionTrackEnum.VALIDATION]: 'testando de verdade',
   [ExecutionTrackEnum.TEXT_DELIVERY]: 'preparando o envio',
+  [ExecutionTrackEnum.VISUAL_ASSET]: 'gerando a imagem',
 }
 
 const START_BUILDERS: Record<Node, (state: TaskExecutionStateType) => string> = {

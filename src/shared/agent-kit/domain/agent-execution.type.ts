@@ -17,6 +17,8 @@ export type AgentExecutionResultType<Output> = {
   costUsd: number
   turns: number
   durationMs: number
+  // Arquivos que o próprio runtime gravou (imagem gerada no Codex), com caminho absoluto.
+  generatedFiles?: string[]
 }
 
 export type AgentRunContextType = {

@@ -37,6 +37,9 @@ it.each([
   ['Atualize a documentação', Op.Documentation, true],
   ['Configure a infraestrutura', Op.Infrastructure, true],
   ['Prospecte leads locais', Op.Prospecting, true],
+  ['Quero uma imagem de marketing do Contexty sobre o atendimento', Op.VisualAsset, true],
+  ['Crie um banner para o Instagram', Op.VisualAsset, true],
+  ['Crie o endpoint de upload de imagem', Op.Development, true],
 ] as const)('classifies %s before granting tools', (text, op, card) => {
   expect(classifyRequest(text)).toBe(op)
   expect(policies[op].card).toBe(card)

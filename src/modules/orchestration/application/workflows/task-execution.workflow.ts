@@ -1,13 +1,14 @@
 import { parseRequestEnvelope } from '../../../../shared/agent-kit/domain/request-envelope.js'
 import { shortenText } from '../../../../shared/application/text.shortener.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import path from 'node:path'
 import { WorkflowJournal } from './workflow-journal.js'
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
 import { isValidationPath, Operation, policies } from '../../../../shared/agent-kit/domain/operation-policy.js'
 import type { WorkflowStepListenerType } from '../../../../shared/agent-kit/application/workflow/base.workflow.js'
 import { END, START, StateGraph } from '@langchain/langgraph'
 import { Injectable } from '@nestjs/common'
-import type { AgentRunContextType } from '../../../../shared/agent-kit/domain/agent-execution.type.js'
+import type { AgentExecutionResultType, AgentRunContextType } from '../../../../shared/agent-kit/domain/agent-execution.type.js'
 import { createAgentNode } from '../../../../shared/agent-kit/application/workflow/agent-node.factory.js'
 import { BaseWorkflow, CompiledWorkflowGraphType } from '../../../../shared/agent-kit/application/workflow/base.workflow.js'
 import { ExceptionStatusEnum } from '../../../../shared/domain/enums/exception-status.enum.js'
@@ -167,7 +168,7 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
         if (output.executionPlan)
           output.executionPlan = {
             ...output.executionPlan,
-            track: buildTrackForAccess(access),
+            track: buildTrackForOperation(policy.operation, access),
           }
         if (isOutsideAuthorizedScope(access, output.developerReport?.changedFiles ?? [])) throw Error('Alteração fora do escopo autorizado')
         return output
@@ -350,7 +351,7 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
         supervisorAnswer: buildAnswerForRequester(findCurrentSupervisorAnswer(state)),
         reviewerQuestion: findPendingHandoff(state)?.to === HandoffAgentEnum.DEVELOPER ? findPendingHandoff(state) : undefined,
       }),
-      mapOutput: (result, state) => buildDeveloperUpdate(result.output, result.executionId, result.costUsd, state),
+      mapOutput: (result, state) => buildDeveloperUpdate(withGeneratedAttachments(result), result.executionId, result.costUsd, state),
     })
   }
 
@@ -453,7 +454,8 @@ function mergeDeveloperWork(before: Partial<TaskExecutionStateType>, after: Part
   }
 }
 
-function buildTrackForAccess(access: string): ExecutionTrackEnum {
+export function buildTrackForOperation(operation: Operation, access: string): ExecutionTrackEnum {
+  if (operation === Operation.VisualAsset) return ExecutionTrackEnum.VISUAL_ASSET
   if (access === 'write' || access === 'docs') return ExecutionTrackEnum.DEVELOPMENT
   if (access === 'test') return ExecutionTrackEnum.VALIDATION
   return ExecutionTrackEnum.RESEARCH
@@ -475,7 +477,7 @@ function routeAfterDevelopment(state: TaskExecutionStateType): TaskExecutionNode
   if (hasBlockingQuestions(state)) return END
   if (findPendingHandoff(state)?.to === HandoffAgentEnum.SUPERVISOR) return TaskExecutionNodeEnum.SUPERVISOR
   const track = state.executionPlan?.track
-  const skipsCodeReview = track === ExecutionTrackEnum.TEXT_DELIVERY || track === ExecutionTrackEnum.RESEARCH
+  const skipsCodeReview = track === ExecutionTrackEnum.TEXT_DELIVERY || track === ExecutionTrackEnum.RESEARCH || track === ExecutionTrackEnum.VISUAL_ASSET
   if (!state.trelloCardId && state.developerReport?.changedFiles.length) throw new Error(UNTRACKED_DEVELOPMENT)
   // A validação só grava o relatório e os arquivos de teste (garantido pelo hook e pelo journal): não há código para revisar nem documentar.
   if (track === ExecutionTrackEnum.VALIDATION) return TaskExecutionNodeEnum.FINALIZER
@@ -574,6 +576,18 @@ function buildSupervisorAnswerUpdate(
     totalCostUsd: result.costUsd,
     ...(intervention ? { finalMessage: intervention.finalMessage } : buildQuestionsMessage(plan.blockingQuestions, true)),
   }
+}
+
+// Imagem gerada pelo runtime (peça visual) vira anexo do relatório: o envio pelo WhatsApp já trata foto e legenda.
+export function withGeneratedAttachments({ output, generatedFiles }: AgentExecutionResultType<DeveloperReportType>): DeveloperReportType {
+  if (!generatedFiles?.length) return output
+  const caption = 'caption' in output && typeof output.caption === 'string' ? output.caption : undefined
+  const generated = generatedFiles.map((filePath, index) => ({
+    path: filePath,
+    fileName: path.basename(filePath),
+    ...(index === 0 && caption ? { caption } : {}),
+  }))
+  return { ...output, attachments: [...(output.attachments ?? []), ...generated] }
 }
 
 function buildDeveloperUpdate(

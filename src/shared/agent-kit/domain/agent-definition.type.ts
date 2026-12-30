@@ -32,6 +32,8 @@ export type AgentDefinitionType<Output = string> = {
   model?: string
   // Provedor escolhido pela configuração. Só vale para o Argos; os outros agentes seguem o roteamento por conta.
   provider?: AgentProviderEnum
+  // Peça visual: roda no Codex com a geração de imagem ligada, e as imagens voltam em generatedFiles. O Claude não gera imagem.
+  generatesImages?: boolean
 }
 
 export type AgentOutputType<Definition> = Definition extends AgentDefinitionType<infer Output> ? Output : never
