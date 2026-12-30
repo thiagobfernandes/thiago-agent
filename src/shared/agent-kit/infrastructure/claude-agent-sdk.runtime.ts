@@ -5,9 +5,10 @@ import { INVALID_STRUCTURED_OUTPUT } from '../domain/agent-output.error.js'
 import { applyPolicy } from '../application/services/policy-engine.js'
 import { routeAccount, routeContextProjectAccount } from '../application/services/account-router.js'
 import type { ModelDecisionType } from '../domain/model-decision.type.js'
+import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { createSdkMcpServer, ModelUsage, Options, SDKAssistantMessage, SDKMessage, SDKResultMessage, tool } from '@anthropic-ai/claude-agent-sdk'
-import { Injectable } from '@nestjs/common'
+import { Injectable, Optional } from '@nestjs/common'
 import { z } from 'zod'
 import { ExceptionStatusEnum } from '../../domain/enums/exception-status.enum.js'
 import { DomainException } from '../../domain/exceptions/domain.exception.js'
@@ -16,9 +17,10 @@ import { CorrelationContext } from '../../observability/context/correlation-cont
 import { AgentRuntimePort } from '../application/ports/agent-runtime.port.js'
 import { AgentContextComposerService } from '../application/services/agent-context-composer.service.js'
 import { AgentExecutionTrackerService } from '../application/services/agent-execution-tracker.service.js'
+import { AgentToolProviderRegistry } from '../application/services/agent-tool-provider.registry.js'
 import { AgentAccountEnum } from '../domain/agent-account.enum.js'
 import { AgentDefinitionType } from '../domain/agent-definition.type.js'
-import { AgentRoleEnum, UNRESTRICTED_ROLES } from '../domain/agent-role.enum.js'
+import { AgentRoleEnum, HELPER_ROLES, UNRESTRICTED_ROLES } from '../domain/agent-role.enum.js'
 import { AgentExecutionMetricsType, AgentTokenUsageType } from '../domain/agent-execution-metrics.type.js'
 import { AgentExecutionInputType, AgentExecutionResultType } from '../domain/agent-execution.type.js'
 import { AgentExecutionEntity } from '../domain/agent-execution.entity.js'
@@ -37,6 +39,9 @@ import { buildOperationAccessHooks } from './operation-access.hook.js'
 import { buildExactCommandHooks } from './exact-command.hook.js'
 import { buildSecretFileHooks } from './secret-file.hook.js'
 import { buildUndeclaredMcpToolHooks } from './undeclared-mcp-tool.hook.js'
+import { EffortPolicyEnum, TokenOptimizationEnvironmentSchema } from './token-optimization-environment.schema.js'
+import { buildTokenOptimizationHooks, TokenOptimizationHooksType } from './token-optimization.hooks.js'
+import { ToolOutputMeter } from './tool-output.meter.js'
 
 const CUSTOM_TOOLS_SERVER_NAME = 'agent-tools'
 const DIRECTORIES_SEPARATOR = ','
@@ -48,17 +53,23 @@ type AttemptRoutingType = { model?: string; provider: AgentProviderEnum; decisio
 
 type RequestedToolType = { toolName: string; skillName?: string }
 
+type EffortType = NonNullable<Options['effort']>
+
+const SUPPORT_EFFORT_ROLES: ReadonlySet<string> = new Set([AgentRoleEnum.SUPERVISOR, AgentRoleEnum.REVIEWER])
+
 type CustomToolCallResultType = { content: Array<{ type: 'text'; text: string }>; isError?: boolean }
 
 @Injectable()
 export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
   private readonly environment = createEnvironment(AnthropicEnvironmentSchema)
   private readonly mcpServersEnvironment = createEnvironment(AgentMcpServersEnvironmentSchema)
+  private readonly tokenEnvironment = createEnvironment(TokenOptimizationEnvironmentSchema)
   private readonly skillsPath = path.resolve(process.cwd(), this.environment.AGENT_SKILLS_PATH)
 
   constructor(
     private readonly agentExecutionTracker: AgentExecutionTrackerService,
     private readonly agentContextComposer: AgentContextComposerService,
+    @Optional() private readonly agentToolProviderRegistry?: AgentToolProviderRegistry,
   ) {
     super()
   }
@@ -102,6 +113,7 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
       : routeAccount(definition.role, projectScope.policy, this.environment, definition.economyModel, definition.model)
     if (input.account && input.account !== account) throw Error('Conta solicitada fora do escopo autorizado')
     input = { ...input, account }
+    definition = this.withProvidedTools(definition, input, projectScope)
     if (projectScope.policy?.confidential && definition.role === 'finalizer') throw Error('Entrega confidencial exige resumo local')
     const codexModel = (definition.economyModel && this.environment.AGENT_CODEX_ECONOMY_MODEL) || this.environment.AGENT_CODEX_MODEL
     if (definition.role === AgentRoleEnum.ARGOS && definition.provider === AgentProviderEnum.CODEX)
@@ -127,6 +139,29 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
         ),
       )
     }
+  }
+
+  // Hermes e leitor econômico para qualquer agente (decisão do dono, 30/12/2026). Os auxiliares não recebem auxiliares (sem recursão),
+  // e o que a definição ou a tarefa já trouxe com o mesmo nome prevalece.
+  private withProvidedTools<Output>(
+    definition: AgentDefinitionType<Output>,
+    input: AgentExecutionInputType,
+    projectScope: ReturnType<typeof CorrelationContext.get>,
+  ): AgentDefinitionType<Output> {
+    if (!this.agentToolProviderRegistry || HELPER_ROLES.has(definition.role)) return definition
+    const customTools = definition.customTools ?? []
+    const existingNames = new Set(customTools.map((agentCustomTool) => agentCustomTool.name))
+    const providedTools = this.agentToolProviderRegistry
+      .buildTools({
+        agentName: definition.name,
+        agentRole: definition.role,
+        workspacePath: this.findWorkingDirectory(definition, input) ?? process.cwd(),
+        account: input.account ?? AgentAccountEnum.PERSONAL,
+        correlation: projectScope,
+        canRead: this.extractToolNames(definition.allowedTools).includes('Read'),
+      })
+      .filter((agentCustomTool) => !existingNames.has(agentCustomTool.name))
+    return providedTools.length ? { ...definition, customTools: [...customTools, ...providedTools] } : definition
   }
 
   private async runCodexFallback<Output>(
@@ -167,6 +202,7 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
         account: input.account ?? AgentAccountEnum.PERSONAL,
         modelDecision: attemptRouting.decision,
         fallbackReason: attemptRouting.fallbackReason,
+        effort: provider === AgentProviderEnum.ANTHROPIC ? this.findEffort(definition) : undefined,
       },
     })
     const correlationContext = {
@@ -243,11 +279,36 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
     model: string,
     agentExecutionEntity: AgentExecutionEntity,
   ): Promise<AgentExecutionResultType<Output>> {
-    const resultMessage = await this.executeQueryOrFail(definition, input, model, agentExecutionEntity)
-    const agentExecutionMetrics = this.extractMetrics(resultMessage)
-    const output = await this.extractOutputOrFail(definition, resultMessage, agentExecutionEntity, agentExecutionMetrics)
-    await this.agentExecutionTracker.complete(agentExecutionEntity, agentExecutionMetrics)
-    return this.buildExecutionResult(output, resultMessage, agentExecutionEntity)
+    const meter = this.buildToolOutputMeter()
+    try {
+      const resultMessage = await this.executeQueryOrFail(definition, input, model, agentExecutionEntity, meter)
+      const agentExecutionMetrics = this.withToolOutputSummary(this.extractMetrics(resultMessage), meter)
+      const output = await this.extractOutputOrFail(definition, resultMessage, agentExecutionEntity, agentExecutionMetrics)
+      await this.agentExecutionTracker.complete(agentExecutionEntity, agentExecutionMetrics)
+      return this.buildExecutionResult(output, resultMessage, agentExecutionEntity)
+    } finally {
+      await this.removeToolOutputs(agentExecutionEntity)
+    }
+  }
+
+  private buildToolOutputMeter(): ToolOutputMeter | undefined {
+    if (!this.tokenEnvironment.AGENT_TOKEN_METER) return undefined
+    return new ToolOutputMeter({
+      readGate: this.tokenEnvironment.AGENT_TOKEN_READ_GATE,
+      bashTrim: this.tokenEnvironment.AGENT_TOKEN_BASH_TRIM,
+      repeatRead: this.tokenEnvironment.AGENT_TOKEN_REPEAT_READ,
+    })
+  }
+
+  private withToolOutputSummary(agentExecutionMetrics: AgentExecutionMetricsType, meter?: ToolOutputMeter): AgentExecutionMetricsType {
+    if (!meter) return agentExecutionMetrics
+    return { ...agentExecutionMetrics, metadata: { ...agentExecutionMetrics.metadata, toolOutput: meter.buildSummary() } }
+  }
+
+  // As saídas completas do Bash cortado só servem durante a execução; apagar no fim evita acumular conteúdo em disco.
+  private async removeToolOutputs(agentExecutionEntity: AgentExecutionEntity): Promise<void> {
+    const directory = path.resolve(process.cwd(), this.tokenEnvironment.AGENT_TOKEN_OUTPUTS_PATH, agentExecutionEntity.id.replace(/[^A-Za-z0-9_-]/g, ''))
+    await rm(directory, { recursive: true, force: true }).catch(() => undefined)
   }
 
   private async extractOutputOrFail<Output>(
@@ -291,9 +352,10 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
     input: AgentExecutionInputType,
     model: string,
     agentExecutionEntity: AgentExecutionEntity,
+    meter?: ToolOutputMeter,
   ): Promise<SDKResultMessage> {
     try {
-      return await this.executeQuery(definition, input, model, agentExecutionEntity)
+      return await this.executeQuery(definition, input, model, agentExecutionEntity, meter)
     } catch (error) {
       await this.agentExecutionTracker.fail(agentExecutionEntity, error instanceof Error ? error.message : String(error))
       throw error
@@ -305,10 +367,12 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
     input: AgentExecutionInputType,
     model: string,
     agentExecutionEntity: AgentExecutionEntity,
+    meter?: ToolOutputMeter,
   ): Promise<SDKResultMessage> {
     await validateAgentSkills(definition.skills ?? [], this.skillsPath)
     const systemPrompt = await this.composeSystemPrompt(definition)
-    const options = { ...this.buildOptions(definition, input, model), systemPrompt }
+    const tokenHooks = meter ? this.buildTokenHooks(definition, meter, agentExecutionEntity.id) : undefined
+    const options = { ...this.buildOptions(definition, input, model, tokenHooks), systemPrompt }
     const stream = queryAfterQuotaCheck(input.prompt, options)
     let requestedTool = false
     for await (const message of stream) {
@@ -419,7 +483,16 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
     )
   }
 
-  private buildOptions<Output>(definition: AgentDefinitionType<Output>, input: AgentExecutionInputType, model: string): Options {
+  private buildTokenHooks<Output>(definition: AgentDefinitionType<Output>, meter: ToolOutputMeter, executionId: string): TokenOptimizationHooksType {
+    return buildTokenOptimizationHooks({ meter, environment: this.tokenEnvironment, executionId, measureOnly: this.hasUnrestrictedAccess(definition) })
+  }
+
+  private buildOptions<Output>(
+    definition: AgentDefinitionType<Output>,
+    input: AgentExecutionInputType,
+    model: string,
+    tokenHooks?: TokenOptimizationHooksType,
+  ): Options {
     const mcpServers = this.buildMcpServers(definition)
     const toolNames = this.extractToolNames(definition.allowedTools)
     const agentSkillOptions = buildAgentSkillOptions(definition.skills ?? [], this.skillsPath, toolNames)
@@ -435,14 +508,13 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
       allowedTools,
       skills: agentSkillOptions?.skills,
       plugins: agentSkillOptions?.plugins,
-      hooks: {
-        PreToolUse: [...buildUndeclaredMcpToolHooks(allowedTools), ...(this.hasUnrestrictedAccess(definition) ? [] : this.buildProtectionHooks(definition))],
-      },
+      hooks: this.buildHooks(definition, allowedTools, tokenHooks),
       mcpServers,
       // settingSources não cobre os conectores da conta claude.ai (Gmail, GitBook...): sem isto os agentes os herdariam.
       strictMcpConfig: true,
       ...this.buildPermissionOptions(definition),
       maxTurns: definition.maxTurns,
+      ...this.buildEffortOption(definition),
       maxBudgetUsd: this.environment.AGENT_MAX_BUDGET_USD,
       cwd: this.findWorkingDirectory(definition, input),
       resume: input.sessionId,
@@ -451,6 +523,32 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
       env: this.buildAccountEnvironment(definition, input.account),
       outputFormat: definition.outputSchema ? { type: 'json_schema', schema: this.buildJsonSchema(definition.outputSchema) } : undefined,
     }
+  }
+
+  // Segurança antes de economia (ADR-T02): o gate de leitura só vê o que os hooks de proteção deixaram passar.
+  private buildHooks<Output>(definition: AgentDefinitionType<Output>, allowedTools: string[], tokenHooks?: TokenOptimizationHooksType): Options['hooks'] {
+    const protection = [...buildUndeclaredMcpToolHooks(allowedTools), ...(this.hasUnrestrictedAccess(definition) ? [] : this.buildProtectionHooks(definition))]
+    if (!tokenHooks) return { PreToolUse: protection }
+    return {
+      PreToolUse: [...protection, ...(tokenHooks.PreToolUse ?? [])],
+      PostToolUse: tokenHooks.PostToolUse,
+      PreCompact: tokenHooks.PreCompact,
+    }
+  }
+
+  private buildEffortOption<Output>(definition: AgentDefinitionType<Output>): Pick<Options, 'effort'> {
+    const effort = this.findEffort(definition)
+    return effort ? { effort } : {}
+  }
+
+  // Esforço menor só onde o diagnóstico mostrou folga: Finalizer (redação) e plano/revisão de complexidade baixa ou média.
+  // Developer, Documentation e complexidade alta seguem no padrão do SDK.
+  private findEffort<Output>(definition: AgentDefinitionType<Output>): EffortType | undefined {
+    if (this.tokenEnvironment.AGENT_EFFORT_POLICY !== EffortPolicyEnum.BY_ROLE) return undefined
+    if (definition.role === AgentRoleEnum.FINALIZER) return 'low'
+    const complexity = CorrelationContext.get().policy?.complexity
+    if (SUPPORT_EFFORT_ROLES.has(definition.role) && complexity && complexity !== 'high') return 'medium'
+    return undefined
   }
 
   private findWorkingDirectory<Output>(definition: AgentDefinitionType<Output>, input: AgentExecutionInputType): string | undefined {
@@ -475,7 +573,14 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
   // Vale também para tarefa de projeto aprovada (applyPolicy já conferiu projeto, cartão e aprovação). Ficam de fora os
   // especialistas presos a uma pasta (confinedTo) e o Atlas, que só planeja.
   private hasFullAccess<Output>(definition: AgentDefinitionType<Output>): boolean {
-    return this.environment.AGENT_FULL_ACCESS && !definition.confinedTo && definition.role !== 'project_manager' && definition.role !== AgentRoleEnum.ARGOS
+    return (
+      this.environment.AGENT_FULL_ACCESS &&
+      !definition.confinedTo &&
+      definition.role !== 'project_manager' &&
+      definition.role !== AgentRoleEnum.ARGOS &&
+      // O leitor fica na pasta de quem pediu: ler fora dela é pedido ao Hermes.
+      definition.role !== AgentRoleEnum.BULK_READER
+    )
   }
 
   private buildProtectionHooks<Output>(definition: AgentDefinitionType<Output>): NonNullable<NonNullable<Options['hooks']>['PreToolUse']> {

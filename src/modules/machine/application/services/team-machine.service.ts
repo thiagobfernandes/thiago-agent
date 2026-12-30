@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { Injectable, Logger } from '@nestjs/common'
 import { z } from 'zod'
+import type { AgentAccountEnum } from '../../../../shared/agent-kit/domain/agent-account.enum.js'
 import { AgentRoleEnum } from '../../../../shared/agent-kit/domain/agent-role.enum.js'
 import { type AgentCustomToolType, defineAgentTool } from '../../../../shared/agent-kit/domain/agent-tool.js'
 import { policies } from '../../../../shared/agent-kit/domain/operation-policy.js'
@@ -22,19 +23,23 @@ const MAX_COMMANDS = 10
 const OPERATION_TIMEOUT_MS = 12 * 60_000
 const LOCK_WAIT_MS = 12 * 60_000
 
-// Quem trabalha dentro da tarefa. Atlas, James e Finalizer não executam: o plano, a conversa e o resumo levam o pedido.
+// Toda etapa da tarefa. Fora da tarefa, o HermesAgentToolProvider oferece a mesma ferramenta a qualquer agente (decisão do dono, 30/12/2026).
 const REQUESTER_LABELS: Partial<Record<AgentRoleEnum, string>> = {
   [AgentRoleEnum.SUPERVISOR]: 'Supervisor',
   [AgentRoleEnum.DEVELOPER]: 'Developer',
   [AgentRoleEnum.REVIEWER]: 'Reviewer',
   [AgentRoleEnum.DOCUMENTATION]: 'Documentation',
+  [AgentRoleEnum.FINALIZER]: 'Finalizer',
 }
 
 export type TeamMachineContextType = {
   // Escopo da tarefa: tarefa, projeto, política e cartão conferidos. É o que o Hermes recebe para rodar.
   correlation: CorrelationContextType
-  projectTaskId: string
+  // Ausente fora de tarefa de projeto (Atlas, James, especialistas): o pedido é registrado sem tarefa.
+  projectTaskId?: string
   workspacePath: string
+  // Conta de quem pediu: o Hermes roda nela, para conteúdo profissional nunca ir à conta pessoal.
+  account?: AgentAccountEnum
   onNotice: (machineNotice: MachineNoticeType) => Promise<void>
 }
 
@@ -58,11 +63,14 @@ export class TeamMachineService {
     private readonly machineLock: MachineLock,
   ) {}
 
-  // Tarefa só de leitura não ganha a ferramenta: ela foi aprovada para não mudar nada.
+  // Decisão do dono (30/12/2026): vale também em tarefa só de leitura. Quem não tem permissão para ler ou fazer algo pede ao Hermes.
   buildTools(teamMachineContext: TeamMachineContextType): Partial<Record<string, AgentCustomToolType[]>> {
-    const { policy } = teamMachineContext.correlation
-    if (!policy?.approved || !['write', 'docs', 'test'].includes(policies[policy.operation].access)) return {}
+    if (!teamMachineContext.correlation.policy?.approved) return {}
     return Object.fromEntries(Object.entries(REQUESTER_LABELS).map(([role, label]) => [role, [this.buildTool(teamMachineContext, label)]]))
+  }
+
+  buildAgentTool(teamMachineContext: TeamMachineContextType, requestedBy: string): AgentCustomToolType {
+    return this.buildTool(teamMachineContext, requestedBy)
   }
 
   // O gasto do Hermes entra no orçamento da tarefa junto com o da etapa que pediu.
@@ -76,8 +84,10 @@ export class TeamMachineService {
     const machineRequestTool = defineAgentTool({
       name: MACHINE_REQUEST_TOOL_NAME,
       description:
-        'Pede ao Hermes, o operador da máquina, que rode comandos na pasta da tarefa: git, criar pasta, instalar biblioteca e outros comandos de terminal. ' +
-        'Todo comando roda na hora, sem confirmação do dono. Por isso não peça o que o plano aprovado proíbe ou deixa fora do escopo (push, merge, deploy, apagar). ' +
+        'Pede ao Hermes, o operador da máquina, que rode comandos na sua pasta de trabalho: git, criar pasta, instalar biblioteca e outros comandos de terminal. ' +
+        'Use também sempre que você não tiver permissão ou ferramenta para ler ou fazer algo: ler arquivo fora da sua pasta (cat, ls com caminho absoluto), rodar comando que o seu papel não roda. ' +
+        'Arquivos de segredo (.env, chaves, tokens) continuam bloqueados também para ele. ' +
+        'Todo comando roda na hora, sem confirmação do dono. Por isso não peça o que o plano aprovado ou o pedido proíbe ou deixa fora do escopo (push, merge, deploy, apagar). ' +
         'Escreva cada comando completo, numa linha, sem &&, pipe ou redirecionamento.',
       input: {
         motivo: z.string().trim().min(3).max(400).describe('Por que a tarefa precisa disso. O dono pode ler.'),
@@ -114,6 +124,7 @@ export class TeamMachineService {
 
   // Execução anterior que caiu no meio destes comandos: o agente confere uma vez o que ficou feito e, se pedir de novo, roda.
   private async closeInterrupted({ projectTaskId, executionTaskId, commandsHash }: ReturnType<typeof buildOperationBase>): Promise<boolean> {
+    if (!projectTaskId) return false
     const previous = await this.machineOperationRepository.findLatestByCommands(projectTaskId, commandsHash)
     if (previous?.status !== Status.RUNNING || previous.executionTaskId === executionTaskId) return false
     return this.machineOperationRepository.transition(previous.id, Status.RUNNING, Status.FAILED, FAILED_RESULT)
@@ -142,7 +153,7 @@ export class TeamMachineService {
   }
 
   private async execute(
-    { correlation, workspacePath }: TeamMachineContextType,
+    { correlation, workspacePath, account }: TeamMachineContextType,
     { requestedBy, reason, commands }: MachineOperationType,
     sensitive: boolean,
   ): Promise<{ success: boolean; report: string }> {
@@ -153,9 +164,12 @@ export class TeamMachineService {
     try {
       // O contexto assíncrono não chega garantido ao handler da ferramenta: o escopo da tarefa vai explícito.
       const { output, costUsd } = await CorrelationContext.run(correlation, () =>
-        this.machineTaskOperatorAgent.execute({ requestedBy, reason, commands, sensitive }, { taskId: correlation.taskId, workspacePath, abortController }),
+        this.machineTaskOperatorAgent.execute(
+          { requestedBy, reason, commands, sensitive },
+          { taskId: correlation.taskId, workspacePath, abortController, account },
+        ),
       )
-      this.costByExecution.set(correlation.taskId!, (this.costByExecution.get(correlation.taskId!) ?? 0) + costUsd)
+      if (correlation.taskId) this.costByExecution.set(correlation.taskId, (this.costByExecution.get(correlation.taskId) ?? 0) + costUsd)
       this.logger.log({ event: LogEventEnum.MACHINE_OPERATION_FINISHED, requestedBy, success: output.success })
       return { success: output.success, report: redactSecretText(output.report) }
     } finally {

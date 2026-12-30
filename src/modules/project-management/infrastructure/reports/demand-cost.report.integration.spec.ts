@@ -130,7 +130,28 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('DemandCostReport (Postgres)', (
     await insertProjectTask(crypto.randomUUID(), ids.demandOne, 'ORB-2', [ids.jobOne])
     await insertJob(ids.jobOne, 'COMPLETED', 2, 40)
     await insertExecution({ taskId: ids.jobOne, agentId: 'supervisor', role: 'supervisor', costUsd: 0.1, minute: 2, maxTurns: 15, turns: 16 })
-    await insertExecution({ taskId: ids.jobOne, agentId: 'developer', role: 'developer', costUsd: 0.5, minute: 5 })
+    await insertExecution({
+      taskId: ids.jobOne,
+      agentId: 'developer',
+      role: 'developer',
+      costUsd: 0.5,
+      minute: 5,
+      metadata: {
+        toolOutput: {
+          estimated: true,
+          byTool: {
+            Bash: { calls: 3, bytes: 40_000, lines: 900, estimatedTokens: 10_000 },
+            Read: { calls: 2, bytes: 8_000, lines: 200, estimatedTokens: 2_000 },
+          },
+          reads: { full: 2, partial: 0, repeated: 1 },
+          readGate: { mode: 'observe', overLimit: 1, denied: 0 },
+          bashTrim: { mode: 'observe', overLimit: 2, trimmed: 0, linesOmitted: 500, estimatedTokensSaved: 6_000 },
+          repeatRead: { mode: 'observe', replaced: 0, estimatedTokensSaved: 0 },
+          compactions: 0,
+          hookFailures: 0,
+        },
+      },
+    })
     const firstReview = await insertExecution({ taskId: ids.jobOne, agentId: 'reviewer', role: 'reviewer', costUsd: 0.2, minute: 10 })
     await dataSource.query(
       `INSERT INTO ${schema}.agent_execution_events (id, execution_id, event_type, message, metadata) VALUES ($1,$2,'TOOL_REQUESTED','x',$3), ($4,$2,'TOOL_REQUESTED','x',$3)`,
@@ -254,6 +275,21 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('DemandCostReport (Postgres)', (
       expect.objectContaining({ maxTurns: 20, executions: 1, overLimit: 1, maxTurnsObserved: 35 }),
       expect.objectContaining({ maxTurns: 30 }),
     ])
+  })
+
+  it('ranks tool output consumers and sums what the token hooks would save, apart from the real tokens', async () => {
+    const { toolOutputConsumers, tokenSavings, agents } = await report.build({ from, to })
+
+    expect(toolOutputConsumers.slice(0, 2)).toEqual([
+      { agentId: 'developer', toolName: 'Bash', executions: 1, calls: 3, bytes: 40_000, estimatedTokens: 10_000 },
+      { agentId: 'developer', toolName: 'Read', executions: 1, calls: 2, bytes: 8_000, estimatedTokens: 2_000 },
+    ])
+    expect(tokenSavings).toEqual([
+      expect.objectContaining({ bashTrimMode: 'observe', measuredExecutions: 1, bashEstimatedTokensSaved: 6_000, readsOverLimit: 1, repeatedReads: 1 }),
+    ])
+    const reviewer = agents.find((agentCost) => agentCost.agentId === 'reviewer' && !agentCost.conversational)
+    expect(reviewer).toMatchObject({ inputTokens: expect.any(Number), outputTokens: expect.any(Number) })
+    expect(reviewer?.cacheHitRatio).toBeGreaterThanOrEqual(0)
   })
 
   it('shows which on-demand skills each agent really opened (RM-022)', async () => {

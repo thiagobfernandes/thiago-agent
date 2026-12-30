@@ -4,6 +4,8 @@ import { KnowledgeModule } from '../knowledge/index.js'
 import { ProfileModule } from '../profile/index.js'
 import { ArgosAdvisorAgent } from './argos/argos-advisor.agent.js'
 import { ArgosAgent } from './argos/argos.agent.js'
+import { BulkReaderAgent } from './bulk-reader/bulk-reader.agent.js'
+import { BulkReaderToolProvider } from './bulk-reader/bulk-reader.tool-provider.js'
 import { ConversationalAgent } from './conversational/conversational.agent.js'
 import { DebateOpinionAgent } from './debate/debate-opinion.agent.js'
 import { DebateSynthesisAgent } from './debate/debate-synthesis.agent.js'
@@ -40,11 +42,13 @@ const agents = [
   ArgosAdvisorAgent,
   MachineOperatorAgent,
   MachineTaskOperatorAgent,
+  BulkReaderAgent,
 ]
 
 @Module({
   imports: [AgentKitModule.register({ imports: [KnowledgeModule], agentKnowledgeAdapter: LibraryAgentKnowledgeAdapter }), ProfileModule],
-  providers: [...agents, PersonalProfileTools],
-  exports: agents,
+  providers: [...agents, PersonalProfileTools, BulkReaderToolProvider],
+  // AgentKitModule reexportado: o módulo machine registra o Hermes no AgentToolProviderRegistry.
+  exports: [...agents, AgentKitModule],
 })
 export class AgentsModule {}

@@ -79,7 +79,7 @@ it('runs James on the work account when the conversation is about a listed profe
   expect(routeContextProjectAccount(Role.CONVERSATIONAL, { slug: 'pessoal', professional: false }, settings).account).toBe(Account.PERSONAL)
   expect(() => routeContextProjectAccount(Role.CONVERSATIONAL, { slug: 'orbita-copy', professional: true }, settings)).toThrow('lista')
   expect(() => routeContextProjectAccount(Role.FINALIZER, { slug: 'orbita', professional: true }, settings)).toThrow(
-    'exclusivo do Atlas, do James e do operador da máquina',
+    'exclusivo do Atlas, do James, do operador da máquina e do leitor',
   )
 })
 
@@ -158,4 +158,36 @@ describe('validação (QA)', () => {
     expect(isValidationPath('src/a.ts')).toBe(false)
     expect(isValidationPath('docs/validacao/../../src/a.ts')).toBe(false)
   })
+})
+
+it('should keep the bulk reader read-only in its folder, inside or outside a project', () => {
+  const reader = { ...def, role: Role.BULK_READER, name: 'bulk-reader', customTools: [{ name: 'x', description: 'x', input: {}, handle: async () => 'x' }] }
+
+  for (const scope of [{}, context]) {
+    const scoped = applyPolicy(reader, scope, 't')
+    expect(scoped.allowedTools).toEqual(['Read(./**)', 'Glob(./**)', 'Grep(./**)'])
+    expect(scoped.customTools).toEqual([])
+  }
+})
+
+it('should let the machine operator run only the asked commands for any agent, inside or outside a task', () => {
+  const operator = {
+    ...def,
+    role: Role.MACHINE_OPERATOR,
+    name: 'machine-task-operator',
+    allowedTools: AgentToolPresets.READ_ONLY,
+    commandAllowlist: ['ls /tmp'],
+  }
+
+  expect(applyPolicy(operator, {}, undefined).allowedTools).toContain('Bash')
+  expect(applyPolicy(operator, { projectId: 'p', policy }, 'other').allowedTools).toContain('Bash')
+  expect(() => applyPolicy({ ...operator, commandAllowlist: undefined }, context, 't')).toThrow('comandos validados')
+})
+
+it('should keep the bulk reader on the economy model and on the account of the asking stage', () => {
+  expect(routeAccount(Role.BULK_READER, { ...policy, complexity: 'high', operation: Op.Development }, settings)).toMatchObject({
+    account: Account.WORK,
+    model: 'small',
+  })
+  expect(routeContextProjectAccount(Role.BULK_READER, { slug: 'orbita', professional: true }, settings).account).toBe(Account.WORK)
 })

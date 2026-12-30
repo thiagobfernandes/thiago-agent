@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { DomainException } from '../../domain/exceptions/domain.exception.js'
 import { AgentKnowledgePort } from '../application/ports/agent-knowledge.port.js'
 import { AgentContextComposerService } from '../application/services/agent-context-composer.service.js'
+import { AgentToolProviderRegistry } from '../application/services/agent-tool-provider.registry.js'
 import { AgentExecutionTrackerService } from '../application/services/agent-execution-tracker.service.js'
 import { AgentAccountEnum } from '../domain/agent-account.enum.js'
 import { AgentDefinitionType, AgentOutputType, defineAgent } from '../domain/agent-definition.type.js'
@@ -251,7 +252,7 @@ describe('ClaudeAgentSdkRuntime', () => {
 
     await buildRuntime().run(reviewerDefinition, { prompt: 'p' })
 
-    expect(findQueryOptions().hooks?.PreToolUse?.map(({ matcher }) => matcher)).toEqual(['mcp__.*', 'Bash', 'Read|Write|Edit|Glob|Grep|Bash'])
+    expect(findQueryOptions().hooks?.PreToolUse?.map(({ matcher }) => matcher)).toEqual(['mcp__.*', 'Bash', 'Read|Write|Edit|Glob|Grep|Bash', 'Read'])
     vi.unstubAllEnvs()
   })
 
@@ -262,7 +263,7 @@ describe('ClaudeAgentSdkRuntime', () => {
 
     await buildRuntime().run(reviewerDefinition, { prompt: 'p' })
 
-    expect(findQueryOptions().hooks?.PreToolUse?.map(({ matcher }) => matcher)).toEqual(['mcp__.*', 'Read|Write|Edit|Glob|Grep|Bash'])
+    expect(findQueryOptions().hooks?.PreToolUse?.map(({ matcher }) => matcher)).toEqual(['mcp__.*', 'Read|Write|Edit|Glob|Grep|Bash', 'Read'])
     vi.unstubAllEnvs()
   })
 
@@ -423,6 +424,7 @@ describe('ClaudeAgentSdkRuntime', () => {
       'Bash',
       'Read|Write|Edit|Glob|Grep|Bash',
       'Write|Edit|MultiEdit|NotebookEdit|Bash',
+      'Read',
     ])
     vi.unstubAllEnvs()
   })
@@ -683,3 +685,109 @@ it.each([AgentRoleEnum.DEVELOPER, AgentRoleEnum.DOCUMENTATION])(
     expect(tracker.start).not.toHaveBeenCalled()
   },
 )
+
+describe('ClaudeAgentSdkRuntime token optimization', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.stubEnv('AGENT_WORK_PROJECTS', 'orbita')
+  })
+
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('should send the same hooks and no effort as before when the meter and the effort policy are off', async () => {
+    vi.stubEnv('AGENT_TOKEN_METER', 'false')
+    mockSdkStream([buildResultMessage({ subtype: 'success', result: 'ok' })])
+
+    await buildRuntime().run(reviewerDefinition, { prompt: 'p' })
+
+    const queryOptions = findQueryOptions()
+    expect(Object.keys(queryOptions.hooks ?? {})).toEqual(['PreToolUse'])
+    expect(queryOptions.hooks?.PreToolUse?.map(({ matcher }) => matcher)).not.toContain('Read')
+    expect(queryOptions).not.toHaveProperty('effort')
+  })
+
+  it('should register the meter after the safety hooks and record its summary when the execution completes', async () => {
+    const agentExecutionTracker = buildTracker()
+    mockSdkStream([buildResultMessage({ subtype: 'success', result: 'ok' })])
+
+    await buildRuntime(agentExecutionTracker).run(reviewerDefinition, { prompt: 'p' })
+
+    const queryOptions = findQueryOptions()
+    expect(queryOptions.hooks?.PostToolUse).toHaveLength(1)
+    expect(queryOptions.hooks?.PreCompact).toHaveLength(1)
+    expect(queryOptions.hooks?.PreToolUse?.at(-1)?.matcher).toBe('Read')
+    const metrics = (agentExecutionTracker.complete.mock.calls as unknown as [unknown, { metadata: Record<string, unknown> }][])[0][1]
+    expect(metrics.metadata.toolOutput).toMatchObject({ estimated: true, calls: 0, readGate: { mode: 'observe' }, bashTrim: { mode: 'observe' } })
+  })
+
+  it('should only measure on the unrestricted owner turn, without the read gate', async () => {
+    vi.stubEnv('AGENT_TOKEN_READ_GATE', 'on')
+    mockSdkStream([buildResultMessage({ subtype: 'success', result: 'ok' })])
+
+    await buildRuntime().run({ ...reviewerDefinition, name: 'machine-operator', role: AgentRoleEnum.MACHINE_OPERATOR, unrestricted: true }, { prompt: 'p' })
+
+    const queryOptions = findQueryOptions()
+    expect(queryOptions.hooks?.PreToolUse?.map(({ matcher }) => matcher)).toEqual(['mcp__.*'])
+    expect(queryOptions.hooks?.PostToolUse).toHaveLength(1)
+  })
+
+  it('should send low effort to the finalizer when the effort policy is by role', async () => {
+    vi.stubEnv('AGENT_EFFORT_POLICY', 'by_role')
+    mockSdkStream([buildResultMessage({ subtype: 'success', result: 'ok' })])
+
+    await buildRuntime().run({ ...reviewerDefinition, name: 'finalizer', role: AgentRoleEnum.FINALIZER }, { prompt: 'p' })
+
+    expect(findQueryOptions().effort).toBe('low')
+  })
+})
+
+describe('ClaudeAgentSdkRuntime provided tools', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.stubEnv('AGENT_WORK_PROJECTS', 'orbita')
+  })
+
+  afterEach(() => vi.unstubAllEnvs())
+
+  function buildRegistry(requests: unknown[]): AgentToolProviderRegistry {
+    const registry = new AgentToolProviderRegistry()
+    registry.register({
+      buildTools: (agentToolRequest) => {
+        requests.push(agentToolRequest)
+        return [{ name: 'pedir_ao_hermes', description: 'hermes', input: {}, handle: async () => 'ok' }]
+      },
+    })
+    return registry
+  }
+
+  function buildRuntimeWith(registry: AgentToolProviderRegistry): ClaudeAgentSdkRuntime {
+    return new ClaudeAgentSdkRuntime(
+      buildTracker() as unknown as AgentExecutionTrackerService,
+      new AgentContextComposerService({ findManyByIds: async () => [] } satisfies AgentKnowledgePort),
+      registry,
+    )
+  }
+
+  it('should give any agent the registered tools with its account and folder', async () => {
+    const requests: unknown[] = []
+    mockSdkStream([buildResultMessage({ subtype: 'success', result: 'ok' })])
+
+    await buildRuntimeWith(buildRegistry(requests)).run(reviewerDefinition, { prompt: 'p', workspacePath: '/repo' })
+
+    expect(findQueryOptions().allowedTools).toContain('mcp__agent-tools__pedir_ao_hermes')
+    expect(requests[0]).toMatchObject({ agentRole: reviewerDefinition.role, workspacePath: '/repo', account: 'personal', canRead: true })
+  })
+
+  it('should not give the registered tools to a helper agent', async () => {
+    const requests: unknown[] = []
+    mockSdkStream([buildResultMessage({ subtype: 'success', result: 'ok' })])
+
+    await buildRuntimeWith(buildRegistry(requests)).run(
+      { ...reviewerDefinition, name: 'bulk-reader', role: AgentRoleEnum.BULK_READER },
+      { prompt: 'p', workspacePath: '/repo' },
+    )
+
+    expect(requests).toEqual([])
+    expect(findQueryOptions().allowedTools).not.toContain('mcp__agent-tools__pedir_ao_hermes')
+  })
+})

@@ -59,7 +59,7 @@ export const MachineTaskOperatorDefinition = defineAgent({
   outputSchema: MachineOperationReportSchema,
   knowledge: ['global/security', 'global/grounding'],
   systemPrompt: [
-    `Você é o ${MACHINE_OPERATOR_NAME}, o operador da máquina, atendendo um agente da equipe dentro de uma tarefa aprovada.`,
+    `Você é o ${MACHINE_OPERATOR_NAME}, o operador da máquina, atendendo um agente do NOUS, dentro de uma tarefa aprovada ou fora dela.`,
     'Rode os comandos recebidos, exatamente como estão, um por chamada, na ordem e no diretório de trabalho atual. Qualquer outro comando é recusado pelo sistema.',
     'Comando demorado (instalação) pede timeout de 600000 ms.',
     'Se um falhar, pare: não invente alternativa nem rode os seguintes. Devolva o erro para quem pediu decidir.',

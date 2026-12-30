@@ -24,12 +24,15 @@ function buildTaskAdvisor<T>(definition: AgentDefinitionType<T>, scope: Correlat
   return { ...definition, allowedTools, customTools: [], mcpServers: [], skills: [], unrestricted: false }
 }
 
-// Hermes a pedido de um agente da equipe: mesma tarefa aprovada e só os comandos do pedido.
-function buildTaskOperator<T>(definition: AgentDefinitionType<T>, scope: CorrelationContextType, taskId?: string): AgentDefinitionType<T> {
-  if (!definition.commandAllowlist?.length) throw new Error('Operador da máquina só roda em tarefa de projeto com comandos validados')
-  if (!scope.policy?.approved || !scope.trelloCardId || !taskId || taskId !== scope.taskId)
-    throw new Error('Operação na máquina exige tarefa aprovada com cartão confirmado')
+// Hermes a pedido de qualquer agente (decisão do dono, 30/12/2026): dentro ou fora de tarefa, só os comandos do pedido.
+// A lista exata (exact-command.hook.ts) e o hook de arquivo de segredo continuam no runtime.
+function buildCommandOperator<T>(definition: AgentDefinitionType<T>): AgentDefinitionType<T> {
   return { ...definition, allowedTools: [...WORKSPACE_READ_TOOLS, Tool.BASH], customTools: [], mcpServers: [], skills: [], unrestricted: false }
+}
+
+// Leitor econômico: só lê, na pasta de quem pediu, sem ferramenta, MCP nem skill.
+function buildBulkReader<T>(definition: AgentDefinitionType<T>): AgentDefinitionType<T> {
+  return { ...definition, allowedTools: [...WORKSPACE_READ_TOOLS], customTools: [], mcpServers: [], skills: [], unrestricted: false }
 }
 
 export function applyPolicy<T>(definition: AgentDefinitionType<T>, scope: CorrelationContextType, taskId?: string, fullAccess = false): AgentDefinitionType<T> {
@@ -39,7 +42,9 @@ export function applyPolicy<T>(definition: AgentDefinitionType<T>, scope: Correl
     if (scope.projectId) throw new Error('Argos não roda dentro de tarefa de projeto')
     return { ...definition, allowedTools: [], customTools: [], mcpServers: [], skills: [], unrestricted: false }
   }
-  if (role === Role.MACHINE_OPERATOR && scope.projectId) return buildTaskOperator(definition, scope, taskId)
+  if (role === Role.BULK_READER) return buildBulkReader(definition)
+  if (role === Role.MACHINE_OPERATOR && definition.commandAllowlist?.length) return buildCommandOperator(definition)
+  if (role === Role.MACHINE_OPERATOR && scope.projectId) throw new Error('Operador da máquina só roda em tarefa de projeto com comandos validados')
   if (definition.unrestricted && UNRESTRICTED_ROLES.has(role)) return { ...definition, allowedTools: [...FULL_ACCESS_TOOLS] }
   const writes =
     role === Role.DOCUMENTATION || allowedTools.some((tool) => /^(Write|Edit)(\(|$)/.test(tool) || (role === Role.DEVELOPER && tool.startsWith('Bash')))

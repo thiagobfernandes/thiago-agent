@@ -1,3 +1,4 @@
+import { AgentAccountEnum } from '../../../../shared/agent-kit/domain/agent-account.enum.js'
 import { AgentRoleEnum } from '../../../../shared/agent-kit/domain/agent-role.enum.js'
 import type { AgentCustomToolType } from '../../../../shared/agent-kit/domain/agent-tool.js'
 import { Operation, type ExecutionPolicy } from '../../../../shared/agent-kit/domain/operation-policy.js'
@@ -99,9 +100,22 @@ describe('TeamMachineService', () => {
     expect(onNotice).toHaveBeenLastCalledWith(expect.objectContaining({ success: false }))
   })
 
-  it('is only offered to roles that work in an approved task that can write', () => {
-    expect(Object.keys(buildScenario().buildTools('e')).sort()).toEqual(['developer', 'documentation', 'reviewer', 'supervisor'])
-    expect(buildScenario({ operation: Operation.Audit }).buildTools('e')).toEqual({})
+  it('is offered to every task role, read-only tasks included, and only in an approved task', () => {
+    expect(Object.keys(buildScenario().buildTools('e')).sort()).toEqual(['developer', 'documentation', 'finalizer', 'reviewer', 'supervisor'])
+    expect(Object.keys(buildScenario({ operation: Operation.Audit }).buildTools('e'))).toHaveLength(5)
     expect(buildScenario({ approved: false }).buildTools('e')).toEqual({})
+  })
+
+  it('serves an agent outside any task in its own folder and account, sensitive and recorded without a task', async () => {
+    const { service, operator, repository } = buildScenario()
+    const onNotice = vi.fn(async () => undefined)
+    const tool = service.buildAgentTool({ correlation: {}, workspacePath: '/home/owner', account: AgentAccountEnum.WORK, onNotice }, 'atlas')
+
+    expect(await (tool.handle({ motivo: 'ler arquivo fora da pasta', comandos: ['cat /home/owner/notas.txt'] } as never) as Promise<string>)).toBe('FEITO: ok')
+
+    expect(operator.execute.mock.calls[0][0]).toMatchObject({ requestedBy: 'atlas', sensitive: true })
+    expect(operator.execute.mock.calls[0][1]).toMatchObject({ workspacePath: '/home/owner', account: AgentAccountEnum.WORK, taskId: undefined })
+    expect(repository.rows).toMatchObject([{ status: Status.COMPLETED, projectTaskId: undefined, requestedBy: 'atlas' }])
+    expect(onNotice).toHaveBeenLastCalledWith(expect.objectContaining({ success: true }))
   })
 })

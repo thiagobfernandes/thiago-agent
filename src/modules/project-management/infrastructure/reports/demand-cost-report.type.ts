@@ -55,6 +55,28 @@ export type AgentModelCostType = {
   durationP90Ms?: number
   turnsP90?: number
   maxRound: number
+  inputTokens: number
+  outputTokens: number
+  cacheReadInputTokens: number
+  cacheCreationInputTokens: number
+  // Parte do contexto de entrada servida pelo cache (cache read / todo o input). Calculada a partir dos tokens reais do SDK.
+  cacheHitRatio?: number
+}
+
+export type ToolOutputConsumerType = { agentId: string; toolName: string; executions: number; calls: number; bytes: number; estimatedTokens: number }
+
+export type TokenSavingsType = {
+  bashTrimMode?: string
+  readGateMode?: string
+  repeatReadMode?: string
+  measuredExecutions: number
+  bashOverLimit: number
+  bashEstimatedTokensSaved: number
+  readsOverLimit: number
+  readsDenied: number
+  repeatedReads: number
+  repeatEstimatedTokensSaved: number
+  hookFailures: number
 }
 
 export type TurnLimitType = {
@@ -97,4 +119,7 @@ export type DemandCostReportType = {
   agents: AgentModelCostType[]
   turnLimits: TurnLimitType[]
   skills: SkillUsageType[]
+  // Estimado pelo medidor de ferramentas (tamanho/4); os tokens de agents são os reais informados pelo SDK.
+  toolOutputConsumers: ToolOutputConsumerType[]
+  tokenSavings: TokenSavingsType[]
 }
