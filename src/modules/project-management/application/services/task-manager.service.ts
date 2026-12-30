@@ -12,6 +12,9 @@ const ANALYSIS_REQUEST = /\b(?:verifiqu|verific|confir|analis|olh[ae]|vej[ae]|in
 const CHANGE_REQUEST =
   /\b(?:planej|implement|cri[ae]|fa[cç]a\b|fazer|faz isso|adicion|acrescent|ajust|mud[ae]|troqu|troc[ae]|remov|inclu[ai]|atualiz|refator|corrij|corrig|consert|desenvolv|mont[ae]|constru|migr|escrev|configur|instal)\w*/
 
+// Tarefas que mexem em código ou no repositório. "Melhoria" fica de fora: é o tipo do plano local de gestão.
+const EXECUTION_TASK_TYPES: ReadonlySet<string> = new Set(['feature', 'bug', 'refactoring', 'infrastructure', 'technical_debt', 'testing'])
+
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
 export class TaskManager {
@@ -49,6 +52,13 @@ export class TaskManager {
       specific: requiresSpecificApproval(request),
       fetch: category === Operation.Audit && /\bgit fetch\b/i.test(request) && !/\b(?:sem|nao|não|evite)\b[^.\n]*\bfetch\b/i.test(request),
     }
+  }
+
+  // O pedido é classificado por palavras, e "crie as tarefas" ou "dê push" cai em gestão, que não tem acesso ao código nem ao
+  // Hermes. Quando o plano traz trabalho de código, valem os tipos das tarefas, que o dono vê e que entram na assinatura.
+  static resolveCategory({ category, cardOnly }: Pick<OperationalRecord, 'category' | 'cardOnly'>, taskTypes: readonly string[]): Operation {
+    if (category !== Operation.Management || cardOnly || !taskTypes.some((taskType) => EXECUTION_TASK_TYPES.has(taskType))) return category
+    return taskTypes.includes('infrastructure') ? Operation.Infrastructure : Operation.Development
   }
 
   static duplicate(tasks: ProjectTaskEntity[], record: OperationalRecord) {
@@ -163,11 +173,13 @@ export class TaskManager {
       throw Error('Escopo sem aprovação válida')
     const professional = project.category === ProjectCategoryEnum.PROFESSIONAL
     if (professional !== (project.account === AgentAccountEnum.WORK)) throw Error('Conta incompatível com a categoria do projeto')
-    const rules = policies[op.category]
+    // Demanda aprovada antes da correção (30/12/2026) guarda gestão: a assinatura continua conferida acima, com a categoria original.
+    const operation = this.resolveCategory(op, [task.type])
+    const rules = policies[operation]
     if (!rules?.card) throw Error('Categoria fora do fluxo de execução')
     if (op.auditRepositories?.some((repository) => !project.repositories.includes(repository))) throw Error('Repositório fora do projeto')
     return {
-      operation: op.category,
+      operation,
       cardOnly: op.cardOnly,
       approved: true,
       professional,

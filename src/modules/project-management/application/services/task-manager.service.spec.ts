@@ -93,6 +93,22 @@ describe('TaskManager.policy', () => {
     expect(TaskManager.policy(project, approve('low')).externalEffect).toBe(false)
   })
 
+  it.each([
+    [PlannedTaskTypeEnum.INFRASTRUCTURE, Operation.Infrastructure],
+    [PlannedTaskTypeEnum.FEATURE, Operation.Development],
+    [PlannedTaskTypeEnum.IMPROVEMENT, Operation.Management],
+  ])('should run an approved management demand by the type of its task: %s', (type, operation) => {
+    const [task] = buildPlan(project, [{ ...plannedTask, type }], [1], 'project_manager')
+    task.setOperation(TaskManager.identify(project, 'Junte os ramos, dê um push e crie as próximas tarefas'))
+    TaskManager.authorize(project, task, 'owner')
+    expect(task.operation?.category).toBe(Operation.Management)
+    expect(TaskManager.policy(project, task)).toMatchObject({ operation, approved: true })
+  })
+
+  it('should keep a card-only demand on the board', () => {
+    expect(TaskManager.resolveCategory({ category: Operation.Management, cardOnly: true }, ['feature'])).toBe(Operation.Management)
+  })
+
   it('should block an approved operation whose category an older version serialized', () => {
     const [task] = buildPlan(project, [plannedTask], [1], 'project_manager')
     task.setOperation({ ...TaskManager.identify(project, 'Implemente o filtro'), category: 'feature' as Operation })
