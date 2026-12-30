@@ -976,6 +976,10 @@ export class AtlasService implements OnModuleInit {
       correction = violations.join('; ')
     }
     record.complexity = output.complexity
+    record.category = TaskManager.resolveCategory(
+      record,
+      proposals.map((proposal) => proposal.type),
+    )
     const planContract: PlanContractType = output
     return this.unit.run(async () => {
       await this.projects.lockProject(project.id)

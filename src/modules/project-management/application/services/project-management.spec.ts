@@ -1197,6 +1197,13 @@ it('should keep an internal request in the configured project and revoke an aban
   expect(agent.execute).toHaveBeenCalledTimes(1)
 })
 
+it('plans code asked with board words as a code demand, and says so before the approval', async () => {
+  const { atlas, rows } = setup()
+  const reply = await atlas.handle('Junte os ramos do Contexty, dê um push e crie as próximas tarefas', 'msg1', 'owner', routedPlan)
+  expect(reply).not.toContain('Mexe só no quadro')
+  expect(['development', 'infrastructure']).toContain([...rows.values()][0].operation?.category)
+})
+
 it('reuses a persisted approval and rejects a workspace change', async () => {
   const { atlas, agent, project, rows, create } = setup()
   await atlas.handle('Corrija o login Contexty', 'msg1', 'owner', routedPlan)
