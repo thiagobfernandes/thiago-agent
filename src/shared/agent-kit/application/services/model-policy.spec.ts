@@ -51,6 +51,14 @@ describe('model policy by complexity and risk (RM-021)', () => {
     expect(modelsFor(buildScope({ complexity: 'low', externalEffect: true }), experiment)).toMatchObject({ developer: 'principal' })
   })
 
+  it('records whether the complexity came from the approved plan or from the operation default', () => {
+    expect(routeAccount(Role.SUPERVISOR, buildScope({ complexitySource: 'plan' }), settings).decision.complexitySource).toBe('plan')
+    expect(routeAccount(Role.SUPERVISOR, buildScope({ complexity: 'high', complexitySource: 'operation' }), settings).decision).toMatchObject({
+      complexitySource: 'operation',
+      reason: Reason.PRINCIPAL_BY_COMPLEXITY,
+    })
+  })
+
   it('records the decision and turns the new policy off with AGENT_MODEL_POLICY=principal', () => {
     expect(routeAccount(Role.REVIEWER, buildScope({}), settings).decision).toEqual({
       policy: ModelPolicyEnum.COMPLEXITY,

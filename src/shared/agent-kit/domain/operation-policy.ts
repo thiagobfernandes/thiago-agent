@@ -96,6 +96,8 @@ export type ExecutionPolicy = {
   confidential: boolean
   operation: Operation
   complexity: Rules['complexity']
+  // plan: estimativa do Atlas no plano aprovado; operation: padrão conservador da operação (tarefa sem estimativa).
+  complexitySource?: 'plan' | 'operation'
   // Pedido com efeito externo que exige aprovação específica (deploy, publicar, excluir, enviar a terceiros).
   externalEffect?: boolean
   approved: boolean
@@ -105,7 +107,7 @@ export type ExecutionPolicy = {
   repositories: string[]
   withdrawnRepositories?: string[]
 }
-export const technicalRoles = new Set([Role.SUPERVISOR, Role.DEVELOPER, Role.REVIEWER, Role.DOCUMENTATION, Role.ARGOS, Role.MACHINE_OPERATOR])
+export const technicalRoles = new Set([Role.SUPERVISOR, Role.DEVELOPER, Role.REVIEWER, Role.DOCUMENTATION, Role.ARGOS, Role.MACHINE_OPERATOR, Role.BULK_READER])
 
 export function requiresSpecificApproval(text: string) {
   const request = normalizeRequest(text).replace(/\b(?:sem|nao) (?:fazer |rodar )?(?:deploy|push|publicar|commit)\b/g, '')

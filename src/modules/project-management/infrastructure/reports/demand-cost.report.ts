@@ -6,10 +6,22 @@ import type {
   JobCostType,
   ReportWindowType,
   SkillUsageType,
+  TokenSavingsType,
+  ToolOutputConsumerType,
   TrafficTotalsType,
   TurnLimitType,
 } from './demand-cost-report.type.js'
-import { AGENTS_SQL, JOB_DURATION_SQL, JOBS_SQL, OWNER_MESSAGES_SQL, SKILLS_SQL, TOTALS_SQL, TURN_LIMIT_SQL } from './demand-cost-report.sql.js'
+import {
+  AGENTS_SQL,
+  JOB_DURATION_SQL,
+  JOBS_SQL,
+  OWNER_MESSAGES_SQL,
+  SKILLS_SQL,
+  TOKEN_SAVINGS_SQL,
+  TOOL_OUTPUT_SQL,
+  TOTALS_SQL,
+  TURN_LIMIT_SQL,
+} from './demand-cost-report.sql.js'
 
 export type ReportQueryableType = { query(sql: string, parameters: unknown[]): Promise<Record<string, unknown>[]> }
 
@@ -30,6 +42,8 @@ export class DemandCostReport {
     const [durationRow] = await this.database.query(JOB_DURATION_SQL, parameters)
     const [messageRow] = await this.database.query(OWNER_MESSAGES_SQL, parameters)
     const skillRows = await this.database.query(SKILLS_SQL, parameters)
+    const toolOutputRows = await this.database.query(TOOL_OUTPUT_SQL, parameters)
+    const tokenSavingsRows = await this.database.query(TOKEN_SAVINGS_SQL, parameters)
     const conversation = mapTotals(totalRows.find((row) => row.conversational === true))
     const technical = mapTotals(totalRows.find((row) => row.conversational === false))
     const jobs = jobRows.map(mapJob)
@@ -44,6 +58,8 @@ export class DemandCostReport {
       agents: agentRows.map(mapAgent),
       turnLimits: turnRows.map(mapTurnLimit),
       skills: skillRows.map(mapSkillUsage),
+      toolOutputConsumers: toolOutputRows.map(mapToolOutputConsumer),
+      tokenSavings: tokenSavingsRows.map(mapTokenSavings),
     }
   }
 }
@@ -171,6 +187,49 @@ function mapAgent(row: Record<string, unknown>): AgentModelCostType {
     durationP90Ms: toNumber(row.duration_p90_ms),
     turnsP90: toNumber(row.turns_p90),
     maxRound: toNumber(row.max_round) ?? 0,
+    ...mapTokenColumns(row),
+  }
+}
+
+function mapTokenColumns(
+  row: Record<string, unknown>,
+): Pick<AgentModelCostType, 'inputTokens' | 'outputTokens' | 'cacheReadInputTokens' | 'cacheCreationInputTokens' | 'cacheHitRatio'> {
+  const inputTokens = toNumber(row.input_tokens) ?? 0
+  const cacheReadInputTokens = toNumber(row.cache_read_input_tokens) ?? 0
+  const cacheCreationInputTokens = toNumber(row.cache_creation_input_tokens) ?? 0
+  return {
+    inputTokens,
+    outputTokens: toNumber(row.output_tokens) ?? 0,
+    cacheReadInputTokens,
+    cacheCreationInputTokens,
+    cacheHitRatio: divide(cacheReadInputTokens, inputTokens + cacheReadInputTokens + cacheCreationInputTokens),
+  }
+}
+
+function mapToolOutputConsumer(row: Record<string, unknown>): ToolOutputConsumerType {
+  return {
+    agentId: toText(row.agent_id) ?? '',
+    toolName: toText(row.tool_name) ?? '',
+    executions: toNumber(row.executions) ?? 0,
+    calls: toNumber(row.calls) ?? 0,
+    bytes: toNumber(row.bytes) ?? 0,
+    estimatedTokens: toNumber(row.estimated_tokens) ?? 0,
+  }
+}
+
+function mapTokenSavings(row: Record<string, unknown>): TokenSavingsType {
+  return {
+    bashTrimMode: toText(row.bash_trim_mode),
+    readGateMode: toText(row.read_gate_mode),
+    repeatReadMode: toText(row.repeat_read_mode),
+    measuredExecutions: toNumber(row.measured_executions) ?? 0,
+    bashOverLimit: toNumber(row.bash_over_limit) ?? 0,
+    bashEstimatedTokensSaved: toNumber(row.bash_estimated_tokens_saved) ?? 0,
+    readsOverLimit: toNumber(row.reads_over_limit) ?? 0,
+    readsDenied: toNumber(row.reads_denied) ?? 0,
+    repeatedReads: toNumber(row.repeated_reads) ?? 0,
+    repeatEstimatedTokensSaved: toNumber(row.repeat_estimated_tokens_saved) ?? 0,
+    hookFailures: toNumber(row.hook_failures) ?? 0,
   }
 }
 

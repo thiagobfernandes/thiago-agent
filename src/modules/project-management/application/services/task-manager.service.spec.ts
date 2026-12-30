@@ -78,11 +78,11 @@ describe('TaskManager.policy', () => {
   }
 
   it('should use the complexity chosen in the plan instead of the operation default', () => {
-    expect(TaskManager.policy(project, approve('medium')).complexity).toBe('medium')
+    expect(TaskManager.policy(project, approve('medium'))).toMatchObject({ complexity: 'medium', complexitySource: 'plan' })
   })
 
   it('should fall back to the operation complexity when the plan did not choose one', () => {
-    expect(TaskManager.policy(project, approve()).complexity).toBe('high')
+    expect(TaskManager.policy(project, approve())).toMatchObject({ complexity: 'high', complexitySource: 'operation' })
   })
 
   it('should mark the external effect asked explicitly, apart from the complexity', () => {

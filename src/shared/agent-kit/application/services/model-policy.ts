@@ -23,8 +23,14 @@ const IMPLEMENTATION: ReadonlySet<Role> = new Set([Role.DEVELOPER, Role.DOCUMENT
 export function chooseModel(request: ModelRequestType): ModelChoiceType {
   const policy = request.settings.AGENT_MODEL_POLICY ?? ModelPolicyEnum.COMPLEXITY
   const complexity = request.scope?.complexity
-  const decide = (model: string, reason: Reason): ModelChoiceType => ({ model, decision: { policy, complexity, reason } })
+  const complexitySource = request.scope?.complexitySource
+  const decide = (model: string, reason: Reason): ModelChoiceType => ({
+    model,
+    decision: complexitySource ? { policy, complexity, complexitySource, reason } : { policy, complexity, reason },
+  })
   if (request.override) return decide(request.override, Reason.DEFINITION_MODEL)
+  // O leitor existe para tirar a leitura em lote do modelo principal: fica no econômico mesmo em tarefa complexa (ADR-T09).
+  if (request.role === Role.BULK_READER) return decide(request.settings.AGENT_ECONOMY_MODEL, Reason.ECONOMY_DEFINITION)
   if (request.economy && complexity !== 'high') return decide(request.settings.AGENT_ECONOMY_MODEL, Reason.ECONOMY_DEFINITION)
   if (policy === ModelPolicyEnum.PRINCIPAL) return decide(request.settings.ANTHROPIC_MODEL, Reason.POLICY_DISABLED)
   if (request.role === Role.FINALIZER) return decide(request.settings.AGENT_ECONOMY_MODEL, Reason.ECONOMY_DEFINITION)

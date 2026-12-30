@@ -91,7 +91,8 @@ SELECT agent_id, coalesce(model, '?') AS model, conversational, count(*)::int AS
   count(*) FILTER (WHERE status = 'FAILED')::int AS failed,
   percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms) AS duration_p50_ms,
   percentile_cont(0.9) WITHIN GROUP (ORDER BY duration_ms) AS duration_p90_ms,
-  percentile_cont(0.9) WITHIN GROUP (ORDER BY turns) AS turns_p90, max(round)::int AS max_round
+  percentile_cont(0.9) WITHIN GROUP (ORDER BY turns) AS turns_p90, max(round)::int AS max_round,
+  ${TOKEN_COLUMNS.map((column) => `coalesce(sum(${column}), 0)::bigint AS ${column}`).join(', ')}
 FROM execution_sample GROUP BY agent_id, coalesce(model, '?'), conversational ORDER BY known_cost_usd DESC, agent_id`
 
 // O SDK para em maxTurns chamadas e informa num_turns = maxTurns + 1 no corte (conferido com API falsa,
@@ -117,5 +118,32 @@ FROM execution_sample s
 JOIN agent_execution_events e ON e.execution_id = s.id AND e.event_type = 'TOOL_REQUESTED' AND e.metadata->>'skillName' IS NOT NULL
 JOIN agent_executions_count c ON c.agent_id = s.agent_id
 GROUP BY s.agent_id, e.metadata->>'skillName', c.executions ORDER BY s.agent_id, skill_name`
+
+// Tamanho do que cada ferramenta devolveu ao modelo, somado pelo medidor (metadata.toolOutput). Tokens estimados (~4 bytes),
+// nunca contagem real: a conta real é a de tokens da execução. Execução sem medidor fica de fora.
+export const TOOL_OUTPUT_SQL = `WITH ${EXECUTION_SAMPLE_CTE}
+SELECT s.agent_id, tool.key AS tool_name, count(DISTINCT s.id)::int AS executions,
+  sum((tool.value->>'calls')::bigint)::bigint AS calls, sum((tool.value->>'bytes')::bigint)::bigint AS bytes,
+  sum((tool.value->>'estimatedTokens')::bigint)::bigint AS estimated_tokens
+FROM execution_sample s
+JOIN agent_executions a ON a.id = s.id
+CROSS JOIN LATERAL jsonb_each(a.metadata->'toolOutput'->'byTool') AS tool
+WHERE jsonb_typeof(a.metadata->'toolOutput'->'byTool') = 'object'
+GROUP BY s.agent_id, tool.key ORDER BY estimated_tokens DESC, s.agent_id, tool.key LIMIT 10`
+
+// O que os hooks de economia evitaram (modo on) ou teriam evitado (modo observe), por modo, para comparar antes de ligar.
+export const TOKEN_SAVINGS_SQL = `WITH ${EXECUTION_SAMPLE_CTE}
+SELECT a.metadata->'toolOutput'->'bashTrim'->>'mode' AS bash_trim_mode, a.metadata->'toolOutput'->'readGate'->>'mode' AS read_gate_mode,
+  a.metadata->'toolOutput'->'repeatRead'->>'mode' AS repeat_read_mode, count(*)::int AS measured_executions,
+  coalesce(sum((a.metadata->'toolOutput'->'bashTrim'->>'overLimit')::int), 0)::int AS bash_over_limit,
+  coalesce(sum((a.metadata->'toolOutput'->'bashTrim'->>'estimatedTokensSaved')::bigint), 0)::bigint AS bash_estimated_tokens_saved,
+  coalesce(sum((a.metadata->'toolOutput'->'readGate'->>'overLimit')::int), 0)::int AS reads_over_limit,
+  coalesce(sum((a.metadata->'toolOutput'->'readGate'->>'denied')::int), 0)::int AS reads_denied,
+  coalesce(sum((a.metadata->'toolOutput'->'reads'->>'repeated')::int), 0)::int AS repeated_reads,
+  coalesce(sum((a.metadata->'toolOutput'->'repeatRead'->>'estimatedTokensSaved')::bigint), 0)::bigint AS repeat_estimated_tokens_saved,
+  coalesce(sum((a.metadata->'toolOutput'->>'hookFailures')::int), 0)::int AS hook_failures
+FROM execution_sample s JOIN agent_executions a ON a.id = s.id
+WHERE a.metadata ? 'toolOutput'
+GROUP BY 1, 2, 3 ORDER BY measured_executions DESC`
 
 export const OWNER_MESSAGES_SQL = `SELECT count(*)::int AS messages FROM conversation_messages WHERE role = 'REQUESTER' AND created_at >= $1 AND created_at < $2`

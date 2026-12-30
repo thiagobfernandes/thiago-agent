@@ -18,5 +18,6 @@ export enum ModelDecisionReasonEnum {
 export type ModelDecisionType = {
   policy: ModelPolicyEnum
   complexity?: 'low' | 'medium' | 'high'
+  complexitySource?: 'plan' | 'operation'
   reason: ModelDecisionReasonEnum
 }

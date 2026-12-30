@@ -125,4 +125,6 @@ export enum LogEventEnum {
 
   AFTER_COMMIT_FAILED = 'transaction.after_commit.failed',
   TELEMETRY_PERSISTENCE_FAILED = 'telemetry.persistence.failed',
+  TOKEN_HOOK_FAILED = 'token.hook.failed',
+  AGENT_TOOL_PROVIDER_FAILED = 'agent.tool_provider.failed',
 }
