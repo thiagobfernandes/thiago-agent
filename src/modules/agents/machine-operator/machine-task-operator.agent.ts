@@ -16,16 +16,16 @@ export class MachineTaskOperatorAgent extends BaseAgent<MachineTaskOperatorInput
     super(agentRuntime)
   }
 
-  protected override definitionFor({ commands, authorizedByOwner }: MachineTaskOperatorInputType): AgentDefinitionType<MachineOperationReportType> {
-    return { ...this.definition, commandAllowlist: commands, economyModel: !authorizedByOwner }
+  protected override definitionFor({ commands, sensitive }: MachineTaskOperatorInputType): AgentDefinitionType<MachineOperationReportType> {
+    return { ...this.definition, commandAllowlist: commands, economyModel: !sensitive }
   }
 
-  protected buildPrompt({ requestedBy, reason, commands, authorizedByOwner }: MachineTaskOperatorInputType): string {
+  protected buildPrompt({ requestedBy, reason, commands }: MachineTaskOperatorInputType): string {
     return buildPrompt([
       buildPromptSection('Quem pediu', requestedBy),
       buildPromptSection('Motivo', reason),
       buildPromptSection('Comandos, na ordem', buildPromptList(commands)),
-      buildPromptSection('Autorização', authorizedByOwner ? 'o dono respondeu sim a estes comandos exatos' : 'rotina da tarefa, validada pelo sistema'),
+      buildPromptSection('Autorização', 'permanente do dono para os pedidos da equipe em tarefa aprovada'),
     ])
   }
 }

@@ -55,8 +55,8 @@ describe('assessMachineCommand', () => {
     'git commit -m "`id`"',
     'git add a" "b',
     'curl https://example.com',
-  ])('waits for the owner: %s', (command) => {
-    expect(assessMachineCommand(command, scope).risk).toBe(Risk.OWNER)
+  ])('sensitive: %s', (command) => {
+    expect(assessMachineCommand(command, scope).risk).toBe(Risk.SENSITIVE)
   })
 
   it.each(['', '  ', 'git status\nrm -rf /', 'pm2 restart thiago-agent', './scripts/restart.sh', 'docker stop thiago-agent-postgres-1'])(
@@ -66,15 +66,15 @@ describe('assessMachineCommand', () => {
     },
   )
 
-  it('only reads git without asking when the task has no autonomy', () => {
+  it('counts only git reads as routine when the task has no autonomy', () => {
     const assess = (command: string) => assessMachineCommand(command, { ...scope, autonomous: false }).risk
     expect(assess('git status')).toBe(Risk.ROUTINE)
-    expect(assess('git commit -m x')).toBe(Risk.OWNER)
-    expect(assess('npm install zod')).toBe(Risk.OWNER)
+    expect(assess('git commit -m x')).toBe(Risk.SENSITIVE)
+    expect(assess('npm install zod')).toBe(Risk.SENSITIVE)
   })
 
   it('takes the highest risk of the list', () => {
-    expect(assessMachineCommands(['git status', 'git push'], scope).risk).toBe(Risk.OWNER)
+    expect(assessMachineCommands(['git status', 'git push'], scope).risk).toBe(Risk.SENSITIVE)
     expect(assessMachineCommands(['git push', 'pm2 stop all'], scope).risk).toBe(Risk.REFUSED)
   })
 

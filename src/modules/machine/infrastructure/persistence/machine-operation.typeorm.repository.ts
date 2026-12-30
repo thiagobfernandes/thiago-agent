@@ -47,10 +47,6 @@ export class MachineOperationTypeormRepository extends MachineOperationRepositor
     return (await this.repository.findOne({ where: { projectTaskId, commandsHash }, order: { createdAt: 'DESC' } }))?.toModel()
   }
 
-  async findAwaitingByExecution(executionTaskId: string): Promise<MachineOperationType | undefined> {
-    return (await this.repository.findOne({ where: { executionTaskId, status: Status.AWAITING_OWNER }, order: { createdAt: 'DESC' } }))?.toModel()
-  }
-
   async findLatestByRequester(requesterId: string): Promise<MachineOperationType | undefined> {
     return (await this.repository.findOne({ where: { requesterId }, order: { createdAt: 'DESC' } }))?.toModel()
   }

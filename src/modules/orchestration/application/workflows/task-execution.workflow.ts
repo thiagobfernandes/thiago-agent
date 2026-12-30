@@ -24,7 +24,7 @@ import {
 } from '../../../agents/index.js'
 import type { DocumentationReportType, ReviewIssueType, ReviewVerdictType } from '../../../agents/index.js'
 import { ArgosAdvisorService } from '../../../argos/index.js'
-import { TeamMachineService, isMachineApprovalQuestion } from '../../../machine/index.js'
+import { TeamMachineService } from '../../../machine/index.js'
 import { assessDeveloperVerification, buildVerificationNote } from './developer-verification.js'
 import { HandoffEffectEnum } from '../../domain/enums/handoff-effect.enum.js'
 import { HandoffRejectionEnum } from '../../domain/enums/handoff-rejection.enum.js'
@@ -235,7 +235,6 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
       const blockedPlan = update.executionPlan
       if (!this.argosAdvisor || !blockedPlan?.blockingQuestions.length || !state.trelloCardId || state.advisorRounds >= MAX_ADVISOR_ROUNDS) return update
       // Autorizar comando é só do dono: o Argos nem é consultado.
-      if (blockedPlan.blockingQuestions.some(isMachineApprovalQuestion)) return update
       const advice = await this.argosAdvisor.advise({
         taskId: state.taskId,
         workspacePath: state.workspacePath,
@@ -274,16 +273,13 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
     }
   }
 
-  // Pedido ao Hermes que depende do dono para a tarefa aqui, com a pergunta montada dos comandos exatos e não do relatório do agente.
+  // O gasto do Hermes entra no total da etapa que pediu.
   private withMachine(node: TaskExecutionNodeType): TaskExecutionNodeType {
     return async (state) => {
       const update = await node(state)
       if (!this.teamMachine || !state.trelloCardId) return update
       const totalCostUsd = (update.totalCostUsd ?? 0) + this.teamMachine.takeCost(state.taskId)
-      const approvalQuestion = await this.teamMachine.findApprovalQuestion(state.taskId)
-      const executionPlan = update.executionPlan ?? state.executionPlan
-      if (!approvalQuestion || !executionPlan) return { ...update, totalCostUsd }
-      return { ...update, ...buildBlockedQuestion(approvalQuestion, executionPlan), totalCostUsd }
+      return { ...update, totalCostUsd }
     }
   }
 

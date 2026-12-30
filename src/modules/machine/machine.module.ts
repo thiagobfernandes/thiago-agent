@@ -1,7 +1,6 @@
 import { Module } from '@nestjs/common'
 import { TypeOrmModule } from '@nestjs/typeorm'
 import { AgentsModule } from '../agents/index.js'
-import { ProjectManagementModule } from '../project-management/index.js'
 import { MachineLock } from './application/services/machine-lock.js'
 import { OwnerMachineService } from './application/services/owner-machine.service.js'
 import { TeamMachineService } from './application/services/team-machine.service.js'
@@ -12,7 +11,7 @@ import { MachineOperationOrmEntity } from './infrastructure/persistence/machine-
 import { MachineOperationTypeormRepository } from './infrastructure/persistence/machine-operation.typeorm.repository.js'
 
 @Module({
-  imports: [TypeOrmModule.forFeature([MachineOperationOrmEntity]), AgentsModule, ProjectManagementModule],
+  imports: [TypeOrmModule.forFeature([MachineOperationOrmEntity]), AgentsModule],
   providers: [
     // Uma instância só: o pedido do dono e o da equipe disputam a mesma vez.
     MachineLock,

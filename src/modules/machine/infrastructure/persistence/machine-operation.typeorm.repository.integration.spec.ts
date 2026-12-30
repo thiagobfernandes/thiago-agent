@@ -43,14 +43,12 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('machine operations (Postgres, t
     expect(await repository.findByDedupeKey(operation.dedupeKey)).toMatchObject({ status: Status.COMPLETED, report: 'ok', finishedAt: expect.any(Date) })
   })
 
-  it('finds the latest operation by commands, execution and requester', async () => {
+  it('finds the latest operation by commands and requester', async () => {
     const projectTaskId = id()
-    const executionTaskId = id()
     await repository.claim(build({ projectTaskId, commandsHash: 'h', requesterId: 'owner', status: Status.COMPLETED }))
     await new Promise((resolve) => setTimeout(resolve, 5))
-    const latest = await repository.claim(build({ projectTaskId, executionTaskId, commandsHash: 'h', requesterId: 'owner' }))
+    const latest = await repository.claim(build({ projectTaskId, commandsHash: 'h', requesterId: 'owner' }))
     expect((await repository.findLatestByCommands(projectTaskId, 'h'))?.id).toBe(latest!.id)
-    expect((await repository.findAwaitingByExecution(executionTaskId))?.id).toBe(latest!.id)
     expect((await repository.findLatestByRequester('owner'))?.id).toBe(latest!.id)
     expect(await repository.findLatestByCommands(id(), 'h')).toBeUndefined()
   })

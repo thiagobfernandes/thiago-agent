@@ -781,3 +781,11 @@ Correções:
 - **Teto de contexto (RM-022):** James 26.500, pesquisa 13.500 e Finalizer 12.500 caracteres. O motivo é `global/hermes` (cerca de 900 caracteres), que todo agente passou a carregar, e as regras da mensagem curta do Finalizer.
 - **Limites:** a trava de um Hermes por vez é do processo (o app roda em instância única). O `git commit` do Hermes executa os hooks de git do repositório. No Codex o operador é recusado, porque lá não há o hook de comando exato.
 - **Sem caso de Hermes na avaliação paga do James.** A intenção `machine` só existe na rodada do dono, em que o James tem acesso total: a avaliação poderia executar o pedido na máquina. A rota é coberta por testes sem modelo.
+
+## Hermes sem confirmação do dono (30/12/2026)
+
+- **Decisão do dono:** o Hermes pode sempre fazer qualquer coisa que a equipe pedir. Substitui a autorização por comando de 28/12/2026.
+- **Motivo:** a lista fechada parava a tarefa até em leitura (`git branch --show-current`, na NXO-042).
+- **O que saiu:** a pergunta "só roda isto com o seu sim", a parada da tarefa e a espera pela resposta, em qualquer projeto.
+- **O que ficou:** registro em `machine_operations`, aviso no WhatsApp, hook de lista exata, hook de arquivo de segredo, recusa de credencial no comando e de reiniciar o próprio sistema no meio da tarefa. Tarefa só de leitura continua sem a ferramenta.
+- **Risco aceito:** push, merge, deploy e exclusão deixam de ter trava técnica. O limite passa a ser o plano aprovado e o texto dos agentes.

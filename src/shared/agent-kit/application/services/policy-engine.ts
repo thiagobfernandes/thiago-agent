@@ -24,7 +24,7 @@ function buildTaskAdvisor<T>(definition: AgentDefinitionType<T>, scope: Correlat
   return { ...definition, allowedTools, customTools: [], mcpServers: [], skills: [], unrestricted: false }
 }
 
-// Hermes a pedido de um agente da equipe: mesma tarefa aprovada e só os comandos que o domínio validou (ou o dono autorizou).
+// Hermes a pedido de um agente da equipe: mesma tarefa aprovada e só os comandos do pedido.
 function buildTaskOperator<T>(definition: AgentDefinitionType<T>, scope: CorrelationContextType, taskId?: string): AgentDefinitionType<T> {
   if (!definition.commandAllowlist?.length) throw new Error('Operador da máquina só roda em tarefa de projeto com comandos validados')
   if (!scope.policy?.approved || !scope.trelloCardId || !taskId || taskId !== scope.taskId)

@@ -5,7 +5,7 @@ export type MachineCommandAssessmentType = { risk: Risk; reason?: string }
 
 type AssessScopeType = {
   workspacePath: string
-  // false em projeto profissional, documentação e validação: lá só leitura do git roda sem perguntar.
+  // false em projeto profissional, documentação e validação: lá só leitura do git é rotina.
   autonomous: boolean
 }
 
@@ -43,20 +43,18 @@ const INSTALLERS: Readonly<Record<string, ReadonlySet<string>>> = {
   pnpm: new Set(['install', 'i', 'add']),
 }
 
-const OWNER_REASON = 'sai da pasta da tarefa, sai da máquina ou não tem volta garantida'
-
-// Lista do que passa sem perguntar; todo o resto é do dono. Comando desconhecido nunca vira rotina.
+// Lista do que é rotina; todo o resto é sensível. Os dois rodam sem perguntar: a diferença é o modelo do operador e o registro.
 export function assessMachineCommand(command: string, { workspacePath, autonomous }: AssessScopeType): MachineCommandAssessmentType {
   if (!command.trim() || CONTROL_CHARACTERS.test(command)) return { risk: Risk.REFUSED, reason: 'cada comando precisa ser uma linha só, não vazia' }
   if (SELF_CONTROL.test(command)) return { risk: Risk.REFUSED, reason: 'reiniciar ou parar o próprio sistema é com o dono, mandando "reinicia" ao James' }
   if (isGitRead(command)) return { risk: Risk.ROUTINE }
   if (autonomous && isRoutine(command, workspacePath)) return { risk: Risk.ROUTINE }
-  return { risk: Risk.OWNER, reason: OWNER_REASON }
+  return { risk: Risk.SENSITIVE }
 }
 
 export function assessMachineCommands(commands: readonly string[], assessScope: AssessScopeType): MachineCommandAssessmentType {
   const assessments = commands.map((command) => assessMachineCommand(command, assessScope))
-  return assessments.find(({ risk }) => risk === Risk.REFUSED) ?? assessments.find(({ risk }) => risk === Risk.OWNER) ?? { risk: Risk.ROUTINE }
+  return assessments.find(({ risk }) => risk === Risk.REFUSED) ?? assessments.find(({ risk }) => risk === Risk.SENSITIVE) ?? { risk: Risk.ROUTINE }
 }
 
 export function isInstallCommand(command: string): boolean {
@@ -84,7 +82,7 @@ function isRoutineGit([action, ...parameters]: string[]): boolean {
   return false
 }
 
-// Só "-m mensagem": emenda, autor trocado e gancho pulado ficam com o dono.
+// Só "-m mensagem": emenda, autor trocado e gancho pulado são sensíveis.
 function isRoutineCommit(parameters: string[]): boolean {
   return parameters.length > 0 && parameters.every((parameter, index) => COMMIT_FLAGS.has(parameter) || /^-(?:a)?m$/.test(parameters[index - 1] ?? ''))
 }

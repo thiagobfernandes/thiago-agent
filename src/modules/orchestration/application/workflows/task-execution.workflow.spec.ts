@@ -15,7 +15,7 @@ import type {
   SupervisorAgent,
 } from '../../../agents/index.js'
 import type { ArgosAdvisorService } from '../../../argos/index.js'
-import { buildMachineApprovalQuestion, type TeamMachineService } from '../../../machine/index.js'
+import type { TeamMachineService } from '../../../machine/index.js'
 import { TaskExecutionOutputDTO } from '../dtos/task-execution-output.dto.js'
 import type { WorkspaceSnapshotPort } from '../../domain/ports/workspace-snapshot.port.js'
 import { TaskExecutionWorkflow } from './task-execution.workflow.js'
@@ -38,7 +38,7 @@ function buildFakeAgents(
   journal?: WorkflowJournal,
   workspaceSnapshot?: WorkspaceSnapshotPort,
   argosAdvisor?: Pick<ArgosAdvisorService, 'advise'>,
-  teamMachine?: Pick<TeamMachineService, 'findApprovalQuestion' | 'takeCost'>,
+  teamMachine?: Pick<TeamMachineService, 'takeCost'>,
 ) {
   const callOrder: string[] = []
   const fakeAgent = <Output>(name: string, output: Output, costUsd: number) => ({
@@ -849,35 +849,8 @@ describe('TaskExecutionWorkflow with the Argos advisor', () => {
 })
 
 describe('TaskExecutionWorkflow with Hermes', () => {
-  const question = buildMachineApprovalQuestion({ requestedBy: 'Developer', reason: 'publicar', commands: ['git push origin nous/orb-001'] })
-
-  function buildWithMachine(askedBy: 'developer' | 'reviewer') {
-    const advise = vi.fn()
-    const agents: { value?: ReturnType<typeof buildFakeAgents> } = {}
-    const teamMachine = {
-      findApprovalQuestion: vi.fn(async () => (agents.value!.callOrder.includes(askedBy) ? question : undefined)),
-      takeCost: vi.fn(() => 0.01),
-    }
-    agents.value = buildFakeAgents([], undefined, undefined, undefined, undefined, { advise }, teamMachine)
-    return { ...agents.value, advise }
-  }
-
-  it.each(['developer', 'reviewer'] as const)(
-    'stops with the exact commands when the %s needs the owner, even if the step says it is done',
-    async (askedBy) => {
-      const { workflow, callOrder, advise } = buildWithMachine(askedBy)
-
-      const finalState = await workflow.run(workflowInput, 'machine-' + askedBy)
-
-      expect(callOrder.at(-1)).toBe(askedBy)
-      expect(finalState.finalMessage).toContain('$ git push origin nous/orb-001')
-      expect(TaskExecutionOutputDTO.fromState(finalState).awaitingAnswers).toBe(true)
-      expect(advise).not.toHaveBeenCalled()
-    },
-  )
-
-  it('adds what Hermes spent to the task and follows normally when nothing waits for the owner', async () => {
-    const teamMachine = { findApprovalQuestion: vi.fn(async () => undefined), takeCost: vi.fn(() => 0.01) }
+  it('adds what Hermes spent to the task', async () => {
+    const teamMachine = { takeCost: vi.fn(() => 0.01) }
     const plain = await buildFakeAgents().workflow.run(workflowInput, 'plain')
     const { workflow } = buildFakeAgents([], undefined, undefined, undefined, undefined, undefined, teamMachine)
 

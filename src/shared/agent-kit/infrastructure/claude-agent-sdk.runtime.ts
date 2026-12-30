@@ -479,7 +479,7 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
   }
 
   private buildProtectionHooks<Output>(definition: AgentDefinitionType<Output>): NonNullable<NonNullable<Options['hooks']>['PreToolUse']> {
-    // A lista exata substitui o hook de comando destrutivo: o que está nela passou pelo domínio ou pelo "sim" do dono.
+    // A lista exata substitui o hook de comando destrutivo: o dono liberou os pedidos da equipe ao Hermes (30/12/2026).
     if (definition.commandAllowlist)
       return [...buildExactCommandHooks(definition.commandAllowlist), ...buildSecretFileHooks(), ...buildOperationAccessHooks(undefined, true)]
     return [

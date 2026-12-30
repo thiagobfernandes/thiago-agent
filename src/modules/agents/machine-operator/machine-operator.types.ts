@@ -17,5 +17,5 @@ export type MachineTaskOperatorInputType = {
   reason: string
   commands: string[]
   // Rotina roda no modelo econômico; o que o dono autorizou roda no principal.
-  authorizedByOwner: boolean
+  sensitive: boolean
 }
