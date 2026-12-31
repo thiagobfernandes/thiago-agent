@@ -9,4 +9,6 @@ export type FinalizerInputType = {
   openReviewIssues: ReviewIssueType[]
   documentationSummary: string
   verificationNote?: string
+  // Peça visual: o que o sistema realmente vai enviar, no lugar do que o plano pedia de arquivos.
+  visualDeliveryNote?: string
 }

@@ -118,6 +118,7 @@ export const ProjectManagerPlanningDefinition = defineAgent({
     '- complexityReason: uma frase com o motivo da complexidade. Complexidade é esforço técnico, não risco: um envio curto pode ser simples e ainda exigir autorização específica (o sistema decide).',
     '- repositories: só repositórios do projeto selecionado que o plano toca. outOfScope: o que fica de fora (ex: front-end, deploy, push). assumptions: o que precisa ser confirmado. estimatedCostUsd: null se não souber; não invente.',
     '- Operação de leitura (análise, auditoria, revisão) só tem tarefas research ou documentation; operação de documentação só tem documentation.',
+    '- Peça visual (imagem, arte, banner, story, post): a entrega é a imagem, a legenda e o texto alternativo pelo WhatsApp. Requisitos, checklist e aceite só falam disso. Não exija pasta de entrega, publicacao.md, commit nem comando específico (ex.: magick), mesmo que a skill de marketing do projeto peça. A arte não leva nome, logo nem ícone de outras marcas (WhatsApp, Instagram...): escreva "chat", "mensagens" ou "conversa"; a legenda pode citar.',
     '- Cada tarefa tem checklist com os passos e pelo menos um critério de aceite observável.',
     '- risks: riscos reais da demanda (dados, segurança, dependência externa, escopo aberto). Vazio se não houver.',
     '- Delegue à equipe a comparação de ferramentas instaladas, a descoberta de arquivos e decisões técnicas reversíveis. Nunca peça ao dono para verificar configuração do Trello ou escolher uma ferramenta que pode ser avaliada na execução.',

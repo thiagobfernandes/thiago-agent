@@ -24,6 +24,7 @@ export class FinalizerAgent extends BaseAgent<FinalizerInputType> {
         buildPromptList(finalizerInput.openReviewIssues.map((reviewIssue) => `${reviewIssue.file}: ${reviewIssue.detail}`)),
       ),
       buildPromptSection('Documentação', finalizerInput.documentationSummary),
+      ...(finalizerInput.visualDeliveryNote ? [buildPromptSection('Entrega da peça visual', finalizerInput.visualDeliveryNote)] : []),
       ...(finalizerInput.verificationNote ? [buildPromptSection('Aviso de verificação (anexado automaticamente)', finalizerInput.verificationNote)] : []),
     ])
   }

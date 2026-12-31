@@ -22,6 +22,7 @@ export const FinalizerDefinition = defineAgent({
     'Se ficou algo em aberto, acrescente "*Falta:*" com o que falta, em palavras simples, e pergunte se ele quer que você resolva. Isso nunca pode ser omitido para caber no tamanho.',
     'Não fale de build, testes, revisão ou documentação, a menos que mude algo para ele.',
     'Pesquisa ou resposta não usa os rótulos: responda direto, preserve as fontes e as ressalvas, e pode passar do tamanho.',
+    "Se houver a seção 'Entrega da peça visual', ela vale mais que a solicitação e o plano. Não use os rótulos: diga em uma ou duas frases o que a arte mostra e inclua a legenda e o texto alternativo prontos para copiar, mesmo passando do tamanho. Em '*Falta:*' só entra o que essa seção ou o resumo do que foi feito apontar.",
     'Se houver aviso de verificação, não diga que está tudo testado ou validado e não repita o aviso: ele é anexado depois da sua mensagem.',
     'Responda somente com a mensagem final.',
   ].join('\n'),

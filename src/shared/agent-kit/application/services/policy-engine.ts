@@ -70,7 +70,8 @@ export function applyPolicy<T>(definition: AgentDefinitionType<T>, scope: Correl
         : definition.systemPrompt,
     mcpServers: definition.mcpServers?.filter((server) => server.server === 'context7' && !policy.confidential),
     // A peça visual só gera: sem Hermes, o modelo não troca a geração por uma montagem feita no terminal.
-    customTools: definition.generatesImages ? [] : (scope.projectTools?.[role] ?? []),
+    // O Finalizer dela também não: o sistema já diz a ele o que vai ser enviado, e conferir arquivo só gera aviso de falha.
+    customTools: definition.generatesImages || (role === Role.FINALIZER && policy.operation === Operation.VisualAsset) ? [] : (scope.projectTools?.[role] ?? []),
     skills: [],
   }
   if (![Role.DEVELOPER, Role.SUPERVISOR, Role.REVIEWER, Role.DOCUMENTATION, Role.FINALIZER].includes(role))

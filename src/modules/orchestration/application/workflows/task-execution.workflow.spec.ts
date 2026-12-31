@@ -19,7 +19,7 @@ import type { TeamMachineService } from '../../../machine/index.js'
 import { TaskExecutionOutputDTO } from '../dtos/task-execution-output.dto.js'
 import type { WorkspaceSnapshotPort } from '../../domain/ports/workspace-snapshot.port.js'
 import type { TaskContextPort } from '../../domain/ports/task-context.port.js'
-import { buildTrackForOperation, TaskExecutionWorkflow, withGeneratedAttachments } from './task-execution.workflow.js'
+import { buildTrackForOperation, buildVisualDeliveryNote, TaskExecutionWorkflow, withGeneratedAttachments } from './task-execution.workflow.js'
 import type { TaskExecutionStateType } from './task-execution.state.js'
 
 const PASSING_VERIFICATION = {
@@ -987,6 +987,28 @@ describe('TaskExecutionWorkflow delivering the final visual art', () => {
   })
 })
 
+describe('TaskExecutionWorkflow with a visual piece in more than one round', () => {
+  it('should keep the image of the first round when the next one only checks it', async () => {
+    const taskContext = {
+      importPaths: vi.fn(async () => ({ imported: [{ source: '/repo/logo.png', target: '/tmp/workspace/logo.png' }], refused: [] })),
+      exportDeliverables: vi.fn(async () => []),
+    } satisfies TaskContextPort
+    const { workflow, developer } = buildFakeAgents([], ExecutionTrackEnum.VISUAL_ASSET, [], undefined, undefined, undefined, undefined, taskContext)
+    developer.execute
+      .mockResolvedValueOnce({
+        ...buildResult({ summary: 'gerei', changedFiles: [], accessRequest: { reason: 'logo', paths: ['/repo/logo.png'], commands: [] } }, 0.2),
+        generatedFiles: ['/g/imagem-1.png'],
+      } as never)
+      .mockResolvedValueOnce(buildResult({ summary: 'conferi', changedFiles: [] }, 0.1))
+
+    const state = await workflow.run(workflowInput, 'visual-rounds')
+
+    expect(developer.execute).toHaveBeenCalledTimes(2)
+    expect(state.developerReport?.summary).toBe('conferi')
+    expect(state.developerReport?.attachments).toEqual([{ path: '/g/imagem-1.png', fileName: 'imagem-1.png' }])
+  })
+})
+
 describe('TaskExecutionWorkflow with Hermes', () => {
   it('adds what Hermes spent to the task', async () => {
     const teamMachine = { takeCost: vi.fn(() => 0.01) }
@@ -1010,6 +1032,15 @@ describe('visual piece helpers', () => {
   it('should force the visual track when the operation is a visual piece, whatever the access', () => {
     expect(buildTrackForOperation(Operation.VisualAsset, 'read')).toBe(ExecutionTrackEnum.VISUAL_ASSET)
     expect(buildTrackForOperation(Operation.Audit, 'read')).toBe(ExecutionTrackEnum.RESEARCH)
+  })
+
+  it('should tell the finalizer what will be sent only when the track is a visual piece', () => {
+    const buildState = (track: ExecutionTrackEnum, attachments?: { path: string }[]) =>
+      ({ executionPlan: { track }, developerReport: { summary: 's', changedFiles: [], attachments } }) as unknown as TaskExecutionStateType
+
+    expect(buildVisualDeliveryNote(buildState(ExecutionTrackEnum.DEVELOPMENT))).toBeUndefined()
+    expect(buildVisualDeliveryNote(buildState(ExecutionTrackEnum.VISUAL_ASSET, [{ path: '/g/story-01.png' }]))).toContain('story-01.png')
+    expect(buildVisualDeliveryNote(buildState(ExecutionTrackEnum.VISUAL_ASSET))).toContain('Nenhuma imagem será enviada')
   })
 
   it('should keep the report as is when nothing was generated', () => {

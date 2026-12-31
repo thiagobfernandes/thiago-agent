@@ -83,6 +83,10 @@ it('gives the visual piece none of the task tools, so it cannot swap generation 
 
   expect(applyPolicy({ ...def, generatesImages: true }, visualContext, 't').customTools).toEqual([])
   expect(applyPolicy(def, visualContext, 't').customTools).toEqual([hermes])
+  const finalizer = { ...def, role: Role.FINALIZER }
+  const finalizerContext = { ...visualContext, projectAgents: [Role.FINALIZER], projectTools: { finalizer: [hermes] } }
+  expect(applyPolicy(finalizer, finalizerContext, 't').customTools).toEqual([])
+  expect(applyPolicy(finalizer, { ...finalizerContext, policy }, 't').customTools).toEqual([hermes])
 })
 
 it('runs James on the work account when the conversation is about a listed professional project', () => {

@@ -377,7 +377,9 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
     ) {
       taskExecutionOutputDTO.finalMessage = await this.atlas.proposeDevelopment(parseRequestEnvelope(taskOutputDTO.request).instruction, taskOutputDTO.id)
     }
-    if (project && taskWorkspace && !taskExecutionOutputDTO.awaitingAnswers && taskExecutionOutputDTO.reviewApproved !== false)
+    // A peça visual vai pelo WhatsApp e não altera o repositório: os arquivos de montagem não viram commit.
+    const deliversToRepository = taskExecutionState.executionPlan?.track !== ExecutionTrackEnum.VISUAL_ASSET
+    if (project && taskWorkspace && deliversToRepository && !taskExecutionOutputDTO.awaitingAnswers && taskExecutionOutputDTO.reviewApproved !== false)
       taskExecutionOutputDTO.finalMessage += await this.deliverWorkspaceSafely(taskWorkspace, project.taskCode, project.taskTitle)
     if (project) {
       taskExecutionOutputDTO.finalMessage = '[' + project.taskCode + '] ' + taskExecutionOutputDTO.finalMessage

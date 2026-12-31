@@ -692,6 +692,33 @@ it('should run a project task in its own worktree and report the delivery branch
   )
 })
 
+it('should not commit the worktree when the task is a visual piece', async () => {
+  const projects = {
+    confirmCard: vi.fn().mockResolvedValue('card'),
+    context: vi.fn().mockResolvedValue({ taskCode: 'CTX-015', taskTitle: 'Arte', trelloCardId: 'card', workspacePath: '/tmp/workspace' }),
+    record: vi.fn(),
+  }
+  const taskWorkspacePort = {
+    prepare: vi.fn(async () => ({ path: '/tmp/worktrees/ctx-015', branch: 'nous/ctx-015', base: 'origin/main', repositoryPath: '/tmp/workspace' })),
+    deliver: vi.fn(),
+  }
+  const { executeTaskUseCase, taskExecutionWorkflow, taskNotifier } = buildExecuteTaskUseCase(
+    undefined,
+    undefined,
+    projects as unknown as ProjectExecutionService,
+    undefined,
+    taskWorkspacePort as unknown as TaskWorkspacePort,
+  )
+  const state = await taskExecutionWorkflow.run()
+  taskExecutionWorkflow.run.mockResolvedValue({ ...state, executionPlan: { ...state.executionPlan, track: ExecutionTrackEnum.VISUAL_ASSET } } as never)
+
+  await executeTaskUseCase.execute(executeTaskDTO)
+
+  expect(taskWorkspacePort.prepare).toHaveBeenCalled()
+  expect(taskWorkspacePort.deliver).not.toHaveBeenCalled()
+  expect(taskNotifier.notify).not.toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining('Entregue na branch') }))
+})
+
 it('should keep running in the project directory when the worktree cannot be prepared', async () => {
   const projects = {
     confirmCard: vi.fn().mockResolvedValue('card'),
