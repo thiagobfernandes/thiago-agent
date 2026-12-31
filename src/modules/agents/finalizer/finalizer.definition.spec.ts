@@ -43,4 +43,10 @@ describe('FinalizerDefinition', () => {
 
     expect(FinalizerDefinition.model).toBe('haiku')
   })
+
+  it('should have turns left for the final message when it asks Hermes for something first', async () => {
+    const { FinalizerDefinition } = await import('./finalizer.definition.js')
+
+    expect(FinalizerDefinition.maxTurns).toBeGreaterThan(2)
+  })
 })

@@ -11,7 +11,8 @@ export const FinalizerDefinition = defineAgent({
   model: createEnvironment(FinalizerEnvironmentSchema).AGENT_FINALIZER_MODEL,
   allowedTools: AgentToolPresets.NONE,
   permissionMode: AgentPermissionModeEnum.DONT_ASK,
-  maxTurns: 1,
+  // Mais de um turno: ele também tem o pedir_ao_hermes, e cada pedido gasta um turno antes da mensagem final.
+  maxTurns: 6,
   knowledge: ['global/security', 'global/grounding', 'global/hermes', 'global/communication'],
   systemPrompt: [
     'Você escreve a mensagem que o solicitante recebe no WhatsApp quando o trabalho combinado termina.',
