@@ -8,6 +8,7 @@ import { buildExternalMcpServers } from './agent-mcp-servers.factory.js'
 import type { AgentMcpServersEnvironmentType } from './agent-mcp-servers-environment.schema.js'
 import { CodexRpcError, openCodexServer } from './codex-app-server.js'
 import { makeCodexTools } from './codex-tools.js'
+import { restoreOptionalFields, toStrictJsonSchema } from './codex-output-schema.js'
 
 type LocalRun = {
   prompt:string; instructions:string; workspace:string; skillsRoot:string; home?:string; model?:string; sessionId?:string
@@ -80,7 +81,7 @@ export async function runLocalCodex<Output>(definition:AgentDefinitionType<Outpu
     const sessionId='codex:'+thread.id
     await run.onSession(sessionId,model)
     const schema=definition.outputSchema && z.toJSONSchema(definition.outputSchema)
-    await server.request('turn/start',{threadId:thread.id,environments:[],input:[{type:'text',text:run.prompt,text_elements:[]}], outputSchema:schema})
+    await server.request('turn/start',{threadId:thread.id,environments:[],input:[{type:'text',text:run.prompt,text_elements:[]}], outputSchema:schema && toStrictJsonSchema(schema)})
     let answer:string|undefined
     let turns=0
     const tokenUsage={...EMPTY_TOKEN_USAGE}
@@ -129,7 +130,7 @@ export async function runLocalCodex<Output>(definition:AgentDefinitionType<Outpu
         if(turn.status!=='completed') throw new Error(turn.error?.message??'Codex turn '+turn.status)
         if(answer===undefined) throw new Error('Codex returned no final answer')
         if(imageFailure && !generatedFiles.length) throw new Error('Codex image generation failed: '+imageFailure)
-        const output=definition.outputSchema? definition.outputSchema.parse(JSON.parse(answer)):answer as Output
+        const output=definition.outputSchema? definition.outputSchema.parse(restoreOptionalFields(JSON.parse(answer),schema)):answer as Output
         return {output,sessionId,turns:Math.max(1,turns),tokenUsage,...(generatedFiles.length?{generatedFiles}:{})}
       }
     }
