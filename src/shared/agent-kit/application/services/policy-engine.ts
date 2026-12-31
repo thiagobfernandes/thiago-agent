@@ -69,7 +69,8 @@ export function applyPolicy<T>(definition: AgentDefinitionType<T>, scope: Correl
         ? 'Faça a análise técnica solicitada somente com as leituras disponíveis. Consulte repository_audit se disponível. Informe no resumo as evidências e limitações. Deixe changedFiles vazio.'
         : definition.systemPrompt,
     mcpServers: definition.mcpServers?.filter((server) => server.server === 'context7' && !policy.confidential),
-    customTools: scope.projectTools?.[role] ?? [],
+    // A peça visual só gera: sem Hermes, o modelo não troca a geração por uma montagem feita no terminal.
+    customTools: definition.generatesImages ? [] : (scope.projectTools?.[role] ?? []),
     skills: [],
   }
   if (![Role.DEVELOPER, Role.SUPERVISOR, Role.REVIEWER, Role.DOCUMENTATION, Role.FINALIZER].includes(role))

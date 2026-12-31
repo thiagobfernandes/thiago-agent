@@ -847,6 +847,26 @@ describe('ClaudeAgentSdkRuntime project settings and images', () => {
     expect(findQueryOptions()).not.toHaveProperty('settings')
   })
 
+  it('should give the visual piece no registry tools, like Hermes', async () => {
+    const registry = new AgentToolProviderRegistry()
+    registry.register({ buildTools: () => [{ name: 'pedir_ao_hermes' }] } as never)
+    vi.mocked(runLocalCodex).mockResolvedValueOnce({
+      output: 'ok',
+      sessionId: 'codex:img',
+      turns: 1,
+      tokenUsage: { inputTokens: 1, outputTokens: 1, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 },
+    })
+    const runtime = new ClaudeAgentSdkRuntime(
+      buildTracker() as unknown as AgentExecutionTrackerService,
+      new AgentContextComposerService({ findManyByIds: async () => [] }),
+      registry,
+    )
+
+    await CorrelationContext.run(scope, () => runtime.run({ ...developer, generatesImages: true }, { taskId: 't', workspacePath: projectPath, prompt: 'arte' }))
+
+    expect(vi.mocked(runLocalCodex).mock.calls[0][0].customTools ?? []).toEqual([])
+  })
+
   it('should run a visual piece on Codex with image generation and return the generated files', async () => {
     vi.mocked(runLocalCodex).mockResolvedValueOnce({
       output: 'ok',

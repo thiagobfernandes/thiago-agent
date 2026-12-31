@@ -22,7 +22,7 @@ const quota = z.object({
   rateLimits:z.object({rateLimitReachedType:z.string().nullish(),spendControlReached:z.boolean().nullish()}).optional(),
 })
 const messageItem=z.object({type:z.literal('agentMessage'),text:z.string(),phase:z.string().nullish()})
-const imageItem=z.object({type:z.literal('imageGeneration'),savedPath:z.string().nullish(),result:z.string().nullish(),failure:z.object({type:z.string()}).nullish()})
+const imageItem=z.object({type:z.literal('imageGeneration'),status:z.string().nullish(),savedPath:z.string().nullish(),result:z.string().nullish(),failure:z.object({type:z.string()}).nullish()})
 const usage=z.object({tokenUsage:z.object({last:z.object({inputTokens:z.number(),cachedInputTokens:z.number(),outputTokens:z.number(),cacheWriteInputTokens:z.number().optional()})})})
 
 function mcpConfig(definition:AgentDefinitionType<unknown>,settings:AgentMcpServersEnvironmentType,env:NodeJS.ProcessEnv, inherited:Record<string,unknown>) {
@@ -121,7 +121,9 @@ export async function runLocalCodex<Output>(definition:AgentDefinitionType<Outpu
         const image=imageItem.safeParse(params.item)
         if(image.success && run.imagesDirectory){
           await run.onTool('image_generation')
+          // Recusa do filtro de segurança volta como status failed, sem failure: o modelo recebe o erro e ajusta o pedido.
           if(image.data.failure) imageFailure=image.data.failure.type
+          else if(image.data.status==='failed') continue
           else { const saved=await saveGeneratedImage(image.data,run.imagesDirectory,generatedFiles.length+1); if(saved) generatedFiles.push(saved) }
         }
       }

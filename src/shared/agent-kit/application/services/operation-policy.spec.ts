@@ -77,6 +77,14 @@ it('denies writes outside the current task and removes audit write permissions',
   expect(requiresSpecificApproval('implemente sem deploy')).toBe(false)
 })
 
+it('gives the visual piece none of the task tools, so it cannot swap generation for a terminal montage', () => {
+  const hermes = { name: 'pedir_ao_hermes' } as never
+  const visualContext = { ...context, projectTools: { developer: [hermes] }, policy: { ...policy, operation: Op.VisualAsset } }
+
+  expect(applyPolicy({ ...def, generatesImages: true }, visualContext, 't').customTools).toEqual([])
+  expect(applyPolicy(def, visualContext, 't').customTools).toEqual([hermes])
+})
+
 it('runs James on the work account when the conversation is about a listed professional project', () => {
   expect(routeContextProjectAccount(Role.CONVERSATIONAL, { slug: 'orbita', professional: true }, settings).account).toBe(Account.WORK)
   expect(routeContextProjectAccount(Role.CONVERSATIONAL, { slug: 'pessoal', professional: false }, settings).account).toBe(Account.PERSONAL)

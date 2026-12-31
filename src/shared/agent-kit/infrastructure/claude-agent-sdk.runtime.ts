@@ -152,7 +152,7 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
     input: AgentExecutionInputType,
     projectScope: ReturnType<typeof CorrelationContext.get>,
   ): AgentDefinitionType<Output> {
-    if (!this.agentToolProviderRegistry || HELPER_ROLES.has(definition.role)) return definition
+    if (!this.agentToolProviderRegistry || HELPER_ROLES.has(definition.role) || definition.generatesImages) return definition
     const customTools = definition.customTools ?? []
     const existingNames = new Set(customTools.map((agentCustomTool) => agentCustomTool.name))
     const providedTools = this.agentToolProviderRegistry
