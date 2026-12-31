@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir, homedir } from 'node:os'
 import path from 'node:path'
 import { z } from 'zod'
@@ -9,6 +9,9 @@ import type { AgentMcpServersEnvironmentType } from './agent-mcp-servers-environ
 import { CodexRpcError, openCodexServer } from './codex-app-server.js'
 import { makeCodexTools, type CodexImageResultType } from './codex-tools.js'
 import { restoreOptionalFields, toStrictJsonSchema } from './codex-output-schema.js'
+
+// Pasta, dentro do worktree da tarefa, onde o agente e o Hermes acham as imagens geradas (o Codex grava fora dela).
+export const WORKSPACE_IMAGES_DIRECTORY = '.nous-contexto/imagens'
 
 type LocalRun = {
   prompt:string; instructions:string; workspace:string; skillsRoot:string; home?:string; model?:string; sessionId?:string
@@ -126,7 +129,7 @@ export async function runLocalCodex<Output>(definition:AgentDefinitionType<Outpu
           // Recusa do filtro de segurança volta como status failed, sem failure: o modelo recebe o erro e ajusta o pedido.
           if(image.data.failure) imageFailure=image.data.failure.type
           else if(image.data.status==='failed') continue
-          else { const saved=await saveGeneratedImage(image.data,run.imagesDirectory,generatedFiles.length+1); if(saved) generatedFiles.push(saved) }
+          else { const saved=await saveGeneratedImage(image.data,run.imagesDirectory,generatedFiles.length+1); if(saved){ generatedFiles.push(saved); await shareImageWithWorkspace(saved,image.data.savedPath,workspace) } }
         }
       }
       if(msg.method==='turn/completed'){
@@ -148,6 +151,19 @@ export async function saveGeneratedImage(image:{savedPath?:string|null;result?:s
   const target=path.join(directory,`imagem-${index}${path.extname(image.savedPath??'')||'.png'}`)
   if(image.savedPath) await copyFile(image.savedPath,target)
   else await writeFile(target,Buffer.from(image.result!,'base64'),{mode:0o600})
+  return target
+}
+
+// Mesmo nome que a ferramenta informou ao modelo. Só em worktree (.git é arquivo): na pasta real do projeto, a cópia mexeria no que o dono usa.
+// O .gitignore próprio mantém as imagens fora do commit da tarefa.
+export async function shareImageWithWorkspace(saved:string,originalPath:string|null|undefined,workspace:string):Promise<string|undefined>{
+  const gitEntry=await lstat(path.join(workspace,'.git')).catch(()=>undefined)
+  if(!gitEntry?.isFile()) return undefined
+  const directory=path.join(workspace,WORKSPACE_IMAGES_DIRECTORY)
+  await mkdir(directory,{recursive:true})
+  await writeFile(path.join(directory,'.gitignore'),'*\n')
+  const target=path.join(directory,path.basename(originalPath??saved))
+  await copyFile(saved,target)
   return target
 }
 
