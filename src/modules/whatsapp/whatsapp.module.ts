@@ -5,7 +5,9 @@ import { DocumentsModule } from '../documents/index.js'
 import { SystemModule } from '../system/index.js'
 import { TranscriptionModule } from '../transcription/index.js'
 import { WhatsAppRecipientAuthorizerService } from './application/services/whatsapp-recipient-authorizer.service.js'
+import { ReceiveOwnerStudioMessageUseCase } from './application/use-cases/receive-owner-studio-message.use-case.js'
 import { ReceiveWhatsAppMessageUseCase } from './application/use-cases/receive-whatsapp-message.use-case.js'
+import { ResolveOwnerChatUseCase } from './application/use-cases/resolve-owner-chat.use-case.js'
 import { SendWhatsAppDocumentUseCase } from './application/use-cases/send-whatsapp-document.use-case.js'
 import { SendStartupAnnouncementUseCase } from './application/use-cases/send-startup-announcement.use-case.js'
 import { SendWhatsAppMessageUseCase } from './application/use-cases/send-whatsapp-message.use-case.js'
@@ -21,6 +23,8 @@ import { WhatsAppEnvironmentAccessPolicyAdapter } from './infrastructure/whatsap
   imports: [ContactsModule, ConversationsModule, DocumentsModule, SystemModule, TranscriptionModule],
   providers: [
     ReceiveWhatsAppMessageUseCase,
+    ReceiveOwnerStudioMessageUseCase,
+    ResolveOwnerChatUseCase,
     SendWhatsAppMessageUseCase,
     SendWhatsAppDocumentUseCase,
     SendStartupAnnouncementUseCase,
@@ -32,6 +36,6 @@ import { WhatsAppEnvironmentAccessPolicyAdapter } from './infrastructure/whatsap
     { provide: WhatsAppMessengerPort, useExisting: WhatsAppBaileysMessengerAdapter },
     { provide: WhatsAppAccessPolicyPort, useClass: WhatsAppEnvironmentAccessPolicyAdapter },
   ],
-  exports: [SendWhatsAppMessageUseCase, SendWhatsAppDocumentUseCase],
+  exports: [SendWhatsAppMessageUseCase, SendWhatsAppDocumentUseCase, ReceiveOwnerStudioMessageUseCase, ResolveOwnerChatUseCase],
 })
 export class WhatsAppModule {}

@@ -34,6 +34,9 @@ export const TaskExecutionState = Annotation.Root({
   advisorAnswers: Annotation<AdvisorResolutionType[]>({ reducer: (current, next) => [...current, ...next], default: () => [] }),
   advisorRounds: Annotation<number>({ reducer: (_current, next) => next, default: () => 0 }),
   readablePaths: Annotation<string[] | undefined>(),
+  // O que o sistema fez para resolver falta de acesso (arquivos copiados, comandos do Hermes). Vale para as etapas seguintes.
+  accessGrants: Annotation<string[]>({ reducer: (current, next) => [...current, ...next], default: () => [] }),
+  accessRounds: Annotation<number>({ reducer: (_current, next) => next, default: () => 0 }),
   questionRounds: Annotation<number>({ reducer: (_current, next) => next, default: () => 0 }),
   reviewRounds: Annotation<number>({ reducer: (_current, next) => next, default: () => 0 }),
   // Retomada de uma revisão esgotada ganha novas rodadas a partir das que já aconteceram.

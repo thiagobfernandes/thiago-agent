@@ -27,6 +27,7 @@ import { PlanRevisionRepositoryPort } from './domain/ports/plan-revision.reposit
 import { PlanRevisionOrmEntity } from './infrastructure/persistence/plan-revision.orm-entity.js'
 import { PlanRevisionTypeormRepository } from './infrastructure/persistence/plan-revision.typeorm.repository.js'
 import { HumanDecisionService } from './application/services/human-decision.service.js'
+import { UnsentQuestionResendService } from './application/services/unsent-question-resend.service.js'
 import { HumanDecisionRepositoryPort } from './domain/ports/human-decision.repository.port.js'
 import { HumanDecisionOrmEntity } from './infrastructure/persistence/human-decision.orm-entity.js'
 import { HumanDecisionTypeormRepository } from './infrastructure/persistence/human-decision.typeorm.repository.js'
@@ -71,6 +72,7 @@ import { TrelloBoardAdapter } from './infrastructure/trello/trello-board.adapter
     AtlasService,
     ProjectExecutionService,
     HumanDecisionService,
+    UnsentQuestionResendService,
     ProjectTaskTrackerService,
     TrelloEventService,
     TbfernandesTaskOutboxHandler,
@@ -90,6 +92,7 @@ import { TrelloBoardAdapter } from './infrastructure/trello/trello-board.adapter
   exports: [
     AtlasService,
     HumanDecisionService,
+    UnsentQuestionResendService,
     ProjectExecutionService,
     ProjectBoardPort,
     ProjectRepositoryPort,

@@ -34,11 +34,13 @@ function buildUseCase({ requesterPhone = OWNER_PHONE, protectedPhones = [OWNER_P
     sendDocument: vi.fn(async () => undefined),
     resolveChatJid: vi.fn(async (phone: string) => existingJids[phone]),
     resolvePhone: vi.fn(async (): Promise<string | undefined> => requesterPhone),
+    resolveConversationJid: vi.fn(async () => undefined),
   } satisfies WhatsAppMessengerPort
   const whatsAppAccessPolicy = {
     isAllowedSender: () => true,
     isOwner: (phone: string) => isSamePhone(OWNER_PHONE, phone),
     isProtectedRecipient: (phone: string) => protectedPhones.some((protectedPhone) => isSamePhone(protectedPhone, phone)),
+    findOwnerPhone: () => undefined,
   } satisfies WhatsAppAccessPolicyPort
   const warnSpy = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
   const sendWhatsAppMessageUseCase = new SendWhatsAppMessageUseCase(

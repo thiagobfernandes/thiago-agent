@@ -530,7 +530,7 @@ export class ExecuteTaskUseCase implements UseCasePort<ExecuteTaskDTO, TaskExecu
     })
   }
 
-  // A pergunta já foi entregue e a execução já está gravada: falhar aqui só faz o vigia reenviar a pergunta.
+  // A pergunta já foi entregue e a execução já está gravada: falhar aqui só faz o vigia (UnsentQuestionResendService) reenviar a pergunta.
   private async markQuestionSentSafely(taskId: string): Promise<void> {
     try {
       await this.projects?.markQuestionSent(taskId)

@@ -66,6 +66,8 @@ function buildFinalState(attachments?: DeveloperAttachmentType[], messages?: Dev
     pendingHandoffId: undefined,
     advisorAnswers: [],
     advisorRounds: 0,
+    accessGrants: [],
+    accessRounds: 0,
     readablePaths: undefined,
     finalMessage: FINAL_MESSAGE,
     totalCostUsd: 0.5,

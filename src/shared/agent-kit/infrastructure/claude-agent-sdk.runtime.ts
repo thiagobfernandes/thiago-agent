@@ -34,6 +34,7 @@ import { AnthropicEnvironmentSchema } from './anthropic-environment.schema.js'
 import { AgentUsageLimitError } from '../domain/agent-usage-limit.error.js'
 import { ClaudeQuotaExhausted, extractRejectionResetsAt, queryAfterQuotaCheck, reportsQuotaRejection } from './claude-quota.js'
 import { runLocalCodex } from './codex-local.runtime.js'
+import { extractCodexResetsAt, isCodexUsageLimit } from './codex-usage-limit.js'
 import { buildDestructiveCommandHooks } from './destructive-command.hook.js'
 import { buildOperationAccessHooks } from './operation-access.hook.js'
 import { buildExactCommandHooks } from './exact-command.hook.js'
@@ -120,10 +121,10 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
     if (projectScope.policy?.confidential && definition.role === 'finalizer') throw Error('Entrega confidencial exige resumo local')
     const codexModel = (definition.economyModel && this.environment.AGENT_CODEX_ECONOMY_MODEL) || this.environment.AGENT_CODEX_MODEL
     if (definition.role === AgentRoleEnum.ARGOS && definition.provider === AgentProviderEnum.CODEX)
-      return this.runAttempt(definition, input, { model: definition.model ?? codexModel, provider: AgentProviderEnum.CODEX, decision })
-    if (definition.generatesImages) return this.runAttempt(definition, input, { model: codexModel, provider: AgentProviderEnum.CODEX, decision })
+      return this.runCodexAttempt(definition, input, { model: definition.model ?? codexModel, provider: AgentProviderEnum.CODEX, decision })
+    if (definition.generatesImages) return this.runCodexAttempt(definition, input, { model: codexModel, provider: AgentProviderEnum.CODEX, decision })
     if (input.sessionId?.startsWith('codex:'))
-      return verify(await this.runAttempt(definition, input, { model: codexModel, provider: AgentProviderEnum.CODEX, decision }))
+      return verify(await this.runCodexAttempt(definition, input, { model: codexModel, provider: AgentProviderEnum.CODEX, decision }))
     try {
       return verify(await this.runAttempt(definition, input, { model: claudeModel, provider: AgentProviderEnum.ANTHROPIC, decision }))
     } catch (error) {
@@ -135,7 +136,7 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
       // Sem como cair no Codex (sessão do Claude retomada, conta de trabalho sem login do Codex), a tarefa pausa até o limite liberar.
       if (input.sessionId || (account === AgentAccountEnum.WORK && !this.environment.AGENT_WORK_CODEX_HOME)) throw new AgentUsageLimitError(error.resetsAt)
       return verify(
-        await this.runCodexFallback(
+        await this.runCodexAttempt(
           definition,
           input,
           { model: codexModel, provider: AgentProviderEnum.CODEX, decision, fallbackReason: CLAUDE_QUOTA_FALLBACK },
@@ -168,7 +169,8 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
     return providedTools.length ? { ...definition, customTools: [...customTools, ...providedTools] } : definition
   }
 
-  private async runCodexFallback<Output>(
+  // Cota do Codex esgotada pausa a tarefa até o horário que ele informa, em vez de virar erro comum retentado a cada minuto.
+  private async runCodexAttempt<Output>(
     definition: AgentDefinitionType<Output>,
     input: AgentExecutionInputType,
     attemptRouting: AttemptRoutingType,
@@ -177,8 +179,8 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
     try {
       return await this.runAttempt(definition, input, attemptRouting)
     } catch (error) {
-      if (error instanceof Error && /usage limit/i.test(error.message)) throw new AgentUsageLimitError(claudeResetsAt)
-      throw error
+      if (!isCodexUsageLimit(error)) throw error
+      throw new AgentUsageLimitError(extractCodexResetsAt(error.message, new Date()) ?? claudeResetsAt)
     }
   }
 
@@ -254,6 +256,7 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
         model,
         sessionId: input.sessionId?.slice('codex:'.length),
         imagesDirectory: definition.generatesImages ? path.resolve(process.cwd(), GENERATED_IMAGES_PATH, execution.id) : undefined,
+        nativeProject: !definition.confinedTo && this.usesProjectSettings(definition),
         onSession: async (id, model) => {
           CorrelationContext.assign({ sessionId: id })
           await this.agentExecutionTracker.recordSession(execution, id, model)

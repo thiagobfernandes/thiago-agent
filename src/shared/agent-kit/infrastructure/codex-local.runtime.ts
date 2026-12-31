@@ -7,13 +7,15 @@ import { EMPTY_TOKEN_USAGE } from '../domain/agent-execution-metrics.type.js'
 import { buildExternalMcpServers } from './agent-mcp-servers.factory.js'
 import type { AgentMcpServersEnvironmentType } from './agent-mcp-servers-environment.schema.js'
 import { CodexRpcError, openCodexServer } from './codex-app-server.js'
-import { makeCodexTools } from './codex-tools.js'
+import { makeCodexTools, type CodexImageResultType } from './codex-tools.js'
 import { restoreOptionalFields, toStrictJsonSchema } from './codex-output-schema.js'
 
 type LocalRun = {
   prompt:string; instructions:string; workspace:string; skillsRoot:string; home?:string; model?:string; sessionId?:string
   // Pasta onde as imagens geradas são gravadas; ausente = geração de imagem desligada.
   imagesDirectory?:string
+  // Projeto de AGENT_NATIVE_PROJECTS: o Codex roda na pasta dele e carrega AGENTS.md, .agents/skills e .codex/hooks.json, como o dono abrindo o Codex lá.
+  nativeProject?:boolean
   mcpEnvironment:AgentMcpServersEnvironmentType
   onSession:(id:string,model:string)=>Promise<void>; onTool:(name:string)=>Promise<void>
 }
@@ -52,7 +54,7 @@ export async function runLocalCodex<Output>(definition:AgentDefinitionType<Outpu
   const tools=makeCodexTools(definition,workspace,run.skillsRoot)
   // Resolve secret header / stdio environment references before starting the child.
   const configured=mcpConfig(definition,run.mcpEnvironment,env,{})
-  const cwd=await mkdtemp(path.join(tmpdir(),'thiago-codex-'))
+  const cwd=run.nativeProject?workspace:await mkdtemp(path.join(tmpdir(),'thiago-codex-'))
   const server=openCodexServer(env,cwd,{imageGeneration:Boolean(run.imagesDirectory)})
   const generatedFiles:string[]=[]
   let imageFailure:string|undefined
@@ -72,7 +74,7 @@ export async function runLocalCodex<Output>(definition:AgentDefinitionType<Outpu
     const web=definition.allowedTools.includes('WebSearch')
     const common={
       cwd, runtimeWorkspaceRoots:[], sandbox:'read-only', approvalPolicy:'never',modelProvider:'openai',model:run.model,
-      developerInstructions:run.instructions,config:{mcp_servers,web_search:web?'live':'disabled',project_doc_max_bytes:0},
+      developerInstructions:run.instructions,config:{mcp_servers,web_search:web?'live':'disabled',...(run.nativeProject?{}:{project_doc_max_bytes:0})},
     }
     const started=run.sessionId
       ? await server.request('thread/resume',{...common,threadId:run.sessionId})
@@ -95,13 +97,13 @@ export async function runLocalCodex<Output>(definition:AgentDefinitionType<Outpu
         }
         const name=String(params.tool)
         const tool=tools.get(name)
-        let text='Tool not declared for this role',success=false
+        let text='Tool not declared for this role',success=false,image:CodexImageResultType|undefined
         if(tool){
           await run.onTool(name)
-          try { const result=await tool.call(params.arguments); text=typeof result==='string'?result:JSON.stringify(result);success=true }
+          try { const result=await tool.call(params.arguments); image=isImageResult(result)?result:undefined; text=image?'Image '+image.path:typeof result==='string'?result:JSON.stringify(result);success=true }
           catch(error){ text=error instanceof Error?error.message:'Tool failed' }
         }
-        server.send({id:msg.id,result:{success,contentItems:[{type:'inputText',text:text.slice(0,100000)}]}})
+        server.send({id:msg.id,result:{success,contentItems:[...(image?[{type:'inputImage',imageUrl:image.imageUrl}]:[]),{type:'inputText',text:text.slice(0,100000)}]}})
         continue
       }
       if(params.threadId!==thread.id) continue
@@ -136,7 +138,7 @@ export async function runLocalCodex<Output>(definition:AgentDefinitionType<Outpu
         return {output,sessionId,turns:Math.max(1,turns),tokenUsage,...(generatedFiles.length?{generatedFiles}:{})}
       }
     }
-  } finally {server.close();await rm(cwd,{recursive:true,force:true})}
+  } finally {server.close();if(!run.nativeProject) await rm(cwd,{recursive:true,force:true})}
 }
 
 // O app-server entrega a imagem gravada (savedPath) ou o conteúdo em base64 (result). As duas viram arquivo na pasta da execução.
@@ -147,4 +149,8 @@ export async function saveGeneratedImage(image:{savedPath?:string|null;result?:s
   if(image.savedPath) await copyFile(image.savedPath,target)
   else await writeFile(target,Buffer.from(image.result!,'base64'),{mode:0o600})
   return target
+}
+
+function isImageResult(result: unknown): result is CodexImageResultType {
+  return typeof result === 'object' && result !== null && (result as { kind?: unknown }).kind === 'image' && typeof (result as { imageUrl?: unknown }).imageUrl === 'string'
 }

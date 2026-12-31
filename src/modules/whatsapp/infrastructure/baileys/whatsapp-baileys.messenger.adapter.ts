@@ -76,6 +76,12 @@ export class WhatsAppBaileysMessengerAdapter extends WhatsAppMessengerPort imple
     return phoneJid ? WhatsAppBaileysMessageMapper.extractPhone(phoneJid) : undefined
   }
 
+  async resolveConversationJid(phone: string): Promise<string | undefined> {
+    const phoneJid = await this.resolveChatJid(phone)
+    if (!phoneJid) return undefined
+    return (await this.socket?.signalRepository.lidMapping.getLIDForPN(phoneJid)) ?? phoneJid
+  }
+
   async sendText(chatJid: string, text: string): Promise<void> {
     await this.getOpenSocketOrFail().sendMessage(chatJid, { text })
   }

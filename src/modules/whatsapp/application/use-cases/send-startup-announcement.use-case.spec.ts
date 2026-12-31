@@ -10,6 +10,7 @@ function buildUseCase(resolvedChatJid: string | undefined, sendText = vi.fn(asyn
     sendDocument: vi.fn(async () => undefined),
     resolveChatJid: vi.fn(async () => resolvedChatJid),
     resolvePhone: vi.fn(async () => undefined),
+    resolveConversationJid: vi.fn(async () => undefined),
   } satisfies WhatsAppMessengerPort
   return { whatsAppMessenger, sendStartupAnnouncementUseCase: new SendStartupAnnouncementUseCase(whatsAppMessenger) }
 }

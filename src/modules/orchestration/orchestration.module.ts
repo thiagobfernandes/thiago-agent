@@ -19,8 +19,10 @@ import { ExecuteTaskUseCase } from './application/use-cases/execute-task.use-cas
 import { TaskExecutionWorkflow } from './application/workflows/task-execution.workflow.js'
 import { WorkspaceSnapshotPort } from './domain/ports/workspace-snapshot.port.js'
 import { TaskWorkspacePort } from './domain/ports/task-workspace.port.js'
+import { TaskContextPort } from './domain/ports/task-context.port.js'
 import { GitWorktreeTaskWorkspaceAdapter } from './infrastructure/workspace/git-worktree.task-workspace.adapter.js'
 import { WorkspaceSnapshotFsAdapter } from './infrastructure/workspace/workspace-snapshot.fs.adapter.js'
+import { TaskContextFilesystemAdapter } from './infrastructure/workspace/task-context.filesystem.adapter.js'
 import { TaskNotifierPort } from './domain/ports/task-notifier.port.js'
 import { ChannelTaskNotifierAdapter } from './infrastructure/notification/channel-task-notifier.adapter.js'
 import { TaskExecutionProcessor } from './infrastructure/queue/task-execution.processor.js'
@@ -49,6 +51,7 @@ import { TaskExecutionProcessor } from './infrastructure/queue/task-execution.pr
     { provide: TaskNotifierPort, useClass: ChannelTaskNotifierAdapter },
     { provide: WorkspaceSnapshotPort, useClass: WorkspaceSnapshotFsAdapter },
     { provide: TaskWorkspacePort, useClass: GitWorktreeTaskWorkspaceAdapter },
+    { provide: TaskContextPort, useClass: TaskContextFilesystemAdapter },
   ],
   exports: [ExecuteTaskUseCase],
 })

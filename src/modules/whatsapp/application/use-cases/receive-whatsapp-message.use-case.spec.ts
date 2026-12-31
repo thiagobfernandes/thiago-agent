@@ -33,11 +33,13 @@ function buildUseCase(
     sendDocument: vi.fn(async () => undefined),
     resolveChatJid: vi.fn(async () => undefined),
     resolvePhone: vi.fn(async () => undefined),
+    resolveConversationJid: vi.fn(async () => undefined),
   } satisfies WhatsAppMessengerPort
   const whatsAppAccessPolicy = {
     isAllowedSender: () => isAllowedSender,
     isOwner: () => isOwner,
     isProtectedRecipient: () => false,
+    findOwnerPhone: () => undefined,
   } satisfies WhatsAppAccessPolicyPort
   const handleConversationMessageUseCase = { execute: vi.fn(async () => conversationReplyDTO) }
   const restartApplicationUseCase = {

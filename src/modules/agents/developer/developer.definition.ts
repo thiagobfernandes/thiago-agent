@@ -40,6 +40,19 @@ const ReviewResponseSchema = z.object({
   alternative: z.string().optional(),
 })
 
+// Falta de acesso não é decisão do dono: o sistema copia os arquivos para a pasta da tarefa ou pede ao Hermes e roda a etapa de novo.
+const AccessRequestSchema = z.object({
+  reason: z.string().trim().min(3).max(400),
+  paths: z.array(z.string().trim().min(1)).max(20),
+  commands: z.array(z.string().trim().min(1).max(500)).max(10),
+})
+
+// Mesmas regras de parada em todos os perfis do Developer: pergunta ao dono só no que é dele (os três casos da regra do projeto).
+export const OWNER_DECISION_RULE =
+  'Pergunte ao dono (ownerDecision) só o que é dele: efeito externo ou irreversível fora do plano, escolha de produto que plano, código e regras do projeto não respondem, ou credencial. Pergunta objetiva, com o que falta. Não pergunte "quer que eu siga?".'
+export const ACCESS_REQUEST_RULE =
+  "Falta de acesso não é pergunta ao dono: para ler algo fora da sua pasta ou rodar um comando que você não pode, preencha accessRequest (motivo, caminhos absolutos, comandos exatos sem && nem pipe). O sistema copia ou pede ao Hermes e você roda de novo com 'Acesso resolvido pelo sistema'. Arquivo que não existe não bloqueia: siga o plano e registre a lacuna."
+
 const DeveloperReportSchema = z.object({
   // Campo legado (RM-024): o grafo o converte em transferência ao Supervisor. Com handoff junto, vale só o handoff.
   technicalQuestion: z.string().trim().min(1).max(600).optional(),
@@ -47,6 +60,7 @@ const DeveloperReportSchema = z.object({
   handoffAnswer: HandoffAnswerSchema.optional(),
   // Parou antes de entregar o escopo e só o dono pode destravar: a tarefa fica parada e não libera a próxima.
   ownerDecision: z.string().trim().min(1).max(600).optional(),
+  accessRequest: AccessRequestSchema.optional(),
   summary: z.string(),
   changedFiles: z.array(z.string()),
   attachments: z.array(DeveloperAttachmentSchema).optional(),
@@ -55,7 +69,7 @@ const DeveloperReportSchema = z.object({
   reviewResponses: z.array(ReviewResponseSchema).optional(),
 })
 
-const ResearchReportSchema = DeveloperReportSchema.pick({ ownerDecision: true, summary: true, changedFiles: true })
+const ResearchReportSchema = DeveloperReportSchema.pick({ ownerDecision: true, accessRequest: true, summary: true, changedFiles: true })
 const TextDeliveryReportSchema = ResearchReportSchema.extend({ messages: z.array(DeveloperMessageSchema).optional() })
 
 export const DeveloperDefinition = defineAgent({
@@ -96,7 +110,8 @@ export const DeveloperDefinition = defineAgent({
     'receiving-code-review',
   ],
   systemPrompt: [
-    'Se parar antes de entregar o escopo do plano (faltou permissão, ferramenta, dado ou uma escolha que só o dono pode fazer), preencha ownerDecision com uma pergunta objetiva e o que falta; a tarefa fica parada até ele responder. Não pergunte "quer que eu siga?" no resumo: entregar o escopo aprovado é o esperado.',
+    OWNER_DECISION_RULE,
+    ACCESS_REQUEST_RULE,
     "Só se uma dúvida técnica impedir a implementação, peça em handoff com to 'supervisor': motivo, pergunta objetiva e evidências como caminho:linhas de arquivos do plano. Não preencha technicalQuestion. A transferência não dá aprovação, permissão nem escopo novo: não peça isso por ela.",
     "Se houver 'Pergunta do Reviewer', responda em handoffAnswer: outcome decision (com a resposta), insufficient_evidence (diga o que falta) ou needs_intervention (precisa do dono), com evidências.",
     "Se houver 'Resposta do Supervisor à sua dúvida', siga-a dentro do plano. Não repita a mesma pergunta.",
@@ -131,9 +146,11 @@ export const ResearchDefinition = defineAgent({
   knowledge: ['global/security', 'global/grounding', 'global/hermes', 'global/communication', 'engineering/library-docs'],
   outputSchema: ResearchReportSchema,
   maxTurns: 12,
-  systemPrompt:
-    'Pesquise a pergunta aprovada. Comece pela fonte primária mais relevante. No resumo, responda em português, cite as fontes consultadas e indique o que ficou sem verificar. Deixe changedFiles vazio e omita messages e attachments. ' +
-    'Se parar antes de entregar o escopo do plano (faltou permissão, ferramenta, dado ou uma escolha que só o dono pode fazer), preencha ownerDecision com uma pergunta objetiva e o que falta; a tarefa fica parada até ele responder. Não pergunte "quer que eu siga?" no resumo: entregar o escopo aprovado é o esperado.',
+  systemPrompt: [
+    'Pesquise a pergunta aprovada. Comece pela fonte primária mais relevante. No resumo, responda em português, cite as fontes consultadas e indique o que ficou sem verificar. Deixe changedFiles vazio e omita messages e attachments.',
+    OWNER_DECISION_RULE,
+    ACCESS_REQUEST_RULE,
+  ].join('\n'),
 })
 
 export const TextDeliveryDefinition = defineAgent({
@@ -149,8 +166,16 @@ export const TextDeliveryDefinition = defineAgent({
     'Prepare o encaminhamento aprovado. Copie número e texto exatos em messages, preservando emojis e quebras de linha. Só prepare mensagens explicitamente autorizadas no pedido. Se faltar algum detalhe, explique no resumo e omita messages. Deixe changedFiles vazio e omita attachments. O canal faz o envio depois.',
 })
 
-const VisualAssetReportSchema = DeveloperReportSchema.pick({ handoff: true, ownerDecision: true, summary: true, changedFiles: true }).extend({
+const VisualAssetReportSchema = DeveloperReportSchema.pick({
+  handoff: true,
+  ownerDecision: true,
+  accessRequest: true,
+  summary: true,
+  changedFiles: true,
+}).extend({
   caption: z.string().trim().max(300).optional(),
+  // Arte montada na pasta da tarefa (ex.: logo original aplicado pelo Hermes): é ela que vai ao WhatsApp, no lugar da imagem gerada.
+  finalArt: z.array(z.string().trim().min(1)).max(10).optional(),
 })
 
 // Peça visual como perfil do Developer: roda no Codex com a geração de imagem ligada (o Claude não gera imagem).
@@ -166,18 +191,27 @@ export const VisualAssetDefinition = defineAgent({
   knowledge: ['global/security', 'global/grounding', 'global/hermes', 'global/communication'],
   systemPrompt: [
     'Você produz a peça visual aprovada no plano com a ferramenta de geração de imagem.',
-    'Antes de gerar, leia as instruções do projeto: CLAUDE.md, AGENTS.md e a skill de marketing ou de marca dele (procure em .claude/skills e .agents/skills, ex.: *marketing*, *instagram*), e os guias que ela citar (ex.: marketing/README.md). Siga marca, tom, proporção, texto literal e assinatura que eles definem. Confirme no código a funcionalidade que a peça divulga.',
-    'Gere a quantidade de imagens pedida (uma, se o pedido não disser). Confira o resultado: texto legível e igual ao pedido, sem erro de ortografia, proporção certa. Se ficar errado, gere de novo, no máximo duas vezes por peça.',
-    'Não peça logo, nome, ícone ou tela de outras marcas (WhatsApp, Instagram, Google...): o filtro da geração recusa. Diga "mensagens", "conversa" ou "chat". Descreva o símbolo da própria marca em palavras, a partir do que o projeto documenta.',
+    'Antes de gerar, leia as instruções do projeto: CLAUDE.md, AGENTS.md e a skill de marketing ou de marca dele (procure em .claude/skills e .agents/skills, ex.: *marketing*, *instagram*), e os guias que ela citar (ex.: marketing/README.md). Siga marca, tom, proporção, texto literal e assinatura que eles definem. Confirme no código a funcionalidade que a peça divulga. Guia, skill ou logo que não estiver na sua pasta: peça em accessRequest com o caminho absoluto que o plano ou o Argos citar. Se ninguém souber onde está, gere seguindo o plano e o código e diga no resumo o que faltou; guia ausente nunca é motivo para parar.',
+    'Gere a quantidade de imagens pedida (uma, se o pedido não disser). Confira o resultado abrindo a imagem com ViewImage (só dentro da sua pasta; montagem ou prévia pedida ao Hermes vai para a sua pasta, nunca para /tmp): texto legível e igual ao pedido, sem erro de ortografia, proporção certa. Se ficar errado, gere de novo, no máximo duas vezes por peça.',
+    'Não peça logo, nome, ícone ou tela de outras marcas (WhatsApp, Instagram, Google...). Diga "mensagens", "conversa" ou "chat". Descreva o símbolo da própria marca em palavras, a partir do que o projeto documenta.',
+    'O filtro da geração recusa termos de saúde mesmo em texto de propaganda: "clínicas" sozinho já bloqueia. Troque clínica, consultório, saúde, paciente e médico por "pequenas empresas", "negócios" ou "atendimento".',
     'Se a geração for recusada, reescreva o pedido sem o trecho provável (marca de terceiro, pessoa real, texto longo) e tente de novo, no máximo duas vezes. Nunca troque a geração por uma montagem com outras ferramentas. Recusada três vezes: preencha ownerDecision com o motivo que a ferramenta deu.',
-    'Não altere arquivos do projeto: changedFiles fica vazio. As imagens geradas são enviadas ao solicitante automaticamente.',
+    'A entrega é pelo WhatsApp: imagem, legenda (caption) e texto alternativo (summary). Não crie publicacao.md, pasta de entrega nem outro arquivo, mesmo que a skill do projeto peça; changedFiles fica vazio. Se montar a arte com o Hermes (ex.: aplicar o logo original), grave na sua pasta e liste o caminho relativo em finalArt: ela segue no lugar da imagem gerada. Comandos ao Hermes curtos, sem script inline.',
     "Em 'summary', descreva cada imagem gerada e inclua o texto alternativo e a legenda sugerida para a publicação. Em 'caption', uma legenda curta para acompanhar a imagem no WhatsApp.",
     'Produzir a peça não autoriza publicar, agendar, enviar a terceiros nem contratar mídia.',
-    'Se faltar algo indispensável que o projeto não responde (ex.: o preço de uma oferta que precisa aparecer), preencha ownerDecision com a pergunta e não gere.',
+    'Se faltar um dado de produto que precisa aparecer na peça e o projeto não responde (ex.: o preço de uma oferta), preencha ownerDecision com a pergunta e não gere.',
+    ACCESS_REQUEST_RULE,
   ].join('\n'),
 })
 
-const ValidationReportSchema = DeveloperReportSchema.pick({ handoff: true, ownerDecision: true, summary: true, changedFiles: true, verification: true })
+const ValidationReportSchema = DeveloperReportSchema.pick({
+  handoff: true,
+  ownerDecision: true,
+  accessRequest: true,
+  summary: true,
+  changedFiles: true,
+  verification: true,
+})
 
 // QA como perfil do Developer (não um agente novo): valida o que já existe rodando o sistema e entrega um relatório.
 export const ValidationDefinition = defineAgent({
@@ -202,7 +236,8 @@ export const ValidationDefinition = defineAgent({
     'Não altere código-fonte, configuração, dependências nem banco. Se o teste precisar de algo instalado, peça ao Hermes. Se encontrar defeito, registre com os passos para reproduzir e a evidência.',
     'Não envie mensagens reais (WhatsApp, Trello, e-mail) nem acione serviços externos de produção. Se um critério só puder ser conferido pelo canal real, marque como não verificado e diga o que o dono precisa fazer.',
     'Escreva o relatório em docs/validacao/<código-ou-tema>.md com: o que foi validado, como (comandos), resultado por critério de aceite (passou, falhou ou não verificado), evidências (comando e trecho da saída), defeitos e limitações.',
-    'Se parar antes de entregar o escopo do plano (faltou permissão, ferramenta, dado ou uma escolha que só o dono pode fazer), preencha ownerDecision com uma pergunta objetiva e o que falta; a tarefa fica parada até ele responder. Não pergunte "quer que eu siga?" no resumo: entregar o escopo aprovado é o esperado.',
+    OWNER_DECISION_RULE,
+    ACCESS_REQUEST_RULE,
     'Em verification, liste os comandos que rodou com o resultado. Em changedFiles, só o relatório e os arquivos em storage/validation/. No resumo, diga em poucas linhas o que passou, o que falhou e o que ficou sem verificar.',
   ].join('\n'),
 })

@@ -10,6 +10,10 @@ import { formatCommandOutcome, limitToolOutput } from './command-output.formatte
 
 const exec = promisify(execFile)
 const maxBytes = 1024 * 1024
+const maxImageBytes = 8 * 1024 * 1024
+const imageTypes: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' }
+// O view_image do Codex precisa do ambiente de execução, que fica desligado aqui (sem shell): sem esta ferramenta a peça visual não confere a arte.
+export type CodexImageResultType = { kind: 'image'; imageUrl: string; path: string }
 const file = z.object({ path: z.string().min(1) })
 const pattern = z.object({ pattern: z.string().min(1) })
 const secretExcludeArgs = SECRET_PATH_EXCLUDE_GLOBS.flatMap((glob) => ['-g', glob])
@@ -49,6 +53,18 @@ async function readText(root: string, name: string) {
   } finally { await handle.close() }
 }
 
+async function readImage(root: string, name: string): Promise<CodexImageResultType> {
+  assertNotSecretPath(root, name)
+  const mimeType = imageTypes[path.extname(name).toLowerCase()]
+  if (!mimeType) throw new Error('Expected a PNG, JPEG or WebP image')
+  const handle = await open(await scopedPath(root, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const info = await handle.stat()
+    if (!info.isFile() || info.size > maxImageBytes) throw new Error('Expected a regular image file up to 8 MiB')
+    return { kind: 'image', imageUrl: `data:${mimeType};base64,${(await handle.readFile()).toString('base64')}`, path: name }
+  } finally { await handle.close() }
+}
+
 async function writeText(root: string, name: string, content: string, replace?: { before: string; after: string }) {
   assertNotSecretPath(root, name)
   const dest = await scopedPath(root, name, !replace)
@@ -81,6 +97,7 @@ export function makeCodexTools(definition: AgentDefinitionType<unknown>, root: s
   if (definition.commandAllowlist) throw new Error('O operador da máquina só roda comandos no runtime Claude')
   const allowed = new Set(definition.allowedTools.map((rule) => rule.split('(')[0]))
   if (allowed.has('Read')) add('Read', 'Read a UTF-8 workspace file', file, ({path}) => readText(root, path))
+  if (allowed.has('Read')) add('ViewImage', 'Look at a PNG, JPEG or WebP image inside the workspace (you see the image itself). Use it to check generated art.', file, ({path}) => readImage(root, path))
   for (const name of ['Glob', 'Grep']) {
     if (!allowed.has(name)) continue
     add(name, name === 'Glob' ? 'List workspace files matching a glob' : 'Search workspace file contents by regex', pattern, async ({pattern}) => {

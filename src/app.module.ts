@@ -4,6 +4,7 @@ import { ConversationsModule } from './modules/conversations/index.js'
 import { OrchestrationModule } from './modules/orchestration/index.js'
 import { ExecutionHealthModule } from './modules/execution-health/index.js'
 import { ProjectManagementModule } from './modules/project-management/index.js'
+import { StudioModule } from './modules/studio/index.js'
 import { TasksModule } from './modules/tasks/index.js'
 import { WhatsAppModule } from './modules/whatsapp/index.js'
 import { InfrastructureModule } from './shared/infrastructure/modules/infrastructure.module.js'
@@ -24,6 +25,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule()
     OrchestrationModule,
     ProjectManagementModule,
     ExecutionHealthModule,
+    StudioModule,
   ],
 })
 export class AppModule {}

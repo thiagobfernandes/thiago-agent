@@ -8,12 +8,23 @@ import { LogEventEnum } from '../../../../shared/observability/logger/log-event.
 import { TaskWorkspacePort } from '../../domain/ports/task-workspace.port.js'
 import { DeliverTaskWorkspacePropsType, PrepareTaskWorkspacePropsType, TaskDeliveryType, TaskWorkspaceType } from '../../domain/types/task-workspace.type.js'
 import { OrchestrationEnvironmentSchema } from '../orchestration-environment.schema.js'
+import {
+  copyContextFile,
+  findUntouchedContextFiles,
+  readContextManifest,
+  recordContextFiles,
+  type ContextLimitsType,
+  type CopiedContextFileType,
+} from './task-context.files.js'
 
 const runFile = promisify(execFile)
 const GIT_TIMEOUT_MS = 60_000
 const BRANCH_PREFIX = 'nous/'
 const SHARED_DEPENDENCY_DIRECTORY = 'node_modules'
 const COMMIT_AUTHOR_TRAILER = 'Co-Authored-By: NOUS <nous@localhost>'
+const RESET_CHUNK_SIZE = 200
+// Guia, skill ou logo que o dono ainda não commitou: sem eles o worktree não tem o que o plano leu na pasta principal.
+const UNTRACKED_CONTEXT_LIMITS: ContextLimitsType = { maxFileBytes: 5 * 1024 * 1024, maxTotalBytes: 200 * 1024 * 1024, maxFiles: 3000 }
 
 // Cada tarefa de projeto roda num worktree próprio a partir do ramo padrão atualizado, nunca na pasta em uso (no NOUS, a
 // pasta que está rodando). Retomada reaproveita o mesmo worktree, pelo código da tarefa.
@@ -32,11 +43,13 @@ export class GitWorktreeTaskWorkspaceAdapter extends TaskWorkspacePort {
     const base = await this.findBaseRef(repositoryRoot)
     if (!(await exists(worktreePath))) await this.addWorktree(repositoryRoot, worktreePath, branch, base)
     await this.shareDependencies(repositoryRoot, worktreePath)
+    await this.copyUntrackedContextSafely(repositoryRoot, worktreePath)
     return { path: worktreePath, branch, base, repositoryPath: repositoryRoot }
   }
 
   async deliver(taskWorkspace: TaskWorkspaceType, { taskCode, title }: DeliverTaskWorkspacePropsType): Promise<TaskDeliveryType> {
     await git(taskWorkspace.path, ['add', '-A'])
+    await this.unstageUntouchedContext(taskWorkspace.path)
     const selfRepository = await isSameDirectory(taskWorkspace.repositoryPath, process.cwd())
     const hasStagedChanges = await this.hasStagedChanges(taskWorkspace.path)
     if (hasStagedChanges) await git(taskWorkspace.path, ['commit', '-q', '-m', buildCommitMessage(taskCode, title)])
@@ -44,6 +57,36 @@ export class GitWorktreeTaskWorkspaceAdapter extends TaskWorkspacePort {
     if (!hasStagedChanges && !(await this.hasOwnCommits(taskWorkspace))) return { branch: taskWorkspace.branch, committed: false, selfRepository }
     const commitSha = (await git(taskWorkspace.path, ['rev-parse', '--short', 'HEAD'])).trim()
     return { branch: taskWorkspace.branch, committed: true, commitSha, selfRepository }
+  }
+
+  // Melhor esforço: sem a cópia a tarefa ainda roda, só sem o contexto que não está no git.
+  private async copyUntrackedContextSafely(repositoryRoot: string, worktreePath: string): Promise<void> {
+    try {
+      const copiedFiles = await this.copyUntrackedContext(repositoryRoot, worktreePath)
+      if (copiedFiles.length)
+        this.logger.log({ event: LogEventEnum.TASK_WORKSPACE_CONTEXT_COPIED, message: 'untracked context copied to task worktree', files: copiedFiles.length })
+    } catch (error) {
+      this.logger.warn({ event: LogEventEnum.TASK_WORKSPACE_CONTEXT_FAILED, message: 'untracked context copy failed', error })
+    }
+  }
+
+  private async copyUntrackedContext(repositoryRoot: string, worktreePath: string): Promise<CopiedContextFileType[]> {
+    const untrackedFiles = (await git(repositoryRoot, ['ls-files', '--others', '--exclude-standard', '-z'])).split('\0').filter(Boolean)
+    const budget = { files: 0, bytes: 0 }
+    const copiedFiles: CopiedContextFileType[] = []
+    for (const relativePath of untrackedFiles) {
+      const copiedFile = await copyContextFile(path.join(repositoryRoot, relativePath), worktreePath, relativePath, UNTRACKED_CONTEXT_LIMITS, budget)
+      if (copiedFile) copiedFiles.push(copiedFile)
+    }
+    await recordContextFiles(await findGitDirectory(worktreePath), copiedFiles)
+    return copiedFiles
+  }
+
+  private async unstageUntouchedContext(worktreePath: string): Promise<void> {
+    const contextManifest = await readContextManifest(await findGitDirectory(worktreePath))
+    const untouchedFiles = await findUntouchedContextFiles(worktreePath, contextManifest)
+    for (let start = 0; start < untouchedFiles.length; start += RESET_CHUNK_SIZE)
+      await git(worktreePath, ['reset', '-q', '--', ...untouchedFiles.slice(start, start + RESET_CHUNK_SIZE)])
   }
 
   private async findRepositoryRoot(repositoryPath: string): Promise<string | undefined> {
@@ -110,6 +153,10 @@ export function buildBranchName(taskCode: string): string {
 export function buildCommitMessage(taskCode: string, title: string): string {
   const subject = `feat(${taskCode}): ${title.replace(/\s+/g, ' ').trim()}`.slice(0, 100)
   return `${subject}\n\n${COMMIT_AUTHOR_TRAILER}`
+}
+
+export async function findGitDirectory(worktreePath: string): Promise<string> {
+  return (await git(worktreePath, ['rev-parse', '--absolute-git-dir'])).trim()
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
