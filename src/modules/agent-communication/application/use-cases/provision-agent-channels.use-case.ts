@@ -25,7 +25,7 @@ export type ChannelProvisioningStepType = {
 
 export const PROJECT_CHANNEL_PREFIX = 'project-'
 
-// Idempotente: canal existente é reaproveitado (nunca renomeado nem arquivado); dry-run só lê.
+
 @Injectable()
 export class ProvisionAgentChannelsUseCase implements UseCasePort<ProvisionAgentChannelsDTO, ChannelProvisioningStepType[]> {
   private readonly environment = createEnvironment(SlackEnvironmentSchema)

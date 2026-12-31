@@ -1,0 +1,619 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Guia local para entender bloqueios, permissões, leitura de arquivos e seleção de modelos no NOUS, com exemplos do código e simulação de custo.">
+<title>Por que o NOUS trava? | Caderno de engenharia</title>
+<style>
+/* Hallmark 2.0.0 | Ink, 1/3 | draw d4912d | Long Document | reading | paper and teal | signature: the stalled queue in perspective | system fonts for a single offline file */
+/* Critique: pair each finding with its evidence and keep the proposed routing distinct from what ran. */
+:root{
+ --paper:#fdfdfb;--ink:#141b1a;--copy:#303936;--dim:#586461;--line:#d7dfda;--quiet:#f0f4f1;--sea:#006c5e;--tint:#dcf5ec;
+ --night:#092e2c;--mesh:#16433e;--aqua:#80ebc5;--light:#edfdf7;--edge:#388677;--shade:#15534c;--amber:#ffca7a;--soft:#afcfc6;
+ --sans:Inter,"Segoe UI",Arial,sans-serif;--mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;
+ --wrap:1170px;--top:72px;--space:clamp(20px,5vw,80px)
+}
+*{box-sizing:border-box}
+html,body{overflow-x:clip}
+html{scroll-padding-top:calc(var(--top) + 24px);accent-color:var(--sea)}
+body{margin:0;background:var(--paper);color:var(--copy);font:17px/1.69 var(--sans);font-variant-numeric:tabular-nums}
+::selection{background:var(--tint);color:var(--night)}
+a{color:var(--sea);text-underline-offset:4px;text-decoration-thickness:1px;overflow-wrap:anywhere}
+a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:3px solid var(--sea);outline-offset:4px}
+button,summary{cursor:pointer}
+button{font:inherit;color:inherit;background:none;border:0;padding:0}
+button:hover,summary:hover{color:var(--sea)}
+button:disabled{cursor:not-allowed;color:var(--dim);background:var(--quiet)}
+button:active{transform:translateY(1px)}
+.shell{max-width:calc(var(--wrap) + 2 * var(--space));margin:auto;padding:0 var(--space)}
+header{background:var(--paper);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.mast,.brand,.actions,.print{display:flex;align-items:center}
+.mast{height:var(--top);justify-content:space-between;gap:12px}
+.brand{color:var(--ink);text-decoration:none;gap:12px;font-size:23px;font-weight:800;letter-spacing:-.04em}
+.brand svg{width:32px;height:32px;color:var(--sea)}
+.brand span{font-size:14px;font-weight:500;letter-spacing:0;color:var(--dim);margin-left:8px;border-left:1px solid var(--line);padding-left:20px}
+.actions,.print{font-size:14px;gap:8px;font-weight:550}
+.actions{gap:32px}
+time{color:var(--dim);font-weight:400}
+.print svg{width:18px;height:18px}
+#progress{position:absolute;bottom:-1px;height:2px;width:100%;background:var(--sea);transform-origin:left;transform:scaleX(0)}
+.layout{display:grid;grid-template-columns:235px minmax(0,1fr);gap:clamp(40px,6vw,92px);align-items:start;padding-top:clamp(44px,5vw,76px)}
+aside{position:sticky;top:calc(var(--top) + 46px);font-size:14px}
+.toc-heading{font-size:15px;font-weight:650;color:var(--ink);margin:4px 0 16px 12px}
+nav a{display:flex;align-items:baseline;gap:12px;line-height:1.4;text-decoration:none;color:var(--dim);padding:12px 12px;border-left:2px solid var(--line)}
+nav a span{font-size:12px;min-width:17px}
+nav a[aria-current],nav a:hover{color:var(--sea);background:var(--quiet);border-color:var(--sea)}
+nav a[aria-current]{font-weight:650}
+nav a:hover{text-decoration:underline}
+.side-note{font-size:13px;line-height:1.6;color:var(--dim);margin:24px 12px 0;max-width:23ch}
+#menu,.js-only{display:none}
+.js .print{display:flex}
+.skip{position:absolute;left:10px;top:-110px;background:var(--paper);padding:12px;z-index:9}
+.skip:focus{top:10px}
+main{min-width:0;padding-bottom:60px}
+h1,h2,h3,h4{color:var(--ink);line-height:1.15;letter-spacing:-.036em;text-wrap:balance;overflow-wrap:break-word;min-width:0;margin:0}
+h1{font-size:clamp(48px,5.35vw,78px);line-height:1.06;font-weight:740}
+h2{font-size:clamp(34px,3.15vw,47px);margin:0 0 24px}
+h3,.intro-head{font-size:clamp(23px,2vw,29px);margin:44px 0 12px;letter-spacing:-.025em}
+h4{font-size:19px;margin:28px 0 8px;letter-spacing:-.015em}
+p,ul,ol{margin:0 0 20px;max-width:73ch}
+li+li{margin-top:12px}
+ul,ol{padding-left:1.3em}
+li::marker{color:var(--sea);font-weight:650}
+strong{color:var(--ink);font-weight:650}
+.lead{font-size:clamp(19px,1.6vw,23px);line-height:1.52;letter-spacing:-.015em;margin:20px 0 32px;max-width:61ch}
+section+section{margin-top:68px;border-top:1px solid var(--line);padding-top:60px}
+figure{margin:28px 0 32px}
+figcaption,.source,.small{color:var(--dim);font-size:14px;line-height:1.6;margin-top:12px;max-width:82ch}
+.plate{background:var(--night);color:var(--light);position:relative;isolation:isolate;padding:16px 4% 24px}
+.plate:before{content:"";position:absolute;inset:0;z-index:-1;background-image:linear-gradient(var(--mesh) 1px,transparent 1px),linear-gradient(90deg,var(--mesh) 1px,transparent 1px);background-size:26px 26px;opacity:.63}
+.drawing{width:100%;display:block;overflow:visible}
+.diagram-labels{display:grid;grid-template-columns:1fr 1fr 1fr;line-height:1.35;text-align:center;gap:4px}
+.diagram-labels b{display:block;font-size:clamp(15px,1.45vw,20px);font-weight:600;letter-spacing:-.02em}
+.diagram-labels small{display:block;color:var(--soft);font-size:14px;margin-top:4px}
+.diagram-labels div:nth-child(2) b{color:var(--amber)}
+.fine{stroke:var(--edge);stroke-width:1.3;fill:none}
+.bright{stroke:var(--aqua);stroke-width:1.65;fill:var(--shade);stroke-linejoin:round;stroke-linecap:round}
+.paper{fill:var(--aqua);stroke:var(--aqua);stroke-width:1.5;stroke-linejoin:round}
+.marks{stroke:var(--night);stroke-width:3.3;stroke-linecap:round;fill:none}
+.trail{stroke:var(--aqua);stroke-width:2;stroke-dasharray:5 6;fill:none}
+.warning{fill:var(--amber);stroke:var(--amber)}
+.plate .reveal{animation:arrive .65s ease-out}
+@keyframes arrive{from{transform:translateY(-7px);opacity:.45}to{transform:none;opacity:1}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;scroll-behavior:auto!important}}
+.note{margin:28px 0;padding:20px;background:var(--quiet);max-width:72ch}
+.note p:last-child,details p:last-child{margin-bottom:0}
+table{border-collapse:collapse;width:100%;text-align:left;margin:24px 0 20px;font-size:15px;line-height:1.55}
+th,td{vertical-align:top;border-bottom:1px solid var(--line);padding:16px 16px 16px 0}
+th:last-child,td:last-child{padding-right:0}
+th{font-weight:600;color:var(--dim);font-size:14px}
+td:first-child{color:var(--ink);font-weight:580;width:26%}
+td,th{overflow-wrap:anywhere}
+.num{text-align:right}
+td.num{color:var(--sea);font-weight:650}
+caption{text-align:left;color:var(--ink);font-weight:650;font-size:17px}
+code,pre{font-family:var(--mono)}
+code{color:var(--sea);font-size:.88em;overflow-wrap:anywhere}
+pre{padding:20px 24px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--night);color:var(--light);font-size:14px;line-height:1.65;margin:16px 0}
+pre code{font-size:inherit;color:inherit}
+.kw{color:var(--aqua)}.comment{color:var(--soft)}.lit{color:var(--amber)}
+details{border-top:1px solid var(--line);margin:24px 0 0;padding:0 0 12px}
+details+details{margin-top:0}
+summary{color:var(--ink);font-size:16px;font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:20px;list-style:none;padding:16px 0}
+summary::-webkit-details-marker{display:none}
+summary:after{content:"+";font-size:24px;color:var(--sea);font-weight:400;line-height:1}
+details[open] summary:after{content:"−"}
+details[open]{padding-bottom:24px}
+details p{font-size:16px}
+.timeline{list-style:none;padding:0;max-width:none}
+.timeline li{display:grid;grid-template-columns:120px minmax(0,1fr);padding:20px 0;gap:16px;border-top:1px solid var(--line);margin:0}
+.timeline b{color:var(--sea);font-size:15px}
+.timeline code{display:block;font-size:13px;color:var(--dim)}
+.sim{background:var(--quiet);padding:clamp(20px,3vw,36px);margin:24px 0}
+.sim label{display:flex;justify-content:space-between;gap:12px;align-items:baseline;font-weight:550;font-size:15px}
+.sim output{color:var(--sea);font-weight:650;white-space:nowrap}
+.sim input{width:100%;margin:8px 0 16px;cursor:pointer;min-height:24px}
+.sim button{font-size:14px;text-decoration:underline;text-underline-offset:3px;color:var(--sea)}
+.sim .result{margin:12px 0 12px;line-height:1.4;font-size:22px;font-weight:620;color:var(--night);letter-spacing:-.02em}
+.bar{display:flex;background:var(--line);height:14px;margin:8px 0 16px}
+.bar i{background:var(--sea)}.bar .worker{background:var(--edge);background-image:repeating-linear-gradient(120deg,transparent 0 4px,var(--tint) 4px 6px)}
+.bar-label{font-size:14px;display:flex;justify-content:space-between;gap:16px}
+.sim .small{margin:12px 0}
+footer{border-top:1px solid var(--line);padding:32px 0 52px;display:flex;justify-content:space-between;gap:16px;font-size:14px}
+@media(max-width:1000px){
+ .layout{grid-template-columns:195px minmax(0,1fr);gap:32px}
+ nav a{padding:12px 8px;gap:8px}
+ .diagram-labels small{font-size:12px}
+}
+@media(max-width:820px){
+ :root{--top:62px}
+ .brand span,.actions time,.side-note,.toc-heading{display:none}
+ .layout{display:block;padding-top:36px}
+ .actions{gap:20px}
+ .js #menu{display:flex;align-items:center;gap:8px;min-height:42px}
+ aside{position:static;margin-bottom:28px}
+ .js aside{display:none}
+ .js aside.open{display:block;position:fixed;top:var(--top);left:0;right:0;max-height:calc(100dvh - var(--top));overflow:auto;padding:20px var(--space) 28px;z-index:4;background:var(--paper);border-bottom:1px solid var(--line)}
+ nav a{font-size:16px;min-height:44px;padding-left:16px}
+ h1{font-size:clamp(40px,7.4vw,56px)}
+ body{font-size:16px}
+ .diagram-labels b{font-size:16px}
+ section+section{margin-top:48px;padding-top:44px}
+}
+@media(max-width:540px){
+ .brand{font-size:20px;gap:8px}.brand svg{width:26px}
+ .plate{padding:16px 1% 20px}
+ .diagram-labels b{font-size:13px}.diagram-labels small{font-size:11px;text-wrap:balance}
+ .lead{margin:16px 0 24px}
+ .timeline li{grid-template-columns:1fr;gap:8px}.timeline code{display:inline;margin-left:12px}
+ table:not(.counts),table:not(.counts) :is(tbody,tr,td){display:block}
+ table:not(.counts) thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ table:not(.counts) tr{border-top:1px solid var(--line);padding:16px 0}
+ table:not(.counts) td{padding:4px 0;border:0;width:100%}
+ table:not(.counts) td:first-child{font-size:17px}
+ td[data-label]:before{content:attr(data-label);display:block;font-size:13px;color:var(--sea);font-weight:600;margin:4px 0}
+ .counts{font-size:13px}.counts td,.counts th{padding:12px 8px 12px 0}
+ .counts td:first-child{width:35%}
+ pre{padding:16px;font-size:13px}
+}
+@media print{
+ @page{margin:17mm 16mm}
+ :root{--paper:#fdfdfb;--space:0px}
+ html,body{overflow:visible;font-size:10.5pt}
+ header{position:static}.mast{height:45px}
+ .layout{display:block;padding-top:24px}
+ aside,.js-only,.print,.js .print,#menu,.js #menu,#progress,footer,.sim input,.sim button{display:none}
+ h1{font-size:33pt}h2{font-size:23pt}h3{font-size:16pt}
+ h2,h3,h4,summary{break-after:avoid}
+ .plate,pre,.sim{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+ tr,pre,figure,.note,.sim{break-inside:avoid}
+ section+section{margin-top:24px;padding-top:24px}
+ details>summary:after{display:none}
+ a{color:var(--ink)}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#inicio">Ir para o texto</a>
+<header>
+ <div class="shell mast">
+  <a href="#inicio" class="brand" aria-label="NOUS, início do guia">
+   <svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M3 27V5h5l16 22h5V5M11 27V16m10 0V5" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/></svg>
+   NOUS <span>Caderno de engenharia</span>
+  </a>
+  <div class="actions"><time datetime="2026-12-31">31 de dezembro de 2026</time>
+  <button id="menu" aria-expanded="false" aria-controls="indice">Índice <svg width="15" height="14" viewBox="0 0 15 14" aria-hidden="true"><path d="M0 2h15M0 7h15M0 12h15" stroke="currentColor" stroke-width="1.5"/></svg></button>
+  <button class="print js-only" id="print"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M6 8V3h12v5M6 17H3V8h18v9h-3M6 14h12v7H6zM16 11h2"/></svg>Imprimir</button></div>
+ </div><div id="progress"></div>
+</header>
+<div class="shell layout">
+<aside id="indice">
+ <div class="toc-heading">Neste guia</div>
+ <nav aria-label="Capítulos">
+  <a href="#inicio" aria-current="location"><span>01</span>Diagnóstico</a>
+  <a href="#origem"><span>02</span>Como surgiu</a>
+  <a href="#fluxo"><span>03</span>Fluxo e bloqueios</a>
+  <a href="#local"><span>04</span>Permissões locais</a>
+  <a href="#modelos"><span>05</span>Escolha do modelo</a>
+  <a href="#spotify"><span>06</span>O caso Spotify</a>
+  <a href="#implementacao"><span>07</span>Implementação</a>
+  <a href="#ganhos"><span>08</span>Simular ganhos</a>
+  <a href="#validacao"><span>09</span>Testes e métricas</a>
+  <a href="#fontes"><span>10</span>Fontes e conceitos</a>
+ </nav>
+ <p class="side-note">Análise local do código e dos registros de execução de 31/12/2026.</p>
+</aside>
+<main id="conteudo">
+<section id="inicio">
+<h1>Por que o NOUS trava?</h1>
+<p class="lead">Como destravar tarefas e reservar modelos caros para decisões difíceis.</p>
+<figure>
+ <div class="plate">
+ <svg class="drawing" viewBox="0 0 780 190" role="img" aria-labelledby="diag-title diag-desc">
+ <title id="diag-title">Uma tarefa bloqueada mantém cinco tarefas na fila</title>
+ <desc id="diag-desc">A NXO-045 aguarda uma decisão do dono. Outras cinco tarefas do projeto ainda não têm execução.</desc>
+ <defs>
+ <g id="sheet"><path class="bright" d="M-74 4 12-40 74-6-12 38Z"/><path class="bright" d="M-74 4v6l62 34L74 0v-6L-12 38Z"/><path class="fine" d="M-12 38v6"/></g>
+ <g id="queued"><path class="bright" d="M0 0 46-24 46 57 0 81Z"/><path class="fine" d="M0 0-5-3 41-27 46-24M-5-3v81l5 3"/><path class="bright" d="m9 14 27-14M9 22l21-11M9 30l14-7"/></g>
+ <g id="cross"><path d="M-5 0H5M0-5V5" stroke="var(--edge)" stroke-width="1.4"/></g>
+ </defs>
+ <use href="#cross" x="12" y="12"/><use href="#cross" x="768" y="12"/><use href="#cross" x="12" y="177"/><use href="#cross" x="768" y="177"/>
+ <path class="trail" d="M205 94H333M448 94H574"/>
+ <path d="m321 88 12 6-12 6m241-12 12 6-12 6" stroke="var(--aqua)" stroke-width="2" fill="none"/>
+ <g transform="translate(130 72)">
+ <path class="fine" stroke-dasharray="3 4" d="M-92 54 12 1 92 44-12 98Z"/>
+ <use href="#sheet" y="39"/><use href="#sheet" y="26"/><use href="#sheet" y="13"/>
+ <g class="reveal"><use href="#sheet"/><path class="paper" d="M-74 4 12-40 74-6-12 38Z"/>
+ <path class="marks" d="m-46 4 43-22M-34 10l53-27M-22 16l34-17"/><path d="m10 6 16-8 10 5-16 8Z" fill="var(--shade)"/></g>
+ </g>
+ <g transform="translate(390 94)">
+ <circle r="57" class="fine" stroke-dasharray="3 5"/><circle r="47" fill="var(--night)" stroke="var(--amber)" stroke-width="1.6"/>
+ <circle r="37" class="warning"/><path d="M-8-14V14M8-14V14" stroke="var(--night)" stroke-width="8" stroke-linecap="round"/>
+ </g>
+ <g transform="translate(588 42)">
+ <path class="fine" d="m-17 86 70-36 98 51-69 35Z" stroke-dasharray="3 4"/>
+ <use href="#queued"/><use href="#queued" x="20" y="10"/><use href="#queued" x="40" y="20"/><use href="#queued" x="60" y="30"/>
+ <g transform="translate(80 40)"><use href="#queued"/><path class="paper" d="M0 0 46-24 46 57 0 81Z"/><path class="marks" d="m9 14 27-14M9 22l21-11M9 30l14-7"/></g>
+ </g>
+ </svg>
+ <div class="diagram-labels"><div><b>NXO-045</b><small>Tarefa iniciada</small></div><div><b>Em pausa</b><small>Aguarda decisão</small></div><div><b>5 tarefas</b><small>Sem execução</small></div></div>
+ </div>
+ <figcaption>Fila observada em 31/12. A regra permite uma execução por projeto. Algumas das cinco tarefas também podem ter dependências próprias.</figcaption>
+</figure>
+<h2 class="intro-head">O que os registros permitem concluir</h2>
+<p><strong>O principal indício aponta para acesso a arquivos.</strong> O levantamento registrado no commit <code>76438e5</code> classificou 21 de 26 perguntas ao dono desde 20/12 como dúvidas de acesso. Isso equivale a 81% das perguntas daquela amostra. A amostra não inclui todos os tipos de falha.</p>
+<p>O prompt pode levar um agente a pedir ajuda cedo demais. Mas, se o plano menciona um arquivo que só existe na pasta principal e o agente recebeu outra cópia do projeto, reescrever a instrução não faz o arquivo aparecer. O sistema precisa localizar o material e disponibilizá-lo na pasta certa.</p>
+<p>Há também um problema de custo. O NOUS já escolhe modelos diferentes por função, mas o leitor econômico teve <strong>zero execuções</strong> no histórico consultado. A primeira oportunidade é testar a recuperação de contexto sem criar mais um motivo de bloqueio.</p>
+<p><a href="#local">Ver a proposta de permissões locais</a> ou <a href="#implementacao">ir direto à implementação do leitor</a>.</p>
+</section>
+<section id="origem">
+<h2>Como o problema surgiu</h2>
+<p>Quatro mudanças ajudam a explicar o cenário atual. Cada uma resolveu um problema específico. A dificuldade aparece quando uma etapa presume que a próxima tem os mesmos arquivos, as mesmas ferramentas e a mesma visão do projeto.</p>
+<ol class="timeline">
+<li><b>22 dez. <code>82b83d5</code></b><div><strong>Uma fila por projeto.</strong> A equipe evita trabalhar em cima de uma alteração incompleta. O custo dessa proteção aparece quando uma pergunta simples mantém a tarefa aberta durante horas.</div></li>
+<li><b>26 dez. <code>097dea0</code></b><div><strong>Uma pasta Git por tarefa.</strong> O Developer passa a trabalhar em um <em>worktree</em>, uma pasta separada vinculada ao mesmo repositório. Um documento ainda fora do Git pode existir para o Atlas e faltar ao Developer.</div></li>
+<li><b>30 dez. <code>8d40669</code></b><div><strong>Chegam o medidor e o leitor econômico.</strong> O projeto ganha a capacidade de medir leituras grandes e delegar a investigação. A configuração inicial deixa o medidor ligado e o leitor desligado para observar o comportamento antes de interferir.</div></li>
+<li><b>31 dez. <code>76438e5</code></b><div><strong>Acesso ganha tratamento próprio.</strong> O fluxo passa a copiar arquivos locais elegíveis, receber pedidos estruturados de acesso e chamar o Hermes quando precisa de um comando. Ainda falta medir quantas interrupções essa mudança evitou.</div></li>
+</ol>
+<h3>Um exemplo com arquivos deste projeto</h3>
+<p>Imagine que o Atlas leia <code>docs/Nexus-Ops-SDD-James.md</code> e planeje uma alteração com base nele. Na inspeção, esse documento aparecia como não rastreado pelo Git. Uma pasta criada só a partir de um commit não conteria o arquivo. Este é um exemplo reproduzível do mecanismo, sem atribuir a ele a causa da NXO-045.</p>
+<p>Agora o adaptador consulta <code>git ls-files --others --exclude-standard</code> para localizar arquivos não rastreados e não ignorados. Ele aplica filtros e limites, registra uma impressão digital de cada cópia e exclui da entrega as cópias que continuam intactas. Se a tarefa editar uma cópia, é preciso conferir o que entrará no commit.</p>
+<p class="source">Veja <a href="src/modules/orchestration/infrastructure/workspace/git-worktree.task-workspace.adapter.ts">a preparação do worktree</a> e <a href="src/modules/orchestration/infrastructure/workspace/task-context.files.ts">o manifesto de arquivos</a>.</p>
+</section>
+<section id="fluxo">
+<h2>Onde a execução pode parar</h2>
+<p>Quando você pede uma mudança pelo WhatsApp, o James interpreta a conversa. O Atlas prepara o plano e registra a aprovação. O serviço de projetos escolhe a próxima tarefa elegível. Só depois da confirmação do cartão o processamento em segundo plano pode começar.</p>
+<p>O PostgreSQL guarda o estado. A <em>outbox</em> registra uma entrega pendente na mesma transação da mudança de estado. O BullMQ usa o Redis para distribuir o trabalho. O LangGraph coordena Supervisor, Developer, Reviewer, documentação e resposta final. Uma falha no envio ao Trello e uma dúvida do Developer pedem tratamentos diferentes.</p>
+<h3>Quando a pergunta vira uma parada</h3>
+<p>O <a href="src/modules/agents/supervisor/supervisor.definition.ts">prompt do Supervisor</a> orienta a procurar evidências antes de perguntar. O <a href="src/modules/agents/developer/developer.definition.ts">Developer</a> pode informar <code>ownerDecision</code> para uma escolha do responsável ou <code>accessRequest</code> para solicitar um recurso. O código tenta resolver o acesso e o Argos pode responder dúvidas técnicas. Se restarem perguntas, o fluxo registra a interrupção.</p>
+<pre><code><span class="comment">// execute-task.use-case.ts · trecho real de ExecuteTaskUseCase</span>
+<span class="kw">const</span> count = update.executionPlan.blockingQuestions.length
+<span class="comment">// ... dentro de projects.record(...)</span>
+stage: count ? Stage.BLOCKED : update.questionRounds ? Stage.ANSWER : Stage.PLANNED,</code></pre>
+<p>O texto da pergunta influencia a decisão do modelo. A presença de um item na lista é o que muda o estado da execução. Melhorar apenas o prompt deixa a regra da fila intacta.</p>
+<p class="source"><a href="src/modules/orchestration/application/use-cases/execute-task.use-case.ts">ExecuteTaskUseCase</a> e <a href="src/modules/orchestration/application/workflows/task-execution.workflow.ts">TaskExecutionWorkflow</a>, nos métodos <code>withAdvisor</code> e <code>withAccess</code>.</p>
+<h3>Por que cinco tarefas podem esperar por uma</h3>
+<pre><code><span class="comment">// project-queue.builder.ts · trecho real</span>
+<span class="kw">const</span> holder = tasks.filter(isHoldingQueue).sort(compareQueueOrder)[0]
+<span class="kw">if</span> (holder) <span class="kw">return</span> { holder }
+
+<span class="comment">// ...</span>
+<span class="kw">function</span> isHoldingQueue(task: ProjectTaskEntity): boolean {
+  <span class="kw">return</span> !task.isClosed &amp;&amp; task.executionTaskIds.length &gt; 0
+}</code></pre>
+<p>Uma tarefa bloqueada continua aberta e tem uma execução associada. O <a href="src/modules/project-management/application/services/project-queue.builder.ts">seletor da fila</a> retorna antes de procurar a próxima. Na consulta, a <strong>NXO-045</strong> aguardava sua resposta e havia cinco itens em <code>todo</code> sem execução no mesmo projeto. A <strong>CTX-015</strong> também aguardava resposta, sem outros itens nessa condição no projeto dela. As duas perguntas constavam como enviadas.</p>
+<p><strong>Proposta.</strong> Primeiro, mostrar no Studio quem segura a fila, desde quando e qual ação libera a tarefa. Depois, permitir que análises independentes e somente de leitura avancem em outra pasta. Exigir aprovação válida, dependências concluídas e uma versão explícita do código. Manter uma única escrita por projeto até testar conflitos, cancelamento e retomada concorrente.</p>
+<details>
+<summary>O que acontece quando eu respondo?</summary>
+<p>O <a href="src/modules/project-management/application/services/human-decision.service.ts">HumanDecisionService</a> relaciona a resposta à pergunta pendente. O <a href="src/modules/project-management/application/services/project-execution.service.ts">ProjectExecutionService</a> vincula uma nova execução à mesma tarefa. A confirmação do cartão confere se aquela execução ainda é a vigente. Responder pode retomar o trabalho, mas a fila só fica livre ao concluir ou cancelar a tarefa.</p>
+<p>O <a href="src/modules/project-management/application/services/unsent-question-resend.service.ts">serviço de reenvio</a> cuida de perguntas sem confirmação de envio. Uma pergunta já marcada como enviada e sem resposta é outro caso.</p>
+</details>
+<h3>O ruído do Trello</h3>
+<p>Três eventos <code>card.sync</code> estavam pendentes com até 99 tentativas. Os cartões estavam arquivados e as três tarefas já estavam concluídas. É um problema de sincronização separado das duas decisões abertas.</p>
+<p>O <a href="src/modules/project-management/application/services/trello-card.outbox-handler.ts">processador de cartões</a> detecta o arquivamento e lança uma exceção. Repetir a operação ajuda quando a rede volta, mas um cartão arquivado continua arquivado.</p>
+<p><strong>Proposta.</strong> Diferenciar falha transitória de divergência permanente. Para uma tarefa encerrada, conferir o vínculo e a versão pendente, registrar a divergência e interromper as tentativas automáticas até uma reconciliação. Para trabalho ativo, preservar a exigência de cartão válido. Nunca criar um cartão duplicado para contornar o erro.</p>
+<details>
+<summary>Como identificar que tipo de problema ocorreu?</summary>
+<table>
+<thead><tr><th>Sinal</th><th>Primeira verificação</th><th>Resposta indicada</th></tr></thead>
+<tbody>
+<tr><td>Pergunta repetida</td><td data-label="Primeira verificação">Conferir a decisão humana, os trechos lidos e a resposta anterior.</td><td data-label="Resposta indicada">Reutilizar a decisão no mesmo escopo ou corrigir o pedido de contexto.</td></tr>
+<tr><td>Arquivo ausente</td><td data-label="Primeira verificação">Comparar o caminho no plano, no repositório e no worktree.</td><td data-label="Resposta indicada">Importar a cópia autorizada e verificar a versão.</td></tr>
+<tr><td>Execução sem processamento</td><td data-label="Primeira verificação">Conferir cartão, outbox, estado do job e último sinal do agente.</td><td data-label="Resposta indicada">Usar a recuperação do vigia quando o job tiver sumido. Evitar repetir uma escrita incerta.</td></tr>
+<tr><td>Erro de agente</td><td data-label="Primeira verificação">Verificar o tipo e a ação em <code>task_failures</code>.</td><td data-label="Resposta indicada">Separar falha temporária, limite de uso e erro de saída estruturada.</td></tr>
+</tbody></table>
+<p>Na janela de 24 horas houve três registros de erro de agente com nova tentativa e dois que aguardaram o dono. São eventos, possivelmente da mesma tarefa. Eles não provam a origem das duas interrupções atuais.</p>
+</details>
+</section>
+<section id="local">
+<h2>Mais autonomia na sua máquina</h2>
+<p>Eu começaria liberando por projeto o que é local, previsível e reversível. Você aprova o objetivo uma vez. Dentro desse escopo, a equipe pode buscar informações, editar a cópia da tarefa e executar verificações previamente autorizadas. Uma mudança de escopo volta para você.</p>
+<h3>O que já está liberado</h3>
+<p>O ambiente inspecionado já define <code>AGENT_FULL_ACCESS=true</code>. Nos projetos aprovados, <code>applyPolicy</code> amplia as ferramentas do Developer e de Documentation. O runtime do Claude também trata as permissões do SDK. O Atlas, o leitor econômico, o Argos e os especialistas confinados têm restrições próprias.</p>
+<p>Há outra opção de execução irrestrita para James e Hermes em rodadas específicas. Ela tem proteções diferentes e mantém apenas a medição de tokens nos hooks de otimização. Não é uma boa configuração para testar a delegação de leitura. Executar o servidor no seu computador também não torna o processamento do modelo inteiramente local.</p>
+<p class="source"><a href="src/shared/agent-kit/application/services/policy-engine.ts">Política de ferramentas</a>, <a href="src/shared/agent-kit/infrastructure/claude-agent-sdk.runtime.ts">permissões do runtime</a> e <a href="src/shared/agent-kit/domain/agent-role.enum.ts">papéis com acesso irrestrito</a>.</p>
+<h3>Política proposta para projetos pessoais</h3>
+<table>
+<thead><tr><th>Ação</th><th>Decisão local proposta</th><th>Limite</th></tr></thead>
+<tbody>
+<tr><td>Pesquisar código</td><td data-label="Decisão proposta">Liberar leitura, busca de texto e mapa de símbolos.</td><td data-label="Limite">Raízes cadastradas, sem segredos e sem cruzar contas.</td></tr>
+<tr><td>Usar outra pasta</td><td data-label="Decisão proposta">Copiar apenas o arquivo necessário de uma raiz já autorizada.</td><td data-label="Limite">Resolver o caminho real, rejeitar escapes e evitar sobrescrever arquivos.</td></tr>
+<tr><td>Editar e verificar</td><td data-label="Decisão proposta">Permitir mudanças na pasta da tarefa e comandos de teste e build já revisados.</td><td data-label="Limite">Usar ambiente de teste isolado, sem credenciais de produção. Scripts do projeto também executam código.</td></tr>
+<tr><td>Escolha reversível</td><td data-label="Decisão proposta">Seguir o padrão mais próximo no código e registrar a hipótese.</td><td data-label="Limite">Respeitar os critérios de aceite e mostrar o teste que valida a escolha.</td></tr>
+<tr><td>Publicar ou excluir</td><td data-label="Decisão proposta">Conferir se o plano autoriza exatamente a ação e o destino. Perguntar se faltar autorização.</td><td data-label="Limite">Inclui push, deploy, migração destrutiva, envio externo e alterações globais na máquina.</td></tr>
+<tr><td>Credencial ausente</td><td data-label="Decisão proposta">Pedir que o dono configure o acesso pelo mecanismo apropriado.</td><td data-label="Limite">Nunca pedir o valor no chat nem copiar a chave para o contexto.</td></tr>
+</tbody>
+</table>
+<p><strong>Como implementar.</strong> Resolver o perfil a partir do cadastro do projeto e da identidade do solicitante. Aplicar a decisão no servidor antes de expor ferramentas. Registrar ação, escopo, resultado e motivo sem salvar o conteúdo lido. Manter o perfil profissional separado. Para reverter, remover a concessão daquele projeto e invalidar o contexto associado.</p>
+<details open>
+<summary>Exemplo de acesso que a equipe já pode tentar resolver</summary>
+<p>O Developer pode emitir o objeto abaixo. O caminho é ilustrativo e deve apontar para uma raiz autorizada.</p>
+<pre><code>{
+  <span class="lit">"accessRequest"</span>: {
+    <span class="lit">"reason"</span>: "Conferir o requisito citado no plano",
+    <span class="lit">"paths"</span>: ["/projetos/nous/docs/Nexus-Ops-SDD-James.md"],
+    <span class="lit">"commands"</span>: []
+  }
+}</code></pre>
+<p>O <a href="src/modules/orchestration/application/workflows/task-access.ts">TaskAccessResolver</a> tenta importar o arquivo. Pedidos de comando seguem pela ferramenta do Hermes. O <a href="src/modules/orchestration/infrastructure/workspace/task-context.filesystem.adapter.ts">adaptador de contexto</a> exige um worktree e limita cada importação a 500 arquivos, 10 MiB por arquivo e 50 MiB no total. Uma origem externa liberada vai para <code>.nous-contexto/</code>.</p>
+<p>O fluxo permite até duas rodadas de resolução. Se o pedido falhar de imediato, pode parar antes disso. Um arquivo inexistente, uma raiz proibida e um comando sem ferramenta disponível precisam de diagnósticos diferentes.</p>
+</details>
+<h3>O Trello precisa estar no caminho?</h3>
+<p>Para uso pessoal, eu tornaria a sincronização opcional em uma etapa posterior. O registro local aprovado passaria a autorizar a execução e o cartão poderia ser atualizado de forma assíncrona. Isso exige mais que desligar o Trello.</p>
+<p>Hoje a criação usa <code>after-card</code>, o sincronizador libera a fila e <code>confirmCard</code>, <code>applyPolicy</code> e o grafo conferem o cartão. A mudança precisa substituir essas verificações por uma autorização local persistida, vinculada a projeto, revisão aprovada, operação e execução vigente. Uma aprovação revogada deve bloquear a próxima etapa mesmo se o computador estiver offline. Não se deve inventar um identificador de cartão.</p>
+</section>
+<section id="modelos">
+<h2>Quem deve ler e quem deve decidir?</h2>
+<p>O NOUS usa <a href="src/shared/agent-kit/application/services/model-policy.ts"><code>chooseModel</code></a> para escolher o modelo que assume uma etapa inteira. Outra decisão surge <em>durante</em> a etapa. Vale a pena usar esse mesmo modelo para ler todos os arquivos que ele precisa investigar?</p>
+<table class="counts">
+<caption>Modelos registrados nas 24 horas anteriores à consulta</caption>
+<thead><tr><th>Função</th><th>Modelo e execuções</th><th class="num">Total</th></tr></thead>
+<tbody>
+<tr><td>Hermes</td><td>Opus 51</td><td class="num">51</td></tr>
+<tr><td>James</td><td>Haiku 42</td><td class="num">42</td></tr>
+<tr><td>Supervisor</td><td>Opus 13, Sonnet 7</td><td class="num">20</td></tr>
+<tr><td>Developer</td><td>GPT-6.3 Astra 11, Opus 9, Codex sem modelo identificado 3</td><td class="num">23</td></tr>
+<tr><td>Argos</td><td>Opus 11</td><td class="num">11</td></tr>
+<tr><td>Atlas</td><td>Opus 4</td><td class="num">4</td></tr>
+<tr><td>Reviewer</td><td>Opus 4</td><td class="num">4</td></tr>
+<tr><td>Documentation</td><td>Opus 3</td><td class="num">3</td></tr>
+<tr><td>Finalizer</td><td>Sonnet 3</td><td class="num">3</td></tr>
+<tr><td>Leitor econômico</td><td>Sem chamadas registradas</td><td class="num">0</td></tr>
+</tbody></table>
+<p class="small">161 execuções de agentes, incluindo tentativas. Uma tarefa pode gerar várias execuções. Os totais não medem tokens ou gasto financeiro. A consulta histórica separada também encontrou zero registros com papel <code>bulk_reader</code>.</p>
+<p>O Hermes é um bom candidato para investigação pelo volume. Antes de mudar seu modelo, separe comandos exatos já validados de operações que exigem interpretação. No primeiro grupo, um executor determinístico poderia rodar o comando autorizado e devolver o resultado com limite de saída. No segundo, avalie um modelo econômico com a mesma política de ferramentas.</p>
+<h3>Como o código escolhe hoje</h3>
+<pre><code><span class="comment">// model-policy.ts · trecho real de chooseModel</span>
+<span class="kw">if</span> (request.override) <span class="kw">return</span> decide(request.override, Reason.DEFINITION_MODEL)
+<span class="kw">if</span> (request.role === Role.BULK_READER)
+  <span class="kw">return</span> decide(request.settings.AGENT_ECONOMY_MODEL, Reason.ECONOMY_DEFINITION)</code></pre>
+<p>Uma definição explícita tem prioridade. Sem ela, o leitor usa o modelo econômico até em uma tarefa complexa. A política padrão permite Sonnet no planejamento e na revisão de menor complexidade, com exceções para risco elevado e revisão sem escopo. Implementação e documentação ficam no principal por padrão. O experimento de reduzir o modelo do Developer é separado.</p>
+<p>Há ainda a escolha do provedor. O runtime pode recorrer ao Codex em situações específicas, como limite do Claude. A configuração do modelo econômico do Codex é independente. Verifique o modelo efetivamente registrado para saber se uma investigação realmente custou menos.</p>
+<div class="note"><p><strong>Regra prática.</strong> Para encontrar o nome de uma função, use busca local. Para reunir evidências espalhadas em oito arquivos, use o leitor. Para decidir se mudar a fila introduz uma corrida entre duas execuções, entregue as evidências ao modelo principal e peça que confira a implementação.</p></div>
+</section>
+<section id="spotify">
+<h2>O que o Spotify fez com o Shunt</h2>
+<p>O problema começa quando o modelo precisa de uma resposta curta escondida em arquivos grandes. Se ele lê cada arquivo inteiro, leva milhares de tokens para a conversa. Esses tokens disputam espaço com o objetivo, as conclusões anteriores e as próximas ferramentas.</p>
+<p>No <a href="https://portal.spotify.com/blog/portal-by-spotify-cut-my-claude-code-token-usage-by-90">experimento publicado por Dimitri Mazmanov no Spotify Portal</a>, regras escritas em <code>CLAUDE.md</code> nem sempre eram seguidas. A solução passou a intervir antes da leitura. O plugin Shunt verificava o pedido e indicava um leitor auxiliar quando o volume justificava a delegação.</p>
+<table>
+<thead><tr><th>Operação</th><th>Shunt no artigo</th><th>NOUS no código analisado</th></tr></thead>
+<tbody>
+<tr><td>Leitura ampla</td><td data-label="Shunt no artigo">Intercepta a leitura integral acima de 350 linhas e orienta o uso do leitor.</td><td data-label="NOUS no código analisado">O hook do Claude mede por padrão. Em <code>on</code>, pode recusar a leitura, mostrar símbolos e sugerir o leitor.</td></tr>
+<tr><td>Trecho conhecido</td><td data-label="Shunt no artigo">Aceita leitura direcionada.</td><td data-label="NOUS no código analisado">O hook deixa passar consultas com <code>offset</code> ou <code>limit</code>. O adaptador local do Codex ainda recebe só o caminho em <code>Read</code>.</td></tr>
+<tr><td>Terminal</td><td data-label="Shunt no artigo">Examina comandos que exibem arquivos antes da execução.</td><td data-label="NOUS no código analisado">O controle de volume do Bash atua sobre a saída. Em <code>observe</code>, apenas mede o que reduziria.</td></tr>
+<tr><td>Investigação</td><td data-label="Shunt no artigo">Um agente separado usa Gemini 2.5 Flash no exemplo.</td><td data-label="NOUS no código analisado">O <code>bulk_reader</code> usa Haiku por padrão, na pasta e conta de quem perguntou. A oferta da ferramenta está desligada.</td></tr>
+<tr><td>Escrita previsível</td><td data-label="Shunt no artigo">Um segundo modo gera arquivos repetitivos seguindo referências.</td><td data-label="NOUS no código analisado">Não há um equivalente geral a esse gerador no leitor. O piloto proposto mantém a escrita com o Developer.</td></tr>
+</tbody></table>
+<p><strong>O ganho publicado foi de cerca de 90% em média nos tokens de leitura em lote que chegariam ao Claude.</strong> O autor testou cenários em um monorepositório Java. Ele também relata demora adicional de 10 a 30 segundos por delegação e um erro de concorrência que o auxiliar não identificou. Esses resultados não permitem prever a economia financeira do NOUS.</p>
+<p class="source"><a href="https://engineering.atspotify.com/2026/9/portal-by-spotify-cut-my-claude-code-token-usage-by-90">Artigo no Spotify Engineering</a>, de 3/9/2026. Consulte também <a href="docs/nous/tokens/README.md">o inventário local de otimizações</a>.</p>
+</section>
+<section id="implementacao">
+<h2>Como implementar no NOUS</h2>
+<p>O piloto mais simples aproveita o que já existe. A automação completa vem depois, quando houver evidência de que o leitor entrega boas referências e de que o tempo economizado justifica outra chamada de modelo.</p>
+<h3>1. Disponibilizar o leitor sem barrar a leitura</h3>
+<p>O <a href="src/modules/agents/bulk-reader/bulk-reader.tool-provider.ts">provedor da ferramenta</a> já toma esta decisão ao montar as ferramentas de cada agente.</p>
+<pre><code><span class="comment">// BulkReaderToolProvider.buildTools · código atual</span>
+<span class="kw">if</span> (!this.environment.AGENT_BULK_READER_DELEGATE || !agentToolRequest.canRead) <span class="kw">return</span> []</code></pre>
+<p>O runtime exclui auxiliares como o próprio leitor para evitar chamadas recursivas. Em uma instância pessoal isolada, com dados de teste, a primeira configuração sugerida é a seguinte. <strong>Este documento não altera o ambiente.</strong></p>
+<pre><code><span class="comment"># Piloto A · configuração proposta para o processo de teste</span>
+AGENT_TOKEN_METER=true
+AGENT_BULK_READER_DELEGATE=true
+AGENT_ECONOMY_MODEL=haiku
+AGENT_TOKEN_READ_GATE=observe
+AGENT_TOKEN_BASH_TRIM=observe
+AGENT_TOKEN_REPEAT_READ=observe</code></pre>
+<p>Recarregue o processo de teste para que ele leia as variáveis. Confira se <code>ler_com_leitor</code> aparece nas ferramentas do agente elegível. Uma ferramenta disponível ainda pode ficar sem uso. Confirme a chamada pelo registro de uma execução <code>bulk_reader</code> associada à mesma tarefa.</p>
+<h3>2. Fazer uma pergunta verificável</h3>
+<p>Use o repositório deste guia para comparar a resposta com o código. Este é um exemplo de entrada válida para <code>ler_com_leitor</code>.</p>
+<pre><code>{
+  <span class="lit">"pergunta"</span>: "Por que uma tarefa bloqueada impede a próxima execução? Cite a condição e as linhas.",
+  <span class="lit">"arquivos"</span>: [
+    "src/modules/project-management/application/services/project-queue.builder.ts"
+  ]
+}</code></pre>
+<p><strong>Resposta esperada, conferida no código.</strong> Nas linhas 10 e 11, <code>buildProjectQueue</code> devolve quem ocupa a fila. Nas linhas 16 a 18, <code>isHoldingQueue</code> aceita uma tarefa aberta que já teve execução. O modelo principal pode confirmar a condição lendo só esse intervalo com a ferramenta do Claude.</p>
+<p>Essa função é curta e serve para verificar o contrato. Em uso normal, uma busca local basta aqui. O ganho potencial aparece ao investigar junto a criação da tarefa, a liberação pelo Trello e a retomada do grafo, que ficam em arquivos diferentes.</p>
+<h3>3. Interceptar leituras amplas no momento certo</h3>
+<p>Em um segundo teste, mantenha o leitor e o medidor ligados. Altere somente <code>AGENT_TOKEN_READ_GATE=on</code> com <code>AGENT_TOKEN_READ_MAX_LINES=350</code>. Assim fica mais fácil atribuir a diferença à intervenção.</p>
+<pre><code><span class="comment">// token-optimization.hooks.ts · trechos reais de gateFullRead</span>
+<span class="kw">if</span> (!filePath || readInput.offset !== undefined || readInput.limit !== undefined || isGateExempt(filePath, context.environment)) <span class="kw">return</span> {}
+<span class="comment">// ...</span>
+<span class="kw">const</span> deny = context.environment.AGENT_TOKEN_READ_GATE === TokenOptimizationModeEnum.ON
+context.meter.recordReadOverLimit(deny)
+<span class="kw">if</span> (!deny) <span class="kw">return</span> {}</code></pre>
+<p>Use <a href="src/modules/orchestration/application/workflows/task-execution.workflow.ts">task-execution.workflow.ts</a> como arquivo grande. No Claude, em uma rodada sujeita ao controle, a leitura sem intervalo deve receber uma orientação. O agente pode usar o leitor, pesquisar um símbolo ou abrir um trecho. O hook não chama o Haiku sozinho. Em rodadas irrestritas, o mecanismo só mede.</p>
+<p>Para reverter o piloto, volte o controle para <code>observe</code>, desative <code>AGENT_BULK_READER_DELEGATE</code> e recarregue a instância de teste. Preserve a medição para comparar os resultados.</p>
+<p class="source"><a href="src/shared/agent-kit/infrastructure/token-optimization.hooks.ts">Hooks de leitura e terminal</a> e <a href="src/shared/agent-kit/infrastructure/token-optimization-environment.schema.ts">valores padrão das opções</a>.</p>
+<h3>4. Automatizar a recuperação por pergunta</h3>
+<p>Para que o modelo caro receba contexto pronto, eu acrescentaria um serviço no <code>agent-kit</code>. Ele receberia uma pergunta técnica e os caminhos permitidos da etapa. Um hook de leitura isolado conhece o arquivo, mas nem sempre sabe o que o agente está tentando descobrir.</p>
+<pre><code><span class="comment">// Proposta em pseudocódigo. Estas APIs ainda precisam ser criadas.</span>
+<span class="kw">async function</span> recuperar(pedido, etapa) {
+  <span class="kw">const</span> escopo = validarContaProjetoEPastas(pedido, etapa)
+  <span class="kw">const</span> mapa = localizarSimbolos(escopo, pedido.pergunta)
+  <span class="kw">if</span> (mapa.trechoPreciso) <span class="kw">return</span> lerTrechoAutorizado(mapa)
+
+  <span class="kw">const</span> anterior = buscarRespostaValida(escopo, pedido, mapa.versao)
+  <span class="kw">if</span> (anterior) <span class="kw">return</span> anterior
+
+  <span class="kw">if</span> (!cabeNoOrcamento(etapa)) <span class="kw">return</span> mapa.limitado()
+  <span class="kw">const</span> resumo = <span class="kw">await</span> consultarLeitorComPrazo(escopo, pedido, mapa)
+  <span class="kw">if</span> (!referenciasConferem(resumo, mapa)) <span class="kw">return</span> mapa.limitado()
+  <span class="kw">return</span> salvarResumoComVersao(escopo, pedido, resumo)
+}</code></pre>
+<p>O serviço deve tratar indisponibilidade do leitor com uma busca local limitada. Se a autorização falhar, a operação continua proibida. São caminhos diferentes. O usuário só precisa intervir quando falta uma decisão real ou um recurso essencial fora do escopo.</p>
+<details open>
+<summary>Onde encaixar cada alteração no código</summary>
+<ol>
+<li><strong>Localização.</strong> Complementar <a href="src/shared/agent-kit/infrastructure/file-outline.builder.ts">file-outline.builder.ts</a> com um mapa de símbolos, imports e dependências feito com a API do TypeScript. Para outros formatos, usar busca textual com limites. O mapa atual reconhece padrões de texto.</li>
+<li><strong>Delegação.</strong> Extrair a chamada de <a href="src/modules/agents/bulk-reader/bulk-reader.tool-provider.ts">BulkReaderToolProvider</a> para um serviço que também possa receber uma pergunta do fluxo. Preservar conta, pasta, tarefa e as permissões. Usar uma porta e um adaptador para evitar uma dependência circular com o runtime.</li>
+<li><strong>Entrega.</strong> Passar as referências selecionadas para o Supervisor e o Developer pelo estado da execução. Aproveitar <code>withReadingSnapshot</code> e <code>withCheckedReadings</code> para detectar arquivos alterados desde o plano. Reabrir a fonte antes de editar.</li>
+<li><strong>Reuso.</strong> Separar o cache por conta, projeto, worktree, permissões, pergunta e hash do conteúdo. Invalidar na edição ou revogação de acesso. Apenas o commit não detecta arquivos locais modificados.</li>
+<li><strong>Paridade.</strong> Em <a href="src/shared/agent-kit/infrastructure/codex-tools.ts">codex-tools.ts</a>, adicionar leitura por intervalo e testes. O adaptador já registra ferramentas personalizadas, mas os hooks do Claude não protegem automaticamente o caminho do Codex. Aplicar a mesma regra de volume aos dois.</li>
+<li><strong>Terminal.</strong> Reconhecer operações simples de leitura antes de trazer o arquivo inteiro. Conservar o corte de saídas longas de comandos como mecanismo separado. Testar saídas com erros no meio e instruções com vários argumentos.</li>
+</ol>
+</details>
+<p>Deixaria o gerador de código previsível para outro experimento. Delegar leitura e mudar o autor da implementação ao mesmo tempo dificulta identificar a origem de um erro ou de uma economia.</p>
+</section>
+<section id="ganhos">
+<h2>Quando delegar compensa?</h2>
+<p>Considere uma investigação que mandaria 20 mil tokens ao modelo principal. Se o leitor devolver mil tokens e a conferência exigir outros dois mil, o principal recebe 3 mil. Isso libera 85% do espaço ocupado por essa leitura. O auxiliar também leu os arquivos e produziu a resposta, então a economia de custo é menor.</p>
+<div class="sim" id="sim">
+ <label for="full">Leitura direta em tokens <output id="vfull" for="full">20.000</output></label>
+ <input id="full" type="range" min="1000" max="100000" step="1000" value="20000">
+ <label for="summarySize">Resumo do leitor em tokens <output id="vsummarySize" for="summarySize">1.000</output></label>
+ <input id="summarySize" type="range" min="100" max="5000" step="100" value="1000">
+ <label for="check">Trechos conferidos em tokens <output id="vcheck" for="check">2.000</output></label>
+ <input id="check" type="range" min="0" max="15000" step="250" value="2000">
+ <label for="rate">Custo relativo da entrada do leitor <output id="vrate" for="rate">10%</output></label>
+ <input id="rate" type="range" min="1" max="100" step="1" value="10">
+ <label for="factor">Custo da saída do leitor sobre a entrada dele <output id="vfactor" for="factor">5×</output></label>
+ <input id="factor" type="range" min="1" max="10" step="1" value="5">
+ <div class="bar-label"><span>Leitura direta</span><b>100 unidades</b></div>
+ <div class="bar" aria-hidden="true"><i id="direct" style="width:100%"></i></div>
+ <div class="bar-label"><span>Com delegação</span><b id="cost">27,5 unidades</b></div>
+ <div class="bar" aria-hidden="true"><i id="principal" style="width:15%"></i><i class="worker" id="aux" style="width:12.5%"></i></div>
+ <div aria-live="polite" aria-atomic="true"><p class="result" id="outcome">72,5% de economia estimada na leitura</p>
+ <p id="breakdown" class="small">O principal recebe 3.000 tokens, 85% a menos. As 27,5 unidades incluem 15 do principal e 12,5 do leitor.</p></div>
+ <button class="js-only" id="reset" type="button">Restaurar exemplo</button>
+ <noscript>O exemplo acima é fixo com JavaScript desativado.</noscript>
+</div>
+<p class="small">Simulação ilustrativa, sem tarifas comerciais. A parte sólida representa o modelo principal. A parte hachurada soma a entrada e a saída do leitor. Para testar um caso desfavorável, reduza a leitura direta para mil tokens e mantenha os demais valores.</p>
+<details>
+<summary>Conferir a conta e as limitações</summary>
+<p>O custo por token de entrada do principal vale 1. No exemplo, o do leitor vale 0,10 e sua saída custa cinco vezes sua entrada. Supomos que o leitor receba os mesmos 20 mil tokens da leitura original.</p>
+<pre><code>Direto = 20.000 × 1 = 20.000
+Principal após delegar = (1.000 + 2.000) × 1 = 3.000
+Auxiliar = (20.000 + 5 × 1.000) × 0,10 = 2.500
+Economia = 1 − (3.000 + 2.500) ÷ 20.000 = 72,5%</code></pre>
+<p>As barras usam a leitura direta como base de 100 unidades. A conta exclui instruções adicionais, cache, novas tentativas, tempo de espera e a resposta final do principal. Para decidir sobre produção, some todas as chamadas da tarefa, inclusive as que falharam. Se o provedor não informar custo, registre a lacuna.</p>
+</details>
+</section>
+<section id="validacao">
+<h2>Como provar que o fluxo melhorou</h2>
+<p>Das 161 execuções na janela de 24 horas, 60 tinham o campo <code>metadata.toolOutput</code>. Nessas 60, o modo registrado foi <code>observe</code>. Houve duas leituras acima do limite, uma no Atlas e uma no Argos, e nenhuma recusa por esse controle. As 101 restantes não tinham essa medição. Não dá para extrapolar duas ocorrências para todo o sistema.</p>
+<p>O primeiro passo é cobrir as leituras dos agentes técnicos e dos dois provedores. Uma sequência de arquivos pequenos pode consumir mais contexto que um único arquivo de 350 linhas. Meça também o volume acumulado da etapa.</p>
+<h3>Ordem sugerida para o piloto</h3>
+<table>
+<thead><tr><th>Rodada</th><th>O que muda</th><th>Como decidir</th></tr></thead>
+<tbody>
+<tr><td>Referência</td><td data-label="O que muda">Manter o leitor desligado e medir uma semana representativa.</td><td data-label="Como decidir">Separar custo, duração, perguntas e taxa de conclusão por tipo de tarefa e provedor.</td></tr>
+<tr><td>Acesso local</td><td data-label="O que muda">Verificar a correção de 31/12 com arquivos locais presentes, ausentes e proibidos.</td><td data-label="Como decidir">Contar pedidos resolvidos sem o dono e confirmar que nenhum segredo ou arquivo fora do escopo entrou no contexto.</td></tr>
+<tr><td>Leitor opcional</td><td data-label="O que muda">Ativar apenas a ferramenta em uma instância isolada.</td><td data-label="Como decidir">Verificar uso real, referências corretas, custo combinado e tempo adicional.</td></tr>
+<tr><td>Leitura dirigida</td><td data-label="O que muda">Ativar a intervenção para leituras integrais grandes. Depois testar separadamente a recuperação automática.</td><td data-label="Como decidir">Conferir se caem as releituras, sem mais perguntas, falhas ou erros de revisão.</td></tr>
+<tr><td>Fila e Trello</td><td data-label="O que muda">Testar análises independentes e autorização local em experimentos distintos.</td><td data-label="Como decidir">Simular cartão arquivado, dois pedidos simultâneos e cancelamento. Exigir zero escrita duplicada ou sem autorização.</td></tr>
+</tbody></table>
+<p>Use o mesmo código inicial, as mesmas demandas e os mesmos critérios de aceite. A <a href="docs/nous/tokens/03-benchmark.md">proposta de benchmark do projeto</a> prevê oito cenários e no mínimo três repetições por modo. Compare mediana e pior caso, com limite de gasto. A bateria completa ainda precisa ser montada. Comece com uma investigação de código, uma correção com teste e uma revisão com defeito conhecido.</p>
+<div class="note"><p><strong>Critério de avanço proposto.</strong> Aceitar a mudança se o custo por tarefa concluída cair além da variação entre rodadas, com qualidade preservada e tempo aceitável. Voltar ao modo anterior se o leitor inventar referências sem detecção, expuser dados de outro projeto ou impedir a leitura necessária para concluir a tarefa.</p></div>
+<details>
+<summary>Como reproduzir o relatório e conferir os testes</summary>
+<p>Na raiz do repositório, com dependências instaladas, o relatório usa o código compilado e abre uma transação de leitura no PostgreSQL. O intervalo é UTC, com início incluído e fim excluído. Estas datas exemplificam uma semana completa e diferem da janela móvel do diagnóstico.</p>
+<pre><code>npm run build
+npm run costs:report -- --from=2026-12-24 --to=2026-12-31</code></pre>
+<p>Para separar medições ausentes de zero recusas, esta consulta em modo de leitura agrupa as últimas 24 horas no momento em que você a executa.</p>
+<pre><code>SELECT metadata #&gt;&gt; '{toolOutput,readGate,mode}' AS modo,
+       count(*) AS execucoes,
+       sum((metadata #&gt;&gt; '{toolOutput,readGate,overLimit}')::int) AS acima,
+       sum((metadata #&gt;&gt; '{toolOutput,readGate,denied}')::int) AS recusas
+FROM agent_executions
+WHERE started_at &gt; now() - interval '24 hours'
+GROUP BY 1;</code></pre>
+<p>Na elaboração do guia, passaram 100 testes em sete arquivos. Os três do adaptador de contexto rodaram em separado, pois exigem que o Git possa criar um repositório temporário. Esses testes verificam regras e contratos. Não medem a qualidade de uma resposta real do modelo.</p>
+<pre><code>npm test -- task-access.spec.ts task-execution.workflow.spec.ts project-queue.builder.spec.ts
+npm test -- bulk-reader.tool-provider.spec.ts model-policy.spec.ts token-optimization.hooks.spec.ts
+npm test -- task-context.filesystem.adapter.spec.ts</code></pre>
+<p class="source"><a href="src/modules/project-management/infrastructure/reports/demand-cost-report.cli.ts">Comando do relatório</a> e <a href="src/shared/agent-kit/infrastructure/tool-output.meter.ts">medidor por execução</a>.</p>
+</details>
+</section>
+<section id="fontes">
+<h2>Conceitos e fontes</h2>
+<p>O guia usa o código da branch <code>fix/fluxo-sem-travas</code> na revisão <code>76438e5</code>, o histórico do Git, a configuração local e consultas somente de leitura feitas em 31 de dezembro de 2026. Os números são uma fotografia daquele momento. Este arquivo funciona offline e não consulta o banco ao abrir.</p>
+<p>Os estados de NXO-045 e CTX-015 vieram de <code>project_tasks</code> e <code>human_decisions</code>. A análise não leu o texto das respostas privadas. Os números de acesso de dezembro vêm do relato no commit e do comentário em <a href="src/modules/orchestration/application/workflows/task-access.ts">task-access.ts</a>. A correção recente precisa de uma janela posterior para avaliar seu efeito.</p>
+<details open>
+<summary>Glossário para acompanhar o código</summary>
+<p><strong>Token e janela de contexto.</strong> O modelo processa texto em unidades chamadas tokens. A janela é o espaço disponível para instruções, histórico, ferramentas e resposta. Compactar o histórico pode descartar detalhes úteis.</p>
+<p><strong>Roteamento de modelos.</strong> Regra que escolhe quem executa uma etapa ou uma operação. Pode considerar complexidade, risco, conta e disponibilidade.</p>
+<p><strong>Recuperação de contexto.</strong> Encontrar evidências relevantes para responder a uma pergunta. Buscar símbolos e abrir intervalos de linhas já resolve muitos casos sem índice vetorial.</p>
+<p><strong>AST.</strong> Árvore de sintaxe que representa a estrutura do código. Ajuda a encontrar funções, classes e imports sem enviar o arquivo inteiro a um modelo.</p>
+<p><strong>Hook.</strong> Função executada antes ou depois de uma ferramenta. Pode medir, orientar ou restringir uma operação, conforme a política ativa.</p>
+<p><strong>Porta e adaptador.</strong> A porta declara uma necessidade, como importar contexto. O adaptador implementa os detalhes de sistema de arquivos. Isso permite testar a regra sem depender de uma pasta real em todos os testes.</p>
+<p><strong>Idempotência.</strong> Propriedade de uma operação que permite receber uma tentativa repetida sem duplicar o efeito. A chave de enfileiramento associa a entrega à execução.</p>
+</details>
+<h3>Para aprofundar</h3>
+<ul>
+<li><a href="docs/nous/tokens/00-diagnostico.md">Diagnóstico original de consumo do NOUS</a> e <a href="docs/nous/tokens/02-arquitetura-e-decisoes.md">decisões de arquitetura</a>.</li>
+<li><a href="docs/nous/tokens/05-guia-educacional.md">Guia de tokens e cache</a> e <a href="docs/roadmaps/2026-12-30-otimizacao-de-tokens.md">roadmap de otimização</a>.</li>
+<li><a href="src/modules/agents/bulk-reader/bulk-reader.definition.ts">Contrato do leitor</a> e <a href="src/shared/agent-kit/application/services/account-router.ts">separação de contas</a>.</li>
+<li><a href="https://portal.spotify.com/blog/portal-by-spotify-cut-my-claude-code-token-usage-by-90">Experimento original do Spotify Portal</a> (requer internet).</li>
+</ul>
+<p class="small">Os links locais são relativos à raiz do repositório. Se você copiar apenas este HTML, o texto, os exemplos e o simulador continuarão disponíveis. Para abrir os arquivos de código, mantenha o guia junto das pastas <code>src</code> e <code>docs</code>.</p>
+</section>
+</main>
+</div>
+<div class="shell"><footer><span>NOUS / Caderno de engenharia</span><a href="#inicio">Voltar ao início</a></footer></div>
+<script>
+const byId = id => document.getElementById(id)
+const toc = byId('indice'), menu = byId('menu')
+const links = Array.from(toc.querySelectorAll('nav a'))
+const chapters = links.map(a => byId(a.hash.slice(1)))
+const setMenu = open => {
+  toc.classList.toggle('open',open)
+  menu.setAttribute('aria-expanded', String(open))
+}
+menu.addEventListener('click',()=>setMenu(!toc.classList.contains('open')))
+document.addEventListener('click', e => {
+  if (!menu.contains(e.target) && (!toc.contains(e.target) || e.target.closest('a'))) setMenu(false)
+})
+document.addEventListener('keydown',e=>{
+  if (e.key==='Escape' && toc.classList.contains('open')) { setMenu(false); menu.focus() }
+})
+let ticking = false
+function position(){
+  ticking = false
+  const max = document.documentElement.scrollHeight - innerHeight
+  let current = 0
+  chapters.forEach((s,i)=>{ if (s.getBoundingClientRect().top<125) current=i })
+  if (scrollY >= max - 4) current=chapters.length-1
+  links.forEach((a,i)=> i===current ? a.setAttribute('aria-current','location') : a.removeAttribute('aria-current'))
+  byId('progress').style.transform='scaleX('+Math.max(0,Math.min(1,scrollY/Math.max(1,max)))+')'
+}
+function requestPosition(){ if(!ticking){ticking=true;requestAnimationFrame(position)} }
+addEventListener('scroll',requestPosition,{passive:true})
+addEventListener('resize',requestPosition)
+document.addEventListener('toggle',requestPosition,true)
+const format = new Intl.NumberFormat('pt-BR',{maximumFractionDigits:2})
+const fmt = n => format.format(n)
+const sliders = [...document.querySelectorAll('#sim input')]
+function calculate(){
+  const [full,summary,check,rate,factor] = sliders.map(input=>{
+    const value = Number(input.value)
+    const suffix = input.id==='rate'?'%':input.id==='factor'?'×':''
+    byId('v'+input.id).textContent=fmt(value)+suffix
+    input.setAttribute('aria-valuetext',fmt(value)+(suffix||' tokens'))
+    return value
+  })
+  const main = (summary+check)*100/full
+  const worker = (full+summary*factor)*rate/full
+  const total = main+worker, scale = 100/Math.max(100,total)
+  byId('direct').style.width=(100*scale)+'%'
+  byId('principal').style.width=(main*scale)+'%'
+  byId('aux').style.width=(worker*scale)+'%'
+  byId('cost').textContent=fmt(total)+' unidades'
+  byId('outcome').textContent=Math.abs(total-100)<.005?'Mesmo custo estimado de leitura':fmt(Math.abs(100-total))+'% de '+(total<100?'economia estimada':'aumento estimado')+' na leitura'
+  const delta = Math.abs(main-100)<.005?'o mesmo volume':fmt(Math.abs(100-main))+'% a '+(main<100?'menos':'mais')
+  byId('breakdown').textContent='O principal recebe '+fmt(summary+check)+' tokens, '+delta+'. O custo inclui '+fmt(main)+' unidades do principal e '+fmt(worker)+' do leitor.'
+}
+sliders.forEach(s=>s.addEventListener('input',calculate))
+byId('reset').addEventListener('click',()=>{sliders.forEach(s=>s.value=s.defaultValue);calculate()})
+byId('reset').style.display='inline-block'
+const folded = new Set()
+addEventListener('beforeprint',()=>{document.querySelectorAll('details:not([open])').forEach(d=>{folded.add(d);d.open=true})})
+addEventListener('afterprint',()=>{folded.forEach(d=>d.open=false);folded.clear()})
+byId('print').addEventListener('click',()=>{setMenu(false);window.print()})
+document.documentElement.classList.add('js')
+calculate()
+position()
+</script>
+</body>
+</html>
