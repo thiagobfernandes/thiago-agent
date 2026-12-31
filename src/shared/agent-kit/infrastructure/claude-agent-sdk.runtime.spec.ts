@@ -892,6 +892,18 @@ describe('ClaudeAgentSdkRuntime project settings and images', () => {
     expect(result.generatedFiles).toEqual(['/x/imagem-1.png'])
   })
 
+  it('should pause a visual piece until the Codex reset time when the quota is exhausted', async () => {
+    vi.mocked(runLocalCodex).mockRejectedValueOnce(new Error("You've hit your usage limit. Upgrade to Pro or try again at 4:09 AM."))
+
+    const usageLimitError = await CorrelationContext.run(scope, () =>
+      buildRuntime().run({ ...developer, generatesImages: true }, { taskId: 't', workspacePath: projectPath, prompt: 'arte' }),
+    ).catch((error: unknown) => error)
+
+    expect(usageLimitError).toBeInstanceOf(AgentUsageLimitError)
+    expect((usageLimitError as AgentUsageLimitError).resetsAt?.getHours()).toBe(4)
+    expect((usageLimitError as AgentUsageLimitError).resetsAt?.getMinutes()).toBe(9)
+  })
+
   it('should keep Codex in an empty folder when the project is not listed', async () => {
     vi.stubEnv('AGENT_NATIVE_PROJECTS', 'outro')
     vi.mocked(runLocalCodex).mockResolvedValueOnce({
