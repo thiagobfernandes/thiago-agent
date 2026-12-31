@@ -33,6 +33,7 @@ describe('TaskContextFilesystemAdapter', () => {
   })
 
   afterEach(() => {
+    vi.restoreAllMocks()
     vi.unstubAllEnvs()
     rmSync(root, { recursive: true, force: true })
   })
@@ -74,5 +75,21 @@ describe('TaskContextFilesystemAdapter', () => {
       'arquivo protegido',
       'caminho relativo: informe o caminho absoluto',
     ])
+  })
+
+  it('should copy only images inside the task folder to the WhatsApp delivery folder', async () => {
+    mkdirSync(path.join(workspacePath, 'output'))
+    writeFileSync(path.join(workspacePath, 'output', 'story-01.png'), 'png')
+    writeFileSync(path.join(workspacePath, 'output', 'publicacao.md'), '# x')
+    vi.spyOn(process, 'cwd').mockReturnValue(root)
+
+    const exported = await new TaskContextFilesystemAdapter().exportDeliverables({
+      workspacePath,
+      paths: ['output/story-01.png', 'output/publicacao.md', '../../portal/assets/logo.png'],
+      executionTaskId: 'task-1',
+    })
+
+    expect(exported).toEqual([path.join(root, 'storage/documents/generated/task-1/final/story-01.png')])
+    expect(readFileSync(exported[0], 'utf8')).toBe('png')
   })
 })

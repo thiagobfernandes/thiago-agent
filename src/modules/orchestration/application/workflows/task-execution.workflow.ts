@@ -207,7 +207,10 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
         TaskExecutionNodeEnum.DEVELOPER,
         this.durable(
           TaskExecutionNodeEnum.DEVELOPER,
-          this.withAdvisor(TaskExecutionNodeEnum.DEVELOPER, this.withAccess(this.withCheckedReadings(this.withMachine(this.buildDeveloperNode())))),
+          this.withAdvisor(
+            TaskExecutionNodeEnum.DEVELOPER,
+            this.withAccess(this.withCheckedReadings(this.withDeliverables(this.withMachine(this.buildDeveloperNode())))),
+          ),
         ),
       )
       .addNode(
@@ -353,6 +356,25 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
     if (!paths.length || !this.taskContext) return []
     const accessResolution = await this.resolveAccessSafely(state, { reason: 'Arquivos citados pelo Argos', paths, commands: [] })
     return accessResolution.granted ? [accessResolution.note] : []
+  }
+
+  // Peça visual montada na pasta da tarefa (logo original aplicado pelo Hermes): a arte final vai ao WhatsApp no lugar da gerada.
+  // A pasta da tarefa não está entre as que o WhatsApp envia; a cópia vai para a pasta das imagens geradas.
+  private withDeliverables(node: TaskExecutionNodeType): TaskExecutionNodeType {
+    return async (state) => {
+      const update = await node(state)
+      const developerReport = update.developerReport
+      const finalArt = extractFinalArt(developerReport)
+      if (!developerReport || !finalArt.length || !this.taskContext) return update
+      const exported = await this.taskContext
+        .exportDeliverables({ workspacePath: state.workspacePath, paths: finalArt, executionTaskId: state.taskId })
+        .catch((error: unknown) => {
+          this.logger.warn({ event: LogEventEnum.TASK_ACCESS_FAILED, message: 'final art export failed', error })
+          return []
+        })
+      if (!exported.length) return update
+      return { ...update, developerReport: { ...developerReport, attachments: buildFinalArtAttachments(exported, developerReport) } }
+    }
   }
 
   // O gasto do Hermes entra no total da etapa que pediu.
@@ -665,6 +687,16 @@ function buildSupervisorAnswerUpdate(
     totalCostUsd: result.costUsd,
     ...(intervention ? { finalMessage: intervention.finalMessage } : buildQuestionsMessage(plan.blockingQuestions, true)),
   }
+}
+
+function extractFinalArt(developerReport: DeveloperReportType | undefined): string[] {
+  const finalArt = developerReport && 'finalArt' in developerReport ? developerReport.finalArt : undefined
+  return Array.isArray(finalArt) ? finalArt.filter((item): item is string => typeof item === 'string') : []
+}
+
+function buildFinalArtAttachments(exported: string[], developerReport: DeveloperReportType): DeveloperReportType['attachments'] {
+  const caption = 'caption' in developerReport && typeof developerReport.caption === 'string' ? developerReport.caption : undefined
+  return exported.map((filePath, index) => ({ path: filePath, fileName: path.basename(filePath), ...(index === 0 && caption ? { caption } : {}) }))
 }
 
 // Imagem gerada pelo runtime (peça visual) vira anexo do relatório: o envio pelo WhatsApp já trata foto e legenda.

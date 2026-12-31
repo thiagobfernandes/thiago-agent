@@ -9,3 +9,9 @@ export type ImportedTaskContextType = {
   imported: { source: string; target: string }[]
   refused: { path: string; reason: string }[]
 }
+
+export type ExportTaskDeliverablesPropsType = {
+  workspacePath: string
+  paths: string[]
+  executionTaskId: string
+}

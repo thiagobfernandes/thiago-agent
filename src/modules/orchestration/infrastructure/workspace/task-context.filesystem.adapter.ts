@@ -1,10 +1,10 @@
 import { execFile } from 'node:child_process'
-import { realpath, stat } from 'node:fs/promises'
+import { copyFile, mkdir, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { Injectable } from '@nestjs/common'
 import { TaskContextPort } from '../../domain/ports/task-context.port.js'
-import type { ImportTaskContextPropsType, ImportedTaskContextType } from '../../domain/types/task-context.type.js'
+import type { ExportTaskDeliverablesPropsType, ImportTaskContextPropsType, ImportedTaskContextType } from '../../domain/types/task-context.type.js'
 import {
   copyContextFile,
   EXTERNAL_CONTEXT_DIRECTORY,
@@ -19,6 +19,10 @@ import {
 
 const runFile = promisify(execFile)
 const IMPORT_LIMITS: ContextLimitsType = { maxFileBytes: 10 * 1024 * 1024, maxTotalBytes: 50 * 1024 * 1024, maxFiles: 500 }
+// Mesma pasta das imagens geradas pelo runtime: está entre as pastas que o WhatsApp aceita enviar.
+const DELIVERABLES_PATH = 'storage/documents/generated'
+const DELIVERABLE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp'])
+const MAX_DELIVERABLE_BYTES = 16 * 1024 * 1024
 
 type ImportTargetType = { source: string; workspacePath: string; relativeTarget: string }
 
@@ -40,6 +44,21 @@ export class TaskContextFilesystemAdapter extends TaskContextPort {
     }
     await recordContextFiles(worktree.gitDirectory, copiedFiles)
     return importedTaskContext
+  }
+
+  async exportDeliverables({ workspacePath, paths, executionTaskId }: ExportTaskDeliverablesPropsType): Promise<string[]> {
+    const workspaceRoot = await realpath(workspacePath)
+    const destination = path.resolve(process.cwd(), DELIVERABLES_PATH, executionTaskId, 'final')
+    const exported: string[] = []
+    for (const deliverable of paths) {
+      const source = await realpath(path.resolve(workspaceRoot, deliverable)).catch(() => undefined)
+      if (!source || !(await isDeliverable(workspaceRoot, source))) continue
+      await mkdir(destination, { recursive: true })
+      const target = path.join(destination, path.basename(source))
+      await copyFile(source, target)
+      exported.push(target)
+    }
+    return exported
   }
 
   private async importPath(
@@ -111,4 +130,10 @@ async function copyTargets(targets: ImportTargetType[], budget: ContextBudgetTyp
     if (copiedFile) copied.push(copiedFile)
   }
   return copied
+}
+
+async function isDeliverable(workspaceRoot: string, source: string): Promise<boolean> {
+  if (!isInside(workspaceRoot, source) || !isContextPathAllowed(source) || !DELIVERABLE_EXTENSIONS.has(path.extname(source).toLowerCase())) return false
+  const sourceInfo = await stat(source)
+  return sourceInfo.isFile() && sourceInfo.size <= MAX_DELIVERABLE_BYTES
 }

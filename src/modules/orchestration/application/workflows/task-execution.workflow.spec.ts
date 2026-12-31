@@ -867,8 +867,12 @@ describe('TaskExecutionWorkflow with the Argos advisor', () => {
 describe('TaskExecutionWorkflow resolving missing access without the owner', () => {
   const guide = '/home/owner/dev/contexty/marketing/README.md'
 
-  function buildWithContext(importPaths: TaskContextPort['importPaths'], advise?: Pick<ArgosAdvisorService, 'advise'>) {
-    const taskContext = { importPaths: vi.fn(importPaths) } satisfies TaskContextPort
+  function buildWithContext(
+    importPaths: TaskContextPort['importPaths'],
+    advise?: Pick<ArgosAdvisorService, 'advise'>,
+    exportDeliverables: TaskContextPort['exportDeliverables'] = async () => [],
+  ) {
+    const taskContext = { importPaths: vi.fn(importPaths), exportDeliverables: vi.fn(exportDeliverables) } satisfies TaskContextPort
     return { taskContext, ...buildFakeAgents([], ExecutionTrackEnum.DEVELOPMENT, ['src/a.ts'], undefined, undefined, advise, undefined, taskContext) }
   }
 
@@ -961,6 +965,25 @@ describe('TaskExecutionWorkflow resolving missing access without the owner', () 
       expect.objectContaining({ request: expect.stringContaining('Acesso resolvido pelo sistema') }),
       expect.anything(),
     )
+  })
+})
+
+describe('TaskExecutionWorkflow delivering the final visual art', () => {
+  it('should send the composed art instead of the raw generation when the developer lists finalArt', async () => {
+    const exportDeliverables = vi.fn(async () => ['/app/storage/documents/generated/task-1/final/story-01.png'])
+    const taskContext = { importPaths: vi.fn(async () => ({ imported: [], refused: [] })), exportDeliverables } satisfies TaskContextPort
+    const { workflow, developer } = buildFakeAgents([], ExecutionTrackEnum.VISUAL_ASSET, [], undefined, undefined, undefined, undefined, taskContext)
+    developer.execute.mockResolvedValueOnce({
+      ...buildResult({ summary: 'arte pronta', changedFiles: [], caption: 'Lembrete com um toque', finalArt: ['output/v01/story-01.png'] } as never, 0.2),
+      generatedFiles: ['/app/storage/documents/generated/exec/raw.png'],
+    } as never)
+
+    const state = await workflow.run(workflowInput, 'task-1')
+
+    expect(exportDeliverables).toHaveBeenCalledWith({ workspacePath: '/tmp/workspace', paths: ['output/v01/story-01.png'], executionTaskId: 'task-1' })
+    expect(state.developerReport?.attachments).toEqual([
+      { path: '/app/storage/documents/generated/task-1/final/story-01.png', fileName: 'story-01.png', caption: 'Lembrete com um toque' },
+    ])
   })
 })
 

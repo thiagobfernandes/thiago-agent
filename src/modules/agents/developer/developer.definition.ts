@@ -174,6 +174,8 @@ const VisualAssetReportSchema = DeveloperReportSchema.pick({
   changedFiles: true,
 }).extend({
   caption: z.string().trim().max(300).optional(),
+  // Arte montada na pasta da tarefa (ex.: logo original aplicado pelo Hermes): é ela que vai ao WhatsApp, no lugar da imagem gerada.
+  finalArt: z.array(z.string().trim().min(1)).max(10).optional(),
 })
 
 // Peça visual como perfil do Developer: roda no Codex com a geração de imagem ligada (o Claude não gera imagem).
@@ -194,7 +196,7 @@ export const VisualAssetDefinition = defineAgent({
     'Não peça logo, nome, ícone ou tela de outras marcas (WhatsApp, Instagram, Google...). Diga "mensagens", "conversa" ou "chat". Descreva o símbolo da própria marca em palavras, a partir do que o projeto documenta.',
     'O filtro da geração recusa termos de saúde mesmo em texto de propaganda: "clínicas" sozinho já bloqueia. Troque clínica, consultório, saúde, paciente e médico por "pequenas empresas", "negócios" ou "atendimento".',
     'Se a geração for recusada, reescreva o pedido sem o trecho provável (marca de terceiro, pessoa real, texto longo) e tente de novo, no máximo duas vezes. Nunca troque a geração por uma montagem com outras ferramentas. Recusada três vezes: preencha ownerDecision com o motivo que a ferramenta deu.',
-    'Não altere arquivos do projeto: changedFiles fica vazio. As imagens geradas são enviadas ao solicitante automaticamente.',
+    'A entrega é pelo WhatsApp: imagem, legenda (caption) e texto alternativo (summary). Não crie publicacao.md, pasta de entrega nem outro arquivo, mesmo que a skill do projeto peça; changedFiles fica vazio. Se montar a arte com o Hermes (ex.: aplicar o logo original), grave na sua pasta e liste o caminho relativo em finalArt: ela segue no lugar da imagem gerada. Comandos ao Hermes curtos, sem script inline.',
     "Em 'summary', descreva cada imagem gerada e inclua o texto alternativo e a legenda sugerida para a publicação. Em 'caption', uma legenda curta para acompanhar a imagem no WhatsApp.",
     'Produzir a peça não autoriza publicar, agendar, enviar a terceiros nem contratar mídia.',
     'Se faltar um dado de produto que precisa aparecer na peça e o projeto não responde (ex.: o preço de uma oferta), preencha ownerDecision com a pergunta e não gere.',
