@@ -33,6 +33,7 @@ import { buildExternalMcpServers, buildExternalMcpToolRules } from './agent-mcp-
 import { buildAgentSkillOptions, SKILL_TOOL_NAME, validateAgentSkills } from './agent-skills.factory.js'
 import { AnthropicEnvironmentSchema } from './anthropic-environment.schema.js'
 import { AgentUsageLimitError } from '../domain/agent-usage-limit.error.js'
+import { buildClaudeAccountEnvironment } from './claude-account.environment.js'
 import { ClaudeQuotaExhausted, extractRejectionResetsAt, queryAfterQuotaCheck, reportsQuotaRejection } from './claude-quota.js'
 import { runLocalCodex } from './codex-local.runtime.js'
 import { extractCodexResetsAt, isCodexUsageLimit } from './codex-usage-limit.js'
@@ -606,7 +607,7 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
       ...(input.abortController ? { abortController: input.abortController } : {}),
       settingSources: projectSettings?.settingSources ?? [],
       ...(projectSettings ? { settings: projectSettings.settings } : {}),
-      env: this.buildAccountEnvironment(definition, input.account),
+      env: buildClaudeAccountEnvironment(definition.name, this.environment, input.account),
       outputFormat: definition.outputSchema ? { type: 'json_schema', schema: this.buildJsonSchema(definition.outputSchema) } : undefined,
     }
   }
@@ -711,41 +712,6 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
   // destrutivo (sudo, rm -r, git push...). O hook de arquivo de segredo continua valendo.
   private hasRootAccess<Output>(definition: AgentDefinitionType<Output>): boolean {
     return this.environment.AGENT_ROOT_ACCESS && this.hasFullAccess(definition)
-  }
-
-  // Cada conta (pessoal x trabalho) é um login diferente do Claude, guardado no CLAUDE_CONFIG_DIR, como nos aliases claude-dev/claude-work.
-  // A autenticação de integrações é exclusiva dos adapters do NOUS.
-  private buildAccountEnvironment<Output>(definition: AgentDefinitionType<Output>, account?: AgentAccountEnum): Options['env'] {
-    const claudeConfigDir = this.findClaudeConfigDirOrFail(definition, account ?? AgentAccountEnum.PERSONAL)
-    const env = Object.fromEntries(
-      Object.entries(process.env).filter(
-        ([key]) =>
-          /^(HOME|PATH|LANG|LC_\w+|USER|SHELL|TMPDIR|XDG_RUNTIME_DIR|TERM|TZ|NODE_EXTRA_CA_CERTS)$/.test(key) ||
-          (account !== AgentAccountEnum.WORK && !claudeConfigDir && /^(ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN)$/.test(key)),
-      ),
-    )
-    return claudeConfigDir ? { ...env, CLAUDE_CONFIG_DIR: claudeConfigDir } : env
-  }
-
-  // Sem diretório da conta de trabalho, rodar na conta pessoal usaria o login errado: melhor falhar.
-  private findClaudeConfigDirOrFail<Output>(definition: AgentDefinitionType<Output>, account: AgentAccountEnum): string | undefined {
-    if (account === AgentAccountEnum.PERSONAL) {
-      return this.environment.AGENT_PERSONAL_CLAUDE_CONFIG_DIR || undefined
-    }
-    if (!this.environment.AGENT_WORK_CLAUDE_CONFIG_DIR) {
-      throw new DomainException(
-        `run-agent-${definition.name}`,
-        'missing configuration',
-        'AGENT_WORK_CLAUDE_CONFIG_DIR is required to run agents on the work account',
-        ExceptionStatusEnum.INTERNAL,
-      )
-    }
-    if (
-      path.resolve(this.environment.AGENT_WORK_CLAUDE_CONFIG_DIR) ===
-      path.resolve(this.environment.AGENT_PERSONAL_CLAUDE_CONFIG_DIR || path.join(process.env.HOME ?? '', '.claude'))
-    )
-      throw Error('Diretórios de login profissional e pessoal devem ser distintos')
-    return this.environment.AGENT_WORK_CLAUDE_CONFIG_DIR
   }
 
   /** 'Bash(npm test:*)' -> 'Bash': `tools` recebe nomes, `allowedTools` recebe as regras completas. */

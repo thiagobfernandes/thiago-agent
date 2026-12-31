@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common'
 import { ConversationActionEnum } from '../../../agents/index.js'
 import { ConversationChannelEnum, ConversationReplyDTO } from '../../../conversations/index.js'
 import type { ConfirmReplySentUseCase, HandleConversationMessageUseCase } from '../../../conversations/index.js'
+import type { DevSessionMessageType, DevSessionService } from '../../../dev-sessions/index.js'
 import { DOCUMENT_MAX_BYTES, DocumentExtractionException, DocumentExtractionFailureEnum } from '../../../documents/index.js'
 import type { ExtractDocumentTextUseCase } from '../../../documents/index.js'
 import type { ApplicationRestartOutputDTO, RestartApplicationUseCase } from '../../../system/index.js'
@@ -55,6 +56,7 @@ function buildUseCase(
   }
   const transcribeAudioUseCase = { execute: vi.fn(transcribe) }
   const extractDocumentTextUseCase = { execute: vi.fn(async ({ fileName }: { fileName: string }) => ({ fileName, text: 'Semana 1: álgebra' })) }
+  const devSessionService = { handle: vi.fn(async (_devSessionMessage: DevSessionMessageType) => false) }
   const receiveWhatsAppMessageUseCase = new ReceiveWhatsAppMessageUseCase(
     whatsAppAccessPolicy,
     whatsAppMessenger,
@@ -63,6 +65,7 @@ function buildUseCase(
     confirmReplySentUseCase as unknown as ConfirmReplySentUseCase,
     transcribeAudioUseCase as unknown as TranscribeAudioUseCase,
     extractDocumentTextUseCase as unknown as ExtractDocumentTextUseCase,
+    devSessionService as unknown as DevSessionService,
   )
   return {
     receiveWhatsAppMessageUseCase,
@@ -72,6 +75,7 @@ function buildUseCase(
     confirmReplySentUseCase,
     transcribeAudioUseCase,
     extractDocumentTextUseCase,
+    devSessionService,
     callOrder,
   }
 }
@@ -87,6 +91,37 @@ describe('ReceiveWhatsAppMessageUseCase', () => {
 
     expect(whatsAppMessenger.sendText).not.toHaveBeenCalled()
     expect(restartApplicationUseCase.execute).not.toHaveBeenCalled()
+  })
+
+  it('should keep the message away from James when the dev session handles it', async () => {
+    const { receiveWhatsAppMessageUseCase, devSessionService, handleConversationMessageUseCase, callOrder } = buildUseCase(
+      buildConversationReply(ConversationActionEnum.REPLY, 'OK'),
+      async () => ({ restartScheduled: true }),
+      true,
+      true,
+    )
+    devSessionService.handle.mockImplementationOnce(async ({ reply }) => {
+      await reply('**Pronto**')
+      return true
+    })
+
+    await receiveWhatsAppMessageUseCase.execute(incomingMessage)
+
+    expect(devSessionService.handle).toHaveBeenCalledWith(expect.objectContaining({ messageId: 'm1', ownerId: CHAT_JID, text: 'reinicia aí' }))
+    expect(callOrder).toEqual(['send:*Pronto*'])
+    expect(handleConversationMessageUseCase.execute).not.toHaveBeenCalled()
+  })
+
+  it('should never offer the dev session to a group or to someone who is not the owner', async () => {
+    const reply = buildConversationReply(ConversationActionEnum.REPLY, 'OK')
+    const owner = buildUseCase(reply, async () => ({ restartScheduled: true }), true, true)
+    const guest = buildUseCase(reply, async () => ({ restartScheduled: true }), true, false)
+
+    await owner.receiveWhatsAppMessageUseCase.execute({ ...incomingMessage, chatJid: '123@g.us' })
+    await guest.receiveWhatsAppMessageUseCase.execute(incomingMessage)
+
+    expect(owner.devSessionService.handle).not.toHaveBeenCalled()
+    expect(guest.devSessionService.handle).not.toHaveBeenCalled()
   })
 
   it('should send one processing notice when the reply takes long and none when it is fast', async () => {

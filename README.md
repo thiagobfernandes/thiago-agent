@@ -97,6 +97,16 @@ Depois de mudar o `restart.sh`, rode `setup` de novo para atualizar a cópia. O 
 
 A cada subida do processo (não a cada reconexão) o James avisa no WhatsApp que está on-line (`WHATSAPP_STARTUP_NOTIFY_PHONE`).
 
+### Modo dev pelo WhatsApp
+
+Com `AGENT_DEV_SESSIONS_ENABLED=true` e o app reiniciado, mande na conversa com o James:
+
+- `abre sessão no contexty` (ou já com o pedido: `abre sessão no contexty: arruma o login`)
+- depois é só conversar; o Claude pergunta, você responde com o número ou com texto
+- `para` interrompe, `status da sessão` mostra o andamento, `fecha sessão` devolve a conversa ao James e `retoma sessão` volta de onde parou
+
+O trabalho fica num ramo `dev/<id>`, numa worktree em `AGENT_TASK_WORKTREES_PATH`. Nada é enviado ou juntado ao ramo principal sozinho. `AGENT_DEV_SESSION_MODEL` e `AGENT_DEV_SESSION_MAX_BUDGET_USD` ajustam o modelo e o teto por rodada.
+
 ### Documentos recebidos
 
 PDF, DOCX, TXT e MD de quem passa pela allowlist viram texto na própria máquina, com `pdftotext` (poppler) e `unzip`, que precisam estar instalados. Limites: 10 MB e 100 mil caracteres. Acima disso, ou em PDF só de imagem, arquivo corrompido ou tipo não aceito, o remetente recebe o motivo e o James não é chamado. O tempo de download usa `WHATSAPP_AUDIO_DOWNLOAD_TIMEOUT_MS`.

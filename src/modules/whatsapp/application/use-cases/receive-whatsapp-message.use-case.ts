@@ -1,10 +1,12 @@
 import { formatReply } from '../format-reply.js'
 import { Injectable, Logger } from '@nestjs/common'
 import { UseCasePort } from '../../../../shared/application/ports/use-case.port.js'
+import { buildRequestEnvelope } from '../../../../shared/agent-kit/domain/request-envelope.js'
 import { LogEventEnum } from '../../../../shared/observability/logger/log-event.enum.js'
 import { ConversationActionEnum } from '../../../agents/index.js'
 import { ConfirmReplySentUseCase, ConversationChannelEnum, HandleConversationMessageUseCase } from '../../../conversations/index.js'
 import type { ConversationReplyDTO } from '../../../conversations/index.js'
+import { DevSessionService } from '../../../dev-sessions/index.js'
 import { DOCUMENT_MAX_BYTES, DocumentExtractionException, DocumentExtractionFailureEnum, ExtractDocumentTextUseCase } from '../../../documents/index.js'
 import type { DocumentTextOutputDTO } from '../../../documents/index.js'
 import { RestartApplicationUseCase } from '../../../system/index.js'
@@ -41,6 +43,7 @@ export class ReceiveWhatsAppMessageUseCase implements UseCasePort<WhatsAppIncomi
     private readonly confirmReplySentUseCase: ConfirmReplySentUseCase,
     private readonly transcribeAudioUseCase: TranscribeAudioUseCase,
     private readonly extractDocumentTextUseCase: ExtractDocumentTextUseCase,
+    private readonly devSessionService: DevSessionService,
   ) {}
 
   async execute(whatsAppIncomingMessage: WhatsAppIncomingMessageType): Promise<ConversationReplyDTO | undefined> {
@@ -55,6 +58,7 @@ export class ReceiveWhatsAppMessageUseCase implements UseCasePort<WhatsAppIncomi
     const document = incomingDocument && (await this.readDocumentOrNotify(whatsAppIncomingMessage.chatJid, incomingDocument))
     if (incomingDocument ? !document : !text) return undefined
     const message = text ?? `Te mandei o documento ${incomingDocument?.fileName}.`
+    if (await this.handleDevSessionOrNotify(whatsAppIncomingMessage, message, document)) return undefined
     const conversationReplyDTO = await this.handleConversationMessageOrNotify(whatsAppIncomingMessage, message, document)
     if (conversationReplyDTO.duplicate) return conversationReplyDTO
     await this.whatsAppMessenger.sendText(whatsAppIncomingMessage.chatJid, formatReply(conversationReplyDTO.reply))
@@ -92,6 +96,28 @@ export class ReceiveWhatsAppMessageUseCase implements UseCasePort<WhatsAppIncomi
     }
   }
 
+  // Com uma sessão de desenvolvimento aberta, a mensagem do dono vai para o Claude no projeto e não passa pelo James.
+  private async handleDevSessionOrNotify(
+    whatsAppIncomingMessage: WhatsAppIncomingMessageType,
+    text: string,
+    document?: DocumentTextOutputDTO,
+  ): Promise<boolean> {
+    const { chatJid, messageId, quotedText } = whatsAppIncomingMessage
+    if (!this.isOwnerDirectChat(whatsAppIncomingMessage)) return false
+    try {
+      return await this.devSessionService.handle({
+        messageId,
+        ownerId: chatJid,
+        text: buildRequestEnvelope({ instruction: text, document }),
+        quotedText,
+        reply: (reply) => this.whatsAppMessenger.sendText(chatJid, formatReply(reply)),
+      })
+    } catch (error) {
+      await this.whatsAppMessenger.sendText(chatJid, UNAVAILABLE_REPLY_TEXT)
+      throw error
+    }
+  }
+
   // Sem resposta o solicitante fica no vácuo: avisa de forma genérica e relança para o erro ser registrado.
   private async handleConversationMessageOrNotify(
     whatsAppIncomingMessage: WhatsAppIncomingMessageType,
@@ -108,11 +134,7 @@ export class ReceiveWhatsAppMessageUseCase implements UseCasePort<WhatsAppIncomi
         eventId: whatsAppIncomingMessage.messageId,
         sentAt: whatsAppIncomingMessage.sentAt,
         quotedText: whatsAppIncomingMessage.quotedText,
-        ...(whatsAppIncomingMessage.senderPhone &&
-        this.whatsAppAccessPolicy.isOwner(whatsAppIncomingMessage.senderPhone) &&
-        /^\d+@(?:s\.whatsapp\.net|lid)$/.test(whatsAppIncomingMessage.chatJid)
-          ? { ownerMessageId: whatsAppIncomingMessage.messageId }
-          : {}),
+        ...(this.isOwnerDirectChat(whatsAppIncomingMessage) ? { ownerMessageId: whatsAppIncomingMessage.messageId } : {}),
       })
     } catch (error) {
       await this.whatsAppMessenger.sendText(whatsAppIncomingMessage.chatJid, UNAVAILABLE_REPLY_TEXT)
@@ -156,6 +178,10 @@ export class ReceiveWhatsAppMessageUseCase implements UseCasePort<WhatsAppIncomi
 
   private async sendRestartFailure(chatJid: string, failureReason?: string): Promise<void> {
     await this.whatsAppMessenger.sendText(chatJid, buildRestartFailureText(failureReason))
+  }
+
+  private isOwnerDirectChat({ senderPhone, chatJid }: WhatsAppIncomingMessageType): boolean {
+    return Boolean(senderPhone) && this.whatsAppAccessPolicy.isOwner(senderPhone as string) && /^\d+@(?:s\.whatsapp\.net|lid)$/.test(chatJid)
   }
 
   // Sem número resolvido (LID sem mapeamento) não há como checar a allowlist: rejeita.

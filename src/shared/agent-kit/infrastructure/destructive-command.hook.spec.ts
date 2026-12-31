@@ -1,5 +1,5 @@
 import type { HookInput } from '@anthropic-ai/claude-agent-sdk'
-import { buildDestructiveCommandHooks, isDestructiveCommand } from './destructive-command.hook.js'
+import { buildDestructiveCommandApprovalHooks, buildDestructiveCommandHooks, isDestructiveCommand } from './destructive-command.hook.js'
 
 describe('isDestructiveCommand', () => {
   it.each([
@@ -54,5 +54,17 @@ describe('buildDestructiveCommandHooks', () => {
 
     expect(hookMatcher).toMatchObject({ matcher: 'Bash', onFailure: 'block' })
     expect(hookOutput).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } })
+  })
+})
+
+describe('buildDestructiveCommandApprovalHooks', () => {
+  it.each([
+    ['git push', { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: expect.any(String) } }],
+    ['npm test', {}],
+  ])('should ask the owner only when the command is destructive (%s)', async (command, expected) => {
+    const [hookMatcher] = buildDestructiveCommandApprovalHooks()
+    const hookInput = { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } } as HookInput
+
+    expect(await hookMatcher.hooks[0](hookInput, undefined, { signal: new AbortController().signal })).toEqual(expected)
   })
 })

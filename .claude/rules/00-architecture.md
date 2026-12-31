@@ -75,6 +75,7 @@ WhatsApp                                (whatsapp/infrastructure → ReceiveWhat
        consult                             → StudyGuideAgent ou MastersAdvisorAgent pesquisa em library/ e responde na hora
        machine                             → OwnerMachineService (machine) → Hermes executa e responde na hora
        restart                             → ReceiveWhatsAppMessageUseCase responde e chama RestartApplicationUseCase (system → scripts/restart.sh → pm2)
+  dono com sessão de dev aberta           → DevSessionService (dev-sessions) → DevSessionRuntimePort; não passa pelo James
 WhatsApp connection 'open' (1ª do processo) → SendStartupAnnouncementUseCase (aviso "on-line")
 POST /tasks                             (tasks/presentation) → CreateTaskUseCase
   → TaskQueuePort.enqueue → TaskExecutionProcessor (orchestration/infrastructure, BullMQ)

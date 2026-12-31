@@ -12,6 +12,7 @@ import { MachineOperatorRole2026122700003 } from './persistence/migrations/20261
 import { MachineOperations2026122800000 } from './persistence/migrations/2026122800000-MachineOperations.js'
 import { BulkReaderRole2026123000000 } from './persistence/migrations/2026123000000-BulkReaderRole.js'
 import { ArgosAdviceMemory2026123000001 } from './persistence/migrations/2026123000001-ArgosAdviceMemory.js'
+import { DevSessions2026123100000 } from './persistence/migrations/2026123100000-DevSessions.js'
 import { PlanRevisionOrmEntity } from './persistence/plan-revision.orm-entity.js'
 import { TrackProjectWorkflow2026122000003 } from './persistence/migrations/2026122000003-TrackProjectWorkflow.js'
 import { AddProjectTaskDue2026122000002 } from './persistence/migrations/2026122000002-AddProjectTaskDue.js'
@@ -129,6 +130,7 @@ async function main() {
       MachineOperations2026122800000,
       BulkReaderRole2026123000000,
       ArgosAdviceMemory2026123000001,
+      DevSessions2026123100000,
     ],
   })
   try {

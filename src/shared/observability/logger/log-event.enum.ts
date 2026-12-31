@@ -129,6 +129,11 @@ export enum LogEventEnum {
   ARGOS_REVIEW_RECORDED = 'argos.review.recorded',
   ARGOS_REVIEW_FAILED = 'argos.review.failed',
 
+  DEV_SESSION_OPENED = 'dev_session.opened',
+  DEV_SESSION_OPEN_FAILED = 'dev_session.open_failed',
+  DEV_SESSION_TURN_FAILED = 'dev_session.turn_failed',
+  DEV_SESSION_REPLY_FAILED = 'dev_session.reply_failed',
+
   AFTER_COMMIT_FAILED = 'transaction.after_commit.failed',
   TELEMETRY_PERSISTENCE_FAILED = 'telemetry.persistence.failed',
   TOKEN_HOOK_FAILED = 'token.hook.failed',
