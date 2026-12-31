@@ -16,11 +16,11 @@ LEFT JOIN project_tasks root ON root.id = pt.demand_id AND root.id <> pt.id
 LEFT JOIN tasks t ON t.id::text = pt.execution_task_ids->>-1
 LEFT JOIN LATERAL (SELECT a.agent_role, a.status FROM agent_executions a WHERE a.task_id = t.id ORDER BY a.started_at DESC LIMIT 1) agent ON true`
 
-const RUN_COLUMNS = `s.id, s.task_id::text AS execution_task_id, run_task.code AS task_code, s.agent_id, s.agent_role, a.provider::text AS provider,
-  s.model, s.status, s.started_at, a.finished_at, s.duration_ms, s.turns, a.total_tokens, s.known_cost_usd::float AS cost_usd, s.error_message`
+const RUN_COLUMNS = `s.id, s.task_id::text AS execution_task_id, run_task.code AS task_code,run_task.slug AS project, s.agent_id, s.agent_role, a.provider::text AS provider,
+  s.model, s.status, s.started_at, a.finished_at, s.duration_ms, s.turns, a.total_tokens, s.known_cost_usd::float AS cost_usd`
 
 const RUN_JOINS = `JOIN agent_executions a ON a.id = s.id
-LEFT JOIN LATERAL (SELECT task.code FROM project_tasks task WHERE task.execution_task_ids ? s.task_id::text LIMIT 1) run_task ON true`
+LEFT JOIN LATERAL (SELECT task.code,p.slug FROM project_tasks task JOIN projects p ON p.id=task.project_id WHERE task.execution_task_ids ? s.task_id::text ORDER BY task.id LIMIT 1) run_task ON true`
 
 export const PROJECTS_SQL = `SELECT p.id, p.slug, p.name, p.category::text AS category, p.status::text AS status,
   count(pt.id) FILTER (WHERE pt.status IN ${OPEN_STATUSES})::int AS open_tasks,
@@ -30,11 +30,11 @@ FROM projects p LEFT JOIN project_tasks pt ON pt.project_id = p.id
 WHERE p.status <> 'archived'
 GROUP BY p.id ORDER BY p.name`
 
-export const TASKS_SQL = `SELECT ${TASK_COLUMNS}
+export const TASKS_SQL = `SELECT count(*) OVER()::int AS matching_total, ${TASK_COLUMNS}
 FROM project_tasks pt
 ${TASK_JOINS}
 WHERE ($1::text IS NULL OR p.slug = $1) AND ($2::text[] IS NULL OR pt.status::text = ANY($2))
-ORDER BY pt.updated_at DESC LIMIT $3`
+ORDER BY pt.updated_at DESC,pt.id LIMIT $3 OFFSET $4`
 
 export const TASK_BY_CODE_SQL = `SELECT ${TASK_COLUMNS}, pt.objective, pt.description, pt.result_summary, pt.acceptance_criteria, pt.demand_id, pt.execution_task_ids
 FROM project_tasks pt
@@ -114,7 +114,12 @@ ${TASK_JOINS}
 WHERE pt.status = 'blocked'
 ORDER BY pt.updated_at DESC`
 
-export const MESSAGES_SQL = `SELECT m.id, m.role::text AS role, m.text, m.task_id::text AS task_id, m.created_at
+export const MESSAGES_SQL = `SELECT m.id, e.event_id AS command_id, m.role::text AS role, m.text, m.task_id::text AS task_id, m.created_at,
+ (SELECT json_agg(r) FROM (SELECT a.id,a.agent_role AS "agentRole",a.agent_id AS "agentId",a.task_id AS "executionTaskId",a.provider,a.model,a.status,a.started_at AS "startedAt",a.duration_ms AS "durationMs" FROM agent_executions a WHERE a.task_id=m.task_id ORDER BY a.started_at DESC,a.id LIMIT 8) r) AS linked_runs
 FROM conversation_messages m JOIN conversations c ON c.id = m.conversation_id
-WHERE c.requester_id = $1 AND ($2::timestamptz IS NULL OR m.created_at > $2)
-ORDER BY m.created_at DESC LIMIT $3`
+LEFT JOIN inbound_events e ON e.channel=c.channel AND e.requester_id=c.requester_id AND e.request_message_id=m.id AND e.event_id ~ '^studio-[a-f0-9-]{36}$'
+WHERE c.requester_id = $1 AND c.channel='WHATSAPP' AND ($2::timestamptz IS NULL OR m.created_at > $2)
+AND ($4::uuid IS NULL OR (m.created_at,m.id)<(SELECT created_at,id FROM conversation_messages WHERE id=$4 AND conversation_id=c.id))
+AND ($5::uuid IS NULL OR (m.created_at,m.id)>(SELECT created_at,id FROM conversation_messages WHERE id=$5 AND conversation_id=c.id))
+ORDER BY CASE WHEN $5::uuid IS NOT NULL THEN m.created_at END,
+ CASE WHEN $5::uuid IS NOT NULL THEN m.id END, m.created_at DESC,m.id DESC LIMIT $3`

@@ -7,13 +7,17 @@ const TASK_CODE = /^[A-Z][A-Z0-9]{1,5}-\d{3,}$/
 export type StudioCommandType = {
   command: StudioCommandEnum
   code?: string
+  clientId?: string
   text?: string
 }
 
 // Os botões do Studio viram os mesmos comandos que o dono manda no WhatsApp: o Atlas e o registro de decisões
 // os reconhecem sem modelo e aplicam as mesmas checagens (plano vigente, dono, pergunta aberta).
 export function buildStudioCommandText({ command, code, text }: StudioCommandType): string {
-  if (command === StudioCommandEnum.MESSAGE) return requireText(text)
+  if (command === StudioCommandEnum.MESSAGE) {
+    requireText(text)
+    return text!
+  }
   const taskCode = requireCode(code)
   if (command === StudioCommandEnum.APPROVE) return 'aprovo ' + taskCode
   if (command === StudioCommandEnum.CANCEL) return 'cancela ' + taskCode

@@ -1,3 +1,4 @@
+import {codexActivity} from './codex-activity.js'
 import { copyFile, lstat, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir, homedir } from 'node:os'
 import path from 'node:path'
@@ -7,7 +8,7 @@ import { EMPTY_TOKEN_USAGE } from '../domain/agent-execution-metrics.type.js'
 import { buildExternalMcpServers } from './agent-mcp-servers.factory.js'
 import type { AgentMcpServersEnvironmentType } from './agent-mcp-servers-environment.schema.js'
 import { CodexRpcError, openCodexServer } from './codex-app-server.js'
-import { makeCodexTools, type CodexImageResultType } from './codex-tools.js'
+import { CommandFailure, makeCodexTools, type CodexImageResultType } from './codex-tools.js'
 import { restoreOptionalFields, toStrictJsonSchema } from './codex-output-schema.js'
 
 // Pasta, dentro do worktree da tarefa, onde o agente e o Hermes acham as imagens geradas (o Codex grava fora dela).
@@ -20,6 +21,7 @@ type LocalRun = {
   // Projeto de AGENT_NATIVE_PROJECTS: o Codex roda na pasta dele e carrega AGENTS.md, .agents/skills e .codex/hooks.json, como o dono abrindo o Codex lá.
   nativeProject?:boolean
   mcpEnvironment:AgentMcpServersEnvironmentType
+  observe?:(event:import('../domain/activity.js').Observation)=>void
   onSession:(id:string,model:string)=>Promise<void>; onTool:(name:string)=>Promise<void>
 }
 const quota = z.object({
@@ -59,6 +61,7 @@ export async function runLocalCodex<Output>(definition:AgentDefinitionType<Outpu
   const configured=mcpConfig(definition,run.mcpEnvironment,env,{})
   const cwd=run.nativeProject?workspace:await mkdtemp(path.join(tmpdir(),'thiago-codex-'))
   const server=openCodexServer(env,cwd,{imageGeneration:Boolean(run.imagesDirectory)})
+  const observeItem=codexActivity(run.observe)
   const generatedFiles:string[]=[]
   let imageFailure:string|undefined
   try {
@@ -101,11 +104,20 @@ export async function runLocalCodex<Output>(definition:AgentDefinitionType<Outpu
         const name=String(params.tool)
         const tool=tools.get(name)
         let text='Tool not declared for this role',success=false,image:CodexImageResultType|undefined
+        let failure:CommandFailure|undefined
+        const action={id:typeof params.callId==='string'?params.callId:String(msg.id),tool:name,input:params.arguments}
+        run.observe?.({...action,phase:'requested'})
         if(tool){
           await run.onTool(name)
+          run.observe?.({...action,phase:'running'})
           try { const result=await tool.call(params.arguments); image=isImageResult(result)?result:undefined; text=image?'Image '+image.path:typeof result==='string'?result:JSON.stringify(result);success=true }
-          catch(error){ text=error instanceof Error?error.message:'Tool failed' }
+          catch(error){ if(error instanceof CommandFailure)failure=error; text=error instanceof Error?error.message:'Tool failed' }
         }
+        const exitCode = name==='RunCommand' && success ? 0 : failure?.exitCode
+        run.observe?.({
+          ...action,output:text,exitCode,
+          phase:failure?.interrupted?'unknown':success?'success':'failed',
+        })
         server.send({id:msg.id,result:{success,contentItems:[...(image?[{type:'inputImage',imageUrl:image.imageUrl}]:[]),{type:'inputText',text:text.slice(0,100000)}]}})
         continue
       }
@@ -118,6 +130,7 @@ export async function runLocalCodex<Output>(definition:AgentDefinitionType<Outpu
         tokenUsage.outputTokens+=last.outputTokens
         if(++turns>definition.maxTurns) throw new Error('Codex reached the agent turn limit')
       }
+      observeItem(msg.method,params)
       if(msg.method==='item/completed'){
         const parsed=messageItem.safeParse(params.item)
         if(parsed.success && parsed.data.phase!=='commentary') answer=parsed.data.text

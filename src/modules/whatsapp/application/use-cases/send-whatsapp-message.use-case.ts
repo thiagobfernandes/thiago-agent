@@ -1,3 +1,4 @@
+import {formatReply} from '../format-reply.js'
 import { Injectable, Logger } from '@nestjs/common'
 import { UseCasePort } from '../../../../shared/application/ports/use-case.port.js'
 import { LogEventEnum } from '../../../../shared/observability/logger/log-event.enum.js'
@@ -17,7 +18,7 @@ export class SendWhatsAppMessageUseCase implements UseCasePort<SendWhatsAppMessa
 
   async execute(sendWhatsAppMessageDTO: SendWhatsAppMessageDTO): Promise<void> {
     if (!sendWhatsAppMessageDTO.recipientPhone) {
-      await this.whatsAppMessenger.sendText(sendWhatsAppMessageDTO.chatJid, sendWhatsAppMessageDTO.text)
+      await this.whatsAppMessenger.sendText(sendWhatsAppMessageDTO.chatJid, formatReply(sendWhatsAppMessageDTO.text))
       return
     }
     await this.sendToRecipient(sendWhatsAppMessageDTO, sendWhatsAppMessageDTO.recipientPhone)

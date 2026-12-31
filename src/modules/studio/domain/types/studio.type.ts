@@ -10,6 +10,7 @@ export type StudioProjectType = {
 }
 
 export type StudioTaskType = {
+  matchingTotal?: number
   id: string
   code: string
   title: string
@@ -30,6 +31,7 @@ export type StudioTaskType = {
 }
 
 export type StudioAgentRunType = {
+  project?: string
   id: string
   executionTaskId?: string
   taskCode?: string
@@ -119,6 +121,8 @@ export type StudioInboxType = {
 }
 
 export type StudioMessageType = {
+  commandId?: string
+  linkedRuns?: StudioAgentRunType[]
   id: string
   role: string
   text: string
@@ -152,6 +156,7 @@ export type StudioOverviewType = {
 }
 
 export type StudioTaskFilterType = {
+  offset?: number
   projectSlug?: string
   statuses?: string[]
   limit: number

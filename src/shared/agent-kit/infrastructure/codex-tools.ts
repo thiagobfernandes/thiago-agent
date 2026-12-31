@@ -6,12 +6,23 @@ import { promisify } from 'node:util'
 import { z } from 'zod'
 import type { AgentDefinitionType } from '../domain/agent-definition.type.js'
 import { isSecretPath, SECRET_FILE_DENY_REASON, SECRET_PATH_EXCLUDE_GLOBS } from './secret-file.hook.js'
-import { formatCommandOutcome, limitToolOutput } from './command-output.formatter.js'
+import { formatCommandOutcome, limitToolOutput, type CommandOutcomeType } from './command-output.formatter.js'
 
 const exec = promisify(execFile)
 const maxBytes = 1024 * 1024
 const maxImageBytes = 8 * 1024 * 1024
 const imageTypes: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' }
+export class CommandFailure extends Error {
+  readonly exitCode?: number
+  readonly interrupted?: boolean
+
+  constructor(outcome: CommandOutcomeType) {
+    super(formatCommandOutcome(outcome))
+    this.exitCode = outcome.exitCode
+    this.interrupted = outcome.interrupted
+  }
+}
+
 // O view_image do Codex precisa do ambiente de execução, que fica desligado aqui (sem shell): sem esta ferramenta a peça visual não confere a arte.
 export type CodexImageResultType = { kind: 'image'; imageUrl: string; path: string }
 const file = z.object({ path: z.string().min(1) })
@@ -124,7 +135,7 @@ export function makeCodexTools(definition: AgentDefinitionType<unknown>, root: s
       // Tempo esgotado ou saída acima do maxBuffer matam o processo: sem código de saída, o resultado não foi verificado.
       const failure=error as {stdout?:string;stderr?:string;code?:number|string;killed?:boolean}
       const interrupted=Boolean(failure.killed)||failure.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
-      throw new Error(formatCommandOutcome({exitCode:typeof failure.code==='number'?failure.code:undefined,interrupted,output:(failure.stdout || '')+(failure.stderr || 'Command failed')}))
+      throw new CommandFailure({exitCode:typeof failure.code==='number'?failure.code:undefined,interrupted,output:(failure.stdout || '')+(failure.stderr || 'Command failed')})
     }
   })
   const gitCommands = definition.allowedTools.flatMap(rule => rule.match(/^Bash\((git (?:diff|status|log)):\*\)$/)?.[1] ?? [])

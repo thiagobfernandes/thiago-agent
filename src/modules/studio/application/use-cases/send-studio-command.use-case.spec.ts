@@ -20,3 +20,12 @@ describe('SendStudioCommandUseCase', () => {
     expect(studioOwnerChannel.sendOwnerMessage).not.toHaveBeenCalled()
   })
 })
+
+it('passes the retry key and original whitespace through for owner messages', async () => {
+  const clientId = '27069e63-a296-4655-a36e-12bbc8becf9f'
+  const channel = { findOwnerChatId: vi.fn(), sendOwnerMessage: vi.fn(async () => 'studio-' + clientId) }
+  const text = '\tcode\n  '
+  const result = await new SendStudioCommandUseCase(channel).execute({ command: StudioCommandEnum.MESSAGE, text, clientId })
+  expect(channel.sendOwnerMessage).toHaveBeenCalledWith(text, clientId)
+  expect(result.messageId).toBe('studio-' + clientId)
+})

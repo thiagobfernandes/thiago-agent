@@ -74,8 +74,8 @@ export class StudioReadTypeormRepository extends StudioReadRepositoryPort {
     return (await this.query(PROJECTS_SQL)).map(mapProject)
   }
 
-  async findTasks({ projectSlug, statuses, limit }: StudioTaskFilterType): Promise<StudioTaskType[]> {
-    return (await this.query(TASKS_SQL, [projectSlug ?? null, statuses?.length ? statuses : null, limit])).map(mapTask)
+  async findTasks({ projectSlug, statuses, limit, offset }: StudioTaskFilterType): Promise<StudioTaskType[]> {
+    return (await this.query(TASKS_SQL, [projectSlug ?? null, statuses?.length ? statuses : null, limit, offset ?? 0])).map(mapTask)
   }
 
   async findTaskByCode(code: string): Promise<StudioTaskDetailType | undefined> {
@@ -143,10 +143,12 @@ export class StudioReadTypeormRepository extends StudioReadRepositoryPort {
     }))
   }
 
-  async findMessages(requesterId: string, after: Date | undefined, limit: number): Promise<StudioMessageType[]> {
-    const rows = await this.query(MESSAGES_SQL, [requesterId, after ?? null, limit])
-    return rows.reverse().map((message) => ({
+  async findMessages(requesterId: string, after: Date | undefined, limit: number, before?: string, since?: string): Promise<StudioMessageType[]> {
+    const rows = await this.query(MESSAGES_SQL, [requesterId, after ?? null, limit, before ?? null, since ?? null])
+    return (since ? rows : rows.reverse()).map((message) => ({
       id: message.id,
+      commandId: message.command_id ?? undefined,
+      linkedRuns: message.linked_runs ?? undefined,
       role: message.role,
       text: message.text,
       taskId: message.task_id ?? undefined,
@@ -200,6 +202,7 @@ function mapProject(row: RowType): StudioProjectType {
 
 function mapTask(row: RowType): StudioTaskType {
   return {
+    matchingTotal: row.matching_total,
     id: row.id,
     code: row.code,
     title: row.title,
@@ -225,6 +228,7 @@ function mapAgentRun(row: RowType): StudioAgentRunType {
     id: row.id,
     executionTaskId: row.execution_task_id ?? undefined,
     taskCode: row.task_code ?? undefined,
+    project: row.project ?? undefined,
     agentId: row.agent_id,
     agentRole: row.agent_role,
     provider: row.provider,
@@ -236,7 +240,6 @@ function mapAgentRun(row: RowType): StudioAgentRunType {
     turns: row.turns ?? undefined,
     totalTokens: row.total_tokens ?? undefined,
     costUsd: row.cost_usd ?? undefined,
-    errorMessage: row.error_message ?? undefined,
   }
 }
 

@@ -14,7 +14,7 @@ import { SpecialistEnum } from './specialist.enum.js'
 // Contrato do anexo B: o James descreve a intenção; o efeito é decidido no backend (resolveConversationDecision).
 const ConversationIntentSchema = z.object({
   intent: z.enum(ConversationIntentEnum),
-  reply: z.string(),
+  reply: z.string().describe('Resposta pública única para Studio e WhatsApp, em português natural. Comece pelo resultado. Use Markdown nos exemplos técnicos, com quebras reais na string e blocos separados por linguagem. Respeite as regras específicas da intenção.'),
   projectSlug: z
     .string()
     .optional()

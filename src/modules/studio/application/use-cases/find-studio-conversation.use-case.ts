@@ -5,6 +5,8 @@ import { StudioReadRepositoryPort } from '../../domain/ports/studio-read.reposit
 import type { StudioMessageType } from '../../domain/types/studio.type.js'
 
 export type FindStudioConversationDTO = {
+  before?: string
+  since?: string
   after?: Date
   limit: number
 }
@@ -16,8 +18,8 @@ export class FindStudioConversationUseCase implements UseCasePort<FindStudioConv
     private readonly studioOwnerChannel: StudioOwnerChannelPort,
   ) {}
 
-  async execute({ after, limit }: FindStudioConversationDTO): Promise<StudioMessageType[]> {
+  async execute({ after, limit, before, since }: FindStudioConversationDTO): Promise<StudioMessageType[]> {
     const ownerChatId = await this.studioOwnerChannel.findOwnerChatId()
-    return this.studioReadRepository.findMessages(ownerChatId, after, limit)
+    return this.studioReadRepository.findMessages(ownerChatId, after, limit, before, since)
   }
 }

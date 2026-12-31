@@ -1,4 +1,5 @@
 import { redactSecretText } from '../../application/secret-text.redactor.js'
+import { activity } from '../domain/activity.js'
 import { repositoryAudit } from './repository-audit.tool.js'
 import { Operation } from '../domain/operation-policy.js'
 import { INVALID_STRUCTURED_OUTPUT } from '../domain/agent-output.error.js'
@@ -261,6 +262,7 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
           CorrelationContext.assign({ sessionId: id })
           await this.agentExecutionTracker.recordSession(execution, id, model)
         },
+        observe: (event) => this.agentExecutionTracker.observe?.(execution, event),
         onTool: async (name) => {
           await this.agentExecutionTracker.recordProgress(execution)
           await this.agentExecutionTracker.recordToolRequest(execution, name)
@@ -390,6 +392,22 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
     const systemPrompt = await this.composeSystemPrompt(definition)
     const tokenHooks = meter ? this.buildTokenHooks(definition, meter, agentExecutionEntity.id) : undefined
     const options = { ...this.buildOptions(definition, input, model, tokenHooks), systemPrompt }
+    const requested = new Map<string, { tool: string; input: { command?: string; path?: string } }>()
+    const canceled = new Set<string>()
+    options.hooks = {
+      ...options.hooks,
+      PostToolUseFailure: [
+        ...(options.hooks?.PostToolUseFailure ?? []),
+        {
+          hooks: [
+            async (hook) => {
+              if (hook.hook_event_name === 'PostToolUseFailure' && hook.is_interrupt && canceled.size < 256) canceled.add(hook.tool_use_id)
+              return {}
+            },
+          ],
+        },
+      ],
+    }
     const stream = queryAfterQuotaCheck(input.prompt, options)
     let requestedTool = false
     for await (const message of stream) {
@@ -404,12 +422,18 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
       }
       // Nova tentativa da API é espera, não progresso.
       if (!(message.type === 'system' && message.subtype === 'api_retry')) await this.agentExecutionTracker.recordProgress(agentExecutionEntity)
-      await this.trackStreamMessage(message, agentExecutionEntity)
+      await this.trackStreamMessage(message, agentExecutionEntity, requested, canceled, options.cwd)
     }
     throw new DomainException(`run-agent-${definition.name}`, 'no result', 'agent finished without a result message', ExceptionStatusEnum.INTERNAL)
   }
 
-  private async trackStreamMessage(message: SDKMessage, agentExecutionEntity: AgentExecutionEntity): Promise<void> {
+  private async trackStreamMessage(
+    message: SDKMessage,
+    agentExecutionEntity: AgentExecutionEntity,
+    requested: Map<string, { tool: string; input: { command?: string; path?: string } }>,
+    canceled: Set<string>,
+    workspace?: string,
+  ): Promise<void> {
     if (message.type === 'system' && message.subtype === 'init') {
       CorrelationContext.assign({ sessionId: message.session_id })
       await this.agentExecutionTracker.recordSession(agentExecutionEntity, message.session_id, message.model)
@@ -424,7 +448,50 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
       })
       return
     }
+    const observe = (event: import('../domain/activity.js').Observation) => this.agentExecutionTracker.observe?.(agentExecutionEntity, event)
+    if (message.type === 'tool_progress') observe({ id: message.tool_use_id, tool: message.tool_name, phase: 'running' })
+    if (message.type === 'user' && Array.isArray(message.message.content)) {
+      for (const block of message.message.content)
+        if (block.type === 'tool_result') {
+          const id = block.tool_use_id
+          const action = requested.get(id)
+          const result = message.tool_use_result
+          const exitCode = result && typeof result === 'object' && 'exitCode' in result ? result.exitCode : undefined
+          const file = result && typeof result === 'object' && 'file' in result ? result.file : undefined
+          const range =
+            file && typeof file === 'object' && 'startLine' in file && 'numLines' in file ? { start: file.startLine, count: file.numLines } : undefined
+          observe({
+            ...action,
+            id,
+            phase: canceled.delete(id) ? 'canceled' : block.is_error ? 'failed' : 'success',
+            output: action?.tool === 'Read' ? undefined : block.content,
+            range,
+            exitCode,
+          })
+          requested.delete(id)
+        }
+    }
     if (message.type === 'assistant') {
+      for (const block of message.message.content)
+        if (block.type === 'tool_use') {
+          const input = block.input
+          const normalized =
+            workspace &&
+            input &&
+            typeof input === 'object' &&
+            'file_path' in input &&
+            typeof input.file_path === 'string' &&
+            path.isAbsolute(input.file_path) &&
+            !input.file_path.split('/').includes('..')
+              ? { ...input, file_path: path.relative(workspace, input.file_path) }
+              : input
+          const event = { id: block.id, tool: block.name, input: normalized, phase: 'requested' as const }
+          observe(event)
+          if (block.id && requested.size < 256) {
+            const { cmd, path, tool } = activity(event).details
+            requested.set(block.id, { tool, input: { command: cmd, path } })
+          }
+        }
       for (const requestedTool of this.extractRequestedTools(message)) {
         await this.agentExecutionTracker.recordToolRequest(agentExecutionEntity, requestedTool.toolName, requestedTool.skillName)
       }

@@ -1,3 +1,4 @@
+import {formatReply} from '../format-reply.js'
 import { Injectable, Logger } from '@nestjs/common'
 import { UseCasePort } from '../../../../shared/application/ports/use-case.port.js'
 import { LogEventEnum } from '../../../../shared/observability/logger/log-event.enum.js'
@@ -56,7 +57,7 @@ export class ReceiveWhatsAppMessageUseCase implements UseCasePort<WhatsAppIncomi
     const message = text ?? `Te mandei o documento ${incomingDocument?.fileName}.`
     const conversationReplyDTO = await this.handleConversationMessageOrNotify(whatsAppIncomingMessage, message, document)
     if (conversationReplyDTO.duplicate) return conversationReplyDTO
-    await this.whatsAppMessenger.sendText(whatsAppIncomingMessage.chatJid, conversationReplyDTO.reply)
+    await this.whatsAppMessenger.sendText(whatsAppIncomingMessage.chatJid, formatReply(conversationReplyDTO.reply))
     await this.confirmReplySent(whatsAppIncomingMessage.chatJid, conversationReplyDTO)
     await this.restartWhenRequested(whatsAppIncomingMessage.chatJid, conversationReplyDTO)
     return conversationReplyDTO

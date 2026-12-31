@@ -16,7 +16,9 @@ export class SendStudioCommandUseCase implements UseCasePort<StudioCommandType, 
 
   async execute(studioCommand: StudioCommandType): Promise<StudioCommandOutputDTO> {
     const text = buildStudioCommandText(studioCommand)
-    const messageId = await this.studioOwnerChannel.sendOwnerMessage(text)
+    const messageId = studioCommand.clientId
+      ? await this.studioOwnerChannel.sendOwnerMessage(text, studioCommand.clientId)
+      : await this.studioOwnerChannel.sendOwnerMessage(text)
     return { messageId, text }
   }
 }

@@ -1,3 +1,4 @@
+import { ActivityController } from './presentation/http/activity.controller.js'
 import { Module } from '@nestjs/common'
 import { WhatsAppModule } from '../whatsapp/index.js'
 import { FindStudioAgentRunsUseCase } from './application/use-cases/find-studio-agent-runs.use-case.js'
@@ -17,7 +18,7 @@ import { StudioController } from './presentation/http/studio.controller.js'
 
 @Module({
   imports: [WhatsAppModule],
-  controllers: [StudioController],
+  controllers: [StudioController, ActivityController],
   providers: [
     FindStudioOverviewUseCase,
     FindStudioProjectsUseCase,

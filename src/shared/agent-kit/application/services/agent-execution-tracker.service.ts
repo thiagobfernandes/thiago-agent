@@ -1,3 +1,4 @@
+import { activity, type Observation } from '../../domain/activity.js'
 import { Injectable, Logger } from '@nestjs/common'
 import { LogEventEnum } from '../../../observability/logger/log-event.enum.js'
 import { LogFieldsType } from '../../../observability/logger/log-fields.type.js'
@@ -69,6 +70,23 @@ export class AgentExecutionTrackerService {
     this.logger.debug({ ...this.buildLogFields(LogEventEnum.AGENT_TOOL_REQUESTED, agentExecutionEntity), toolName, skillName })
   }
 
+  private pending = 0
+  private tail = Promise.resolve()
+  observe(execution: AgentExecutionEntity, event: Observation) {
+    if (this.pending >= 128) return
+    try {
+      const safe = activity(event)
+      this.pending++
+      this.tail = this.tail
+        .then(() => this.agentExecutionRepository.appendAction?.(execution.id, safe))
+        .catch(() => undefined)
+        .finally(() => {
+          this.pending--
+        })
+    } catch {
+      /* telemetry is optional */
+    }
+  }
   async recordApiRetry(agentExecutionEntity: AgentExecutionEntity, agentApiRetry: AgentApiRetryType): Promise<void> {
     await this.appendEvent(agentExecutionEntity, AgentExecutionEventTypeEnum.API_RETRY, 'model api retry', { ...agentApiRetry })
     this.logger.warn({ ...this.buildLogFields(LogEventEnum.AGENT_API_RETRY, agentExecutionEntity), ...agentApiRetry })

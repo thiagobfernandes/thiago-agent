@@ -58,6 +58,7 @@ export class StudioController {
   async findTasks(@Query({ schema: StudioSchema.tasksQuery }) studioTasksQuery: StudioTasksQueryType): Promise<ResponseDTO<StudioTaskType[]>> {
     const studioTasks = await this.findStudioTasksUseCase.execute({
       projectSlug: studioTasksQuery.project,
+      offset: studioTasksQuery.offset,
       statuses: studioTasksQuery.status?.split(STATUS_SEPARATOR).filter(Boolean),
       limit: studioTasksQuery.limit,
     })

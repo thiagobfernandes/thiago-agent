@@ -11,11 +11,19 @@ export class WhatsAppStudioOwnerChannelAdapter extends StudioOwnerChannelPort {
     super()
   }
 
+  private recent?: { id: string; until: number }
+  cachedOwnerChatId() {
+    return this.recent && this.recent.until > Date.now() ? this.recent.id : undefined
+  }
   async findOwnerChatId(): Promise<string> {
-    return (await this.resolveOwnerChatUseCase.execute()).chatJid
+    const cached = this.cachedOwnerChatId()
+    if (cached) return cached
+    const id = (await this.resolveOwnerChatUseCase.execute()).chatJid
+    this.recent = { id, until: Date.now() + 60000 }
+    return id
   }
 
-  async sendOwnerMessage(text: string): Promise<string> {
-    return (await this.receiveOwnerStudioMessageUseCase.execute({ text })).messageId
+  async sendOwnerMessage(text: string, clientId?: string): Promise<string> {
+    return (await this.receiveOwnerStudioMessageUseCase.execute({ text, clientId })).messageId
   }
 }

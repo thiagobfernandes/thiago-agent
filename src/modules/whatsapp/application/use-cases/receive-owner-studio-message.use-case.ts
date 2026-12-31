@@ -19,9 +19,9 @@ export class ReceiveOwnerStudioMessageUseCase implements UseCasePort<ReceiveOwne
     private readonly receiveWhatsAppMessageUseCase: ReceiveWhatsAppMessageUseCase,
   ) {}
 
-  async execute({ text }: ReceiveOwnerStudioMessageDTO): Promise<OwnerStudioMessageOutputDTO> {
+  async execute({ text, clientId }: ReceiveOwnerStudioMessageDTO): Promise<OwnerStudioMessageOutputDTO> {
     const { ownerPhone, chatJid } = await this.resolveOwnerChatUseCase.execute()
-    const messageId = STUDIO_MESSAGE_PREFIX + randomUUID()
+    const messageId = STUDIO_MESSAGE_PREFIX + (clientId ?? randomUUID())
     void this.deliverSafely({ messageId, chatJid, senderPhone: ownerPhone, text, sentAt: new Date() })
     return { messageId }
   }

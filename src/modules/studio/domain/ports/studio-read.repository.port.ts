@@ -19,5 +19,5 @@ export abstract class StudioReadRepositoryPort {
   abstract findInbox(): Promise<StudioInboxType>
   abstract findAgentRuns(studioAgentRunFilter: StudioAgentRunFilterType): Promise<StudioAgentRunType[]>
   abstract findAgents(since: Date): Promise<StudioAgentType[]>
-  abstract findMessages(requesterId: string, after: Date | undefined, limit: number): Promise<StudioMessageType[]>
+  abstract findMessages(requesterId: string, after: Date | undefined, limit: number, before?: string, since?: string): Promise<StudioMessageType[]>
 }

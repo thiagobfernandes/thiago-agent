@@ -125,6 +125,7 @@ function buildTracker() {
   return {
     start: vi.fn(async (startProps) => AgentExecutionEntity.start(startProps)),
     recordSession: vi.fn(async () => undefined),
+    observe:vi.fn(),
     recordToolRequest: vi.fn(async () => undefined),
     recordProgress: vi.fn(),
     runWithHeartbeat: vi.fn((_execution: unknown, run: () => Promise<unknown>) => run()),
@@ -157,15 +158,18 @@ describe('ClaudeAgentSdkRuntime', () => {
         message: {
           content: [
             { type: 'text', text: 'segredo' },
-            { type: 'tool_use', name: 'Read', input: { file_path: '/x' } },
+            { type: 'tool_use', id: 'read1', name: 'Read', input: { file_path: '/x' } },
           ],
         },
       },
+      { type: 'tool_progress', tool_use_id: 'read1', tool_name: 'Read' },
+      { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'read1', content: 'private' }] } },
       buildResultMessage({ subtype: 'success', result: 'aprovado', is_error: false }),
     ])
 
     const agentExecutionResult = await buildRuntime(agentExecutionTracker).run(reviewerDefinition, { prompt: 'p', taskId: 'task-1' })
 
+    expect(agentExecutionTracker.observe.mock.calls.map(([, event]) => event.phase)).toEqual(['requested', 'running', 'success'])
     expect(agentExecutionTracker.start).toHaveBeenCalledWith(
       expect.objectContaining({ taskId: 'task-1', agentId: 'reviewer', agentRole: AgentRoleEnum.REVIEWER, provider: AgentProviderEnum.ANTHROPIC }),
     )
@@ -696,14 +700,14 @@ describe('ClaudeAgentSdkRuntime token optimization', () => {
 
   afterEach(() => vi.unstubAllEnvs())
 
-  it('should send the same hooks and no effort as before when the meter and the effort policy are off', async () => {
+  it('should preserve protection and track interruptions without effort as before when the meter and the effort policy are off', async () => {
     vi.stubEnv('AGENT_TOKEN_METER', 'false')
     mockSdkStream([buildResultMessage({ subtype: 'success', result: 'ok' })])
 
     await buildRuntime().run(reviewerDefinition, { prompt: 'p' })
 
     const queryOptions = findQueryOptions()
-    expect(Object.keys(queryOptions.hooks ?? {})).toEqual(['PreToolUse'])
+    expect(Object.keys(queryOptions.hooks ?? {})).toEqual(['PreToolUse', 'PostToolUseFailure'])
     expect(queryOptions.hooks?.PreToolUse?.map(({ matcher }) => matcher)).not.toContain('Read')
     expect(queryOptions).not.toHaveProperty('effort')
   })
