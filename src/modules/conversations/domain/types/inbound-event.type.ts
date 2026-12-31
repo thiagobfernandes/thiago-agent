@@ -14,4 +14,5 @@ export type InboundEventType = InboundEventKeyType & {
   claimedAt: Date
   requestMessageId?: string
   replyMessageId?: string
+  studioDemandId?: string
 }

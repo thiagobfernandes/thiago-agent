@@ -1,6 +1,7 @@
 // Adaptar apenas na saída. O texto registrado, mensagens encaminhadas e comandos permanecem intactos.
 export function formatReply(text: string) {
   let marker = ''
+  let inline = ''
   return text
     .split('\n')
     .map((line) => {
@@ -8,6 +9,13 @@ export function formatReply(text: string) {
         if (line.trim() === marker) {
           marker = ''
           return '```'
+        }
+        return line
+      }
+      if (inline || (/`/.test(line) && !/^ {0,3}[`~]{3,}/.test(line))) {
+        for (const [ticks] of line.matchAll(/`+/g)) {
+          if (!inline) inline = ticks
+          else if (inline === ticks) inline = ''
         }
         return line
       }

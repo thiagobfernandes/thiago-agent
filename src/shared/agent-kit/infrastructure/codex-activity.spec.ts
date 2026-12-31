@@ -70,3 +70,16 @@ it('observes dynamic tool calls exactly once, including rejected edits', async (
     await rm(workspace, { recursive: true, force: true })
   }
 })
+
+import { codexActivity } from './codex-activity.js'
+it('limits patch evidence to successful safe changes and preserves terminal phases', () => {
+  const events: ReturnType<typeof activity>[] = []
+  const notify = codexActivity((e) => events.push(activity(e)))
+  for (const status of ['completed', 'failed', 'interrupted']) {
+    notify('item/completed', {
+      item: { id: status, type: 'fileChange', status, changes: [{ path: 'src/main.ts', diff: '@@ -1 +1 @@\n-return false\n+return true\n' }] },
+    })
+  }
+  expect(events.map((e) => e.phase)).toEqual(['success', 'failed', 'canceled'])
+  expect(events.map((e) => e.details.diff)).toEqual(['-return false\n+return true', undefined, undefined])
+})

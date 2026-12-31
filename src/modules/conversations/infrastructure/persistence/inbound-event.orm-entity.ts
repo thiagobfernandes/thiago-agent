@@ -33,6 +33,9 @@ export class InboundEventOrmEntity {
   @Column({ type: 'uuid', name: 'reply_message_id', nullable: true })
   replyMessageId: string | null
 
+  @Column({ type: 'uuid', name: 'studio_demand_id', nullable: true })
+  studioDemandId: string | null
+
   toModel(): InboundEventType {
     return {
       channel: this.channel,
@@ -42,6 +45,7 @@ export class InboundEventOrmEntity {
       claimedBy: this.claimedBy,
       claimedAt: this.claimedAt,
       requestMessageId: this.requestMessageId ?? undefined,
+      studioDemandId: this.studioDemandId ?? undefined,
       replyMessageId: this.replyMessageId ?? undefined,
     }
   }

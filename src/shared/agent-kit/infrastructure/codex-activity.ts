@@ -7,7 +7,7 @@ const itemSchema = z.object({
   command: z.string().optional(),
   aggregatedOutput: z.string().nullish(),
   exitCode: z.number().nullish(),
-  changes: z.array(z.object({ path: z.string() })).optional(),
+  changes: z.array(z.object({ path: z.string(), diff: z.string().optional() })).optional(),
 })
 // Dynamic tools are observed around tool.call only. Never accumulate arbitrary output fragments.
 export function codexActivity(emit?: (event: Observation) => void) {
@@ -29,10 +29,20 @@ export function codexActivity(emit?: (event: Observation) => void) {
     const parsed = itemSchema.safeParse(params.item)
     if (!parsed.success) return
     const item = parsed.data
+    const patch = item.changes?.length === 1 ? item.changes[0] : undefined
+    const lines = patch?.diff && patch.diff.length <= 16000 ? patch.diff.split('\n') : []
+    const removed = lines.filter((line) => line.startsWith('-') && !line.startsWith('---'))
+    const added = lines.filter((line) => line.startsWith('+') && !line.startsWith('+++'))
+    const pair = removed.length === 1 && added.length === 1
     const event: Observation = {
       id: item.id,
       tool: item.type === 'commandExecution' ? 'Bash' : item.type === 'fileChange' ? 'Patch' : 'MCP',
-      input: { command: item.command, path: item.changes?.length === 1 ? item.changes[0].path : undefined },
+      input: {
+        before: pair ? removed[0].slice(1) : undefined,
+        after: pair ? added[0].slice(1) : undefined,
+        command: item.command,
+        path: item.changes?.length === 1 ? item.changes[0].path : undefined,
+      },
       output: item.aggregatedOutput,
       exitCode: item.exitCode,
       phase:

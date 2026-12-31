@@ -8,7 +8,7 @@ const ACTIVE_STATUSES = `('todo', 'in_development', 'in_review', 'documentation'
 
 const TASK_COLUMNS = `pt.id, pt.code, pt.title, pt.status::text AS status, pt.type::text AS type, pt.priority::text AS priority,
   p.slug AS project_slug, p.name AS project_name, root.code AS demand_code, pt.operation->>'category' AS operation_category,
-  pt.blocked_reason, t.status::text AS execution_status, agent.agent_role::text AS current_agent, agent.status::text AS current_agent_status,
+  pt.assigned_agent::text, (SELECT summary FROM task_activities WHERE project_task_id=pt.id ORDER BY created_at DESC,id DESC LIMIT 1) AS progress, pt.blocked_reason, t.status::text AS execution_status, agent.agent_role::text AS current_agent, agent.status::text AS current_agent_status,
   pt.total_cost_usd::float AS total_cost_usd, pt.created_at, pt.updated_at`
 
 const TASK_JOINS = `JOIN projects p ON p.id = pt.project_id
@@ -30,7 +30,7 @@ FROM projects p LEFT JOIN project_tasks pt ON pt.project_id = p.id
 WHERE p.status <> 'archived'
 GROUP BY p.id ORDER BY p.name`
 
-export const TASKS_SQL = `SELECT count(*) OVER()::int AS matching_total, ${TASK_COLUMNS}
+export const TASKS_SQL = `SELECT count(*) OVER()::int AS matching_total, md5(string_agg(pt.id::text || ':' || pt.xmin::text, ',' ) OVER (ORDER BY pt.updated_at DESC,pt.id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)) AS revision, ${TASK_COLUMNS}
 FROM project_tasks pt
 ${TASK_JOINS}
 WHERE ($1::text IS NULL OR p.slug = $1) AND ($2::text[] IS NULL OR pt.status::text = ANY($2))
@@ -114,10 +114,18 @@ ${TASK_JOINS}
 WHERE pt.status = 'blocked'
 ORDER BY pt.updated_at DESC`
 
-export const MESSAGES_SQL = `SELECT m.id, e.event_id AS command_id, m.role::text AS role, m.text, m.task_id::text AS task_id, m.created_at,
- (SELECT json_agg(r) FROM (SELECT a.id,a.agent_role AS "agentRole",a.agent_id AS "agentId",a.task_id AS "executionTaskId",a.provider,a.model,a.status,a.started_at AS "startedAt",a.duration_ms AS "durationMs" FROM agent_executions a WHERE a.task_id=m.task_id ORDER BY a.started_at DESC,a.id LIMIT 8) r) AS linked_runs
+export const MESSAGES_SQL = `SELECT m.id, e.event_id AS command_id,e.status::text AS turn_status,root.code AS demand_code,root.status::text AS demand_status, m.role::text AS role, m.text, m.task_id::text AS task_id, m.created_at,
+ (SELECT json_agg(r) FROM (SELECT a.id,a.agent_role AS "agentRole",a.agent_id AS "agentId",a.task_id AS "executionTaskId",a.provider,a.model,a.status,a.started_at AS "startedAt",a.duration_ms AS "durationMs"
+ FROM agent_executions a
+ WHERE a.task_id=ANY(array_append(
+   ARRAY(SELECT job.id::uuid FROM project_tasks child
+     CROSS JOIN LATERAL jsonb_array_elements_text(child.execution_task_ids) job(id)
+     WHERE root.id IS NOT NULL AND child.project_id=root.project_id AND (child.id=root.id OR child.demand_id=root.id)),
+   m.task_id)) ORDER BY a.started_at DESC,a.id LIMIT 51) r) AS linked_runs
 FROM conversation_messages m JOIN conversations c ON c.id = m.conversation_id
-LEFT JOIN inbound_events e ON e.channel=c.channel AND e.requester_id=c.requester_id AND e.request_message_id=m.id AND e.event_id ~ '^studio-[a-f0-9-]{36}$'
+LEFT JOIN inbound_events e ON e.channel='WHATSAPP' AND e.requester_id=c.requester_id AND e.request_message_id=m.id AND e.event_id ~ '^studio-[a-f0-9-]{36}$'
+LEFT JOIN inbound_events response ON response.channel='WHATSAPP' AND response.requester_id=c.requester_id AND response.reply_message_id=m.id
+LEFT JOIN project_tasks root ON root.id=response.studio_demand_id
 WHERE c.requester_id = $1 AND c.channel='WHATSAPP' AND ($2::timestamptz IS NULL OR m.created_at > $2)
 AND ($4::uuid IS NULL OR (m.created_at,m.id)<(SELECT created_at,id FROM conversation_messages WHERE id=$4 AND conversation_id=c.id))
 AND ($5::uuid IS NULL OR (m.created_at,m.id)>(SELECT created_at,id FROM conversation_messages WHERE id=$5 AND conversation_id=c.id))

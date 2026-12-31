@@ -46,8 +46,8 @@ export class InboundEventService {
   }
 
   // Chamado na mesma transação que grava a resposta no histórico.
-  async recordReply(inboundEventKey: InboundEventKeyType, replyMessageId: string): Promise<void> {
-    await this.inboundEventRepository.recordReply(inboundEventKey, replyMessageId)
+  async recordReply(inboundEventKey: InboundEventKeyType, replyMessageId: string, studioDemandId?: string): Promise<void> {
+    await this.inboundEventRepository.recordReply(inboundEventKey, replyMessageId, studioDemandId)
   }
 
   async markSent(inboundEventKey: InboundEventKeyType): Promise<void> {

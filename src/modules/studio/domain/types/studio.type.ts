@@ -10,6 +10,9 @@ export type StudioProjectType = {
 }
 
 export type StudioTaskType = {
+  revision?: string
+  assignedAgent?: string
+  progress?: string
   matchingTotal?: number
   id: string
   code: string
@@ -122,6 +125,10 @@ export type StudioInboxType = {
 
 export type StudioMessageType = {
   commandId?: string
+  turnStatus?: string
+  demandCode?: string
+  demandStatus?: string
+  runsTruncated?: boolean
   linkedRuns?: StudioAgentRunType[]
   id: string
   role: string

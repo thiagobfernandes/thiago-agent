@@ -148,7 +148,11 @@ export class StudioReadTypeormRepository extends StudioReadRepositoryPort {
     return (since ? rows : rows.reverse()).map((message) => ({
       id: message.id,
       commandId: message.command_id ?? undefined,
-      linkedRuns: message.linked_runs ?? undefined,
+      turnStatus: message.turn_status ?? undefined,
+      demandCode: message.demand_code ?? undefined,
+      demandStatus: message.demand_status ?? undefined,
+      linkedRuns: message.linked_runs?.slice(0, 50),
+      runsTruncated: message.linked_runs?.length > 50,
       role: message.role,
       text: message.text,
       taskId: message.task_id ?? undefined,
@@ -202,6 +206,9 @@ function mapProject(row: RowType): StudioProjectType {
 
 function mapTask(row: RowType): StudioTaskType {
   return {
+    revision: row.revision,
+    assignedAgent: row.assigned_agent ?? undefined,
+    progress: row.progress ?? undefined,
     matchingTotal: row.matching_total,
     id: row.id,
     code: row.code,

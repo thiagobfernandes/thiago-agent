@@ -15,5 +15,6 @@ export const ACTIVITY_SQL = `WITH recent AS (
 SELECT runs.*,coalesce(actions.items,'[]') AS actions FROM runs
 LEFT JOIN LATERAL (SELECT json_agg(item ORDER BY item.seq::bigint) AS items FROM (
  SELECT seq::text AS seq,call_key AS call,phase,details,created_at AS at FROM studio_actions
- WHERE execution_id=runs.id AND created_at>now()-interval '1 day' ORDER BY studio_actions.seq DESC LIMIT (CASE WHEN $1::uuid IS NULL THEN 1 ELSE 50 END)
+ WHERE execution_id=runs.id AND created_at>now()-interval '1 day' AND ($3::bigint IS NULL OR seq>$3)
+ ORDER BY CASE WHEN $3::bigint IS NOT NULL THEN studio_actions.seq END,studio_actions.seq DESC LIMIT (CASE WHEN $1::uuid IS NULL THEN 1 ELSE 51 END)
 ) item) actions ON true ORDER BY (runs.status='RUNNING') DESC,runs."startedAt" DESC,runs.id`

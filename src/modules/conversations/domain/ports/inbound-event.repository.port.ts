@@ -8,7 +8,7 @@ export abstract class InboundEventRepositoryPort {
   abstract takeOver(inboundEventKey: InboundEventKeyType, claimedBy: string, staleBefore: Date): Promise<boolean>
   abstract findOne(inboundEventKey: InboundEventKeyType): Promise<InboundEventType | undefined>
   abstract recordRequest(inboundEventKey: InboundEventKeyType, requestMessageId: string): Promise<void>
-  abstract recordReply(inboundEventKey: InboundEventKeyType, replyMessageId: string): Promise<void>
+  abstract recordReply(inboundEventKey: InboundEventKeyType, replyMessageId: string, studioDemandId?: string): Promise<void>
   abstract markSent(inboundEventKey: InboundEventKeyType): Promise<void>
   abstract release(inboundEventKey: InboundEventKeyType): Promise<void>
 }

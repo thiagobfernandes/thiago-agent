@@ -126,8 +126,8 @@ export class ReceiveWhatsAppMessageUseCase implements UseCasePort<WhatsAppIncomi
   private async sendProcessingNotice(chatJid: string): Promise<void> {
     try {
       await this.whatsAppMessenger.sendText(chatJid, PROCESSING_NOTICE_TEXT)
-    } catch (error) {
-      this.logger.warn({ event: LogEventEnum.WHATSAPP_PROCESSING_NOTICE_FAILED, error })
+    } catch {
+      this.logger.warn({ event: LogEventEnum.WHATSAPP_PROCESSING_NOTICE_FAILED })
     }
   }
 
@@ -136,8 +136,8 @@ export class ReceiveWhatsAppMessageUseCase implements UseCasePort<WhatsAppIncomi
     if (!conversationReplyDTO.eventId) return
     try {
       await this.confirmReplySentUseCase.execute({ channel: ConversationChannelEnum.WHATSAPP, requesterId: chatJid, eventId: conversationReplyDTO.eventId })
-    } catch (error) {
-      this.logger.warn({ event: LogEventEnum.CONVERSATION_REPLY_CONFIRMATION_FAILED, error })
+    } catch {
+      this.logger.warn({ event: LogEventEnum.CONVERSATION_REPLY_CONFIRMATION_FAILED })
     }
   }
 
@@ -148,8 +148,8 @@ export class ReceiveWhatsAppMessageUseCase implements UseCasePort<WhatsAppIncomi
       const applicationRestartOutputDTO = await this.restartApplicationUseCase.execute()
       if (applicationRestartOutputDTO.restartScheduled) return
       await this.sendRestartFailure(chatJid, applicationRestartOutputDTO.failureReason)
-    } catch (error) {
-      this.logger.error({ event: LogEventEnum.APPLICATION_RESTART_FAILED, error })
+    } catch {
+      this.logger.error({ event: LogEventEnum.APPLICATION_RESTART_FAILED })
       await this.sendRestartFailure(chatJid, UNEXPECTED_RESTART_FAILURE_REASON)
     }
   }

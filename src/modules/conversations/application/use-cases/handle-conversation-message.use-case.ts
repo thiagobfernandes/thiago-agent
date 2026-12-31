@@ -169,7 +169,8 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     const contextProject = scope?.project?.slug
     const replyContext: ReplyContextType = { contextProject, inboundEventKey }
     const currentRequestMessageId =
-      requestMessageId ?? (await this.recordRequest(conversationEntity, buildRequestEnvelope({ instruction: text, document }), replyContext))
+      requestMessageId ??
+      (await this.unitOfWork.run(() => this.recordRequest(conversationEntity, buildRequestEnvelope({ instruction: text, document }), replyContext)))
     // Memória só do dono e do escopo da rodada; a conta pessoal nunca recebe o que veio de contexto de trabalho.
     const memoryScope = ownerMessageId ? buildMemoryScope(requesterId, scope?.project) : undefined
     const directiveScope: DirectiveScopeType | undefined = ownerMessageId
@@ -180,7 +181,11 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     const pendingEnvelope = conversationEntity.pendingPlan ? parseRequestEnvelope(conversationEntity.pendingPlan) : undefined
     const approvalRequestOpen = isApprovalRequestOpen(recentMessages, pendingEnvelope?.instruction)
     let change: AtlasTurn['pending'] | null | undefined
+    let studioDemandId: string | undefined
     const turn: AtlasTurn = {
+      linkDemand: (id) => {
+        studioDemandId = id
+      },
       pending,
       previous: recentMessages
         .filter((message) => message.isFromRequester())
@@ -201,7 +206,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
           else conversationEntity.closePlanning()
           await this.conversationHistory.saveConversation(conversationEntity)
         }
-        await this.appendAssistantMessage({ conversationId: conversationEntity.id, text: reply }, managedReplyContext)
+        await this.appendAssistantMessage({ conversationId: conversationEntity.id, text: reply, studioDemandId }, managedReplyContext)
         return this.buildReply(
           conversationEntity,
           { action: change ? ConversationActionEnum.PROPOSE_PLAN : ConversationActionEnum.REPLY, reply },
@@ -369,8 +374,8 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     if (!operationalCommand) return undefined
     try {
       return await this.operationalQueries?.answer(operationalCommand)
-    } catch (error) {
-      this.logger.warn({ event: LogEventEnum.DEMAND_STATUS_UNAVAILABLE, error })
+    } catch {
+      this.logger.warn({ event: LogEventEnum.DEMAND_STATUS_UNAVAILABLE })
       return DIAGNOSTIC_UNAVAILABLE_REPLY
     }
   }
@@ -408,8 +413,8 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
   private async findDemandStatus(requesterId: string, text: string, scope: ConversationScopeType | undefined): Promise<string | undefined> {
     try {
       return await this.atlas?.demandStatus(requesterId, text, scope)
-    } catch (error) {
-      this.logger.warn({ event: LogEventEnum.DEMAND_STATUS_UNAVAILABLE, error })
+    } catch {
+      this.logger.warn({ event: LogEventEnum.DEMAND_STATUS_UNAVAILABLE })
       return DEMAND_STATUS_UNAVAILABLE
     }
   }
@@ -486,7 +491,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
 
   // Sempre dentro da transação da resposta: gravar a resposta e marcar o evento como respondido é um passo só.
   private async appendAssistantMessage(
-    { conversationId, text, taskId }: { conversationId: string; text: string; taskId?: string },
+    { conversationId, text, taskId, studioDemandId }: { conversationId: string; text: string; taskId?: string; studioDemandId?: string },
     { contextProject, inboundEventKey }: ReplyContextType,
   ): Promise<string> {
     const replyMessageEntity = await this.conversationHistory.appendMessage({
@@ -496,7 +501,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
       taskId,
       contextProject,
     })
-    if (inboundEventKey) await this.inboundEvents.recordReply(inboundEventKey, replyMessageEntity.id)
+    if (inboundEventKey) await this.inboundEvents.recordReply(inboundEventKey, replyMessageEntity.id, studioDemandId)
     return replyMessageEntity.id
   }
 
@@ -523,7 +528,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
       return await CorrelationContext.run({ contextProject: { slug: project.slug, professional: project.professional } }, decide)
     } catch (error) {
       if (!project.professional) throw error
-      this.logger.warn({ event: LogEventEnum.CONVERSATION_WORK_ACCOUNT_UNAVAILABLE, error })
+      this.logger.warn({ event: LogEventEnum.CONVERSATION_WORK_ACCOUNT_UNAVAILABLE })
       return undefined
     }
   }

@@ -59,6 +59,7 @@ import { DomainException } from '../../../../shared/domain/exceptions/domain.exc
 type PendingPlan = { request: string; projectId?: string; code?: string; rootId?: string }
 
 export type AtlasTurn = {
+  linkDemand?: (id: string) => void
   pending?: PendingPlan
   immediate: boolean
   approval: boolean
@@ -455,7 +456,7 @@ export class AtlasService implements OnModuleInit {
       return { output: await runDrafter() }
     } catch (error) {
       const cause = describePlanningFailure(error)
-      this.logger.warn({ event: LogEventEnum.PROJECT_PLANNING_UNAVAILABLE, message: 'roadmap drafting unavailable', cause, error })
+      this.logger.warn({ event: LogEventEnum.PROJECT_PLANNING_UNAVAILABLE, message: 'roadmap drafting unavailable', cause })
       return { cause }
     }
   }
@@ -640,6 +641,7 @@ export class AtlasService implements OnModuleInit {
       if (shortcut && (root.id !== pending.rootId || project.id !== pending.projectId)) return 'O plano em discussão mudou. Confira o código antes de aprovar.'
       const result = await this.executions.approve(root, requesterId, directCode, { eventId: ownerMessageId, sentAt: turn?.sentAt })
       const approved = !(await this.isAwaitingApproval(root.id))
+      if (approved) turn?.linkDemand?.(root.id)
       if (approved && turn?.approvalNote) await this.recordApprovalNote(root, turn.approvalNote)
       // Aprovação recusada (versão mudou, código exigido...) deixa o plano pendente como estava.
       if (pending?.rootId === root.id && approved) turn?.change()
@@ -667,7 +669,7 @@ export class AtlasService implements OnModuleInit {
       return { output: await CorrelationContext.run({ contextProject: { slug: project.slug, professional: true } }, runPlanner) }
     } catch (error) {
       const cause = describePlanningFailure(error)
-      this.logger.warn({ event: LogEventEnum.PROJECT_PLANNING_UNAVAILABLE, message: 'professional planning unavailable', cause, error })
+      this.logger.warn({ event: LogEventEnum.PROJECT_PLANNING_UNAVAILABLE, message: 'professional planning unavailable', cause })
       return { cause }
     }
   }
@@ -1009,6 +1011,7 @@ export class AtlasService implements OnModuleInit {
           task.id === replaces ? 'Plano revisado pelo complemento do proprietário' : 'Plano aguardando aprovação',
         )
       }
+      turn?.linkDemand?.(demand[0].id)
       const repositories = findEffectiveRepositories(project, record, planContract)
       const revisionNumber = ((await this.tracker.findLatestPlanRevision(demand[0].id))?.revision ?? 0) + 1
       const revisionBase = {

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 
-export type Phase = 'output' | 'requested' | 'running' | 'success' | 'failed' | 'canceled' | 'unknown'
+export type Phase = 'dropped' | 'output' | 'requested' | 'running' | 'success' | 'failed' | 'canceled' | 'unknown'
 export type Observation = {
   id: string
   phase: Phase
@@ -48,8 +48,7 @@ export function activity(o: Observation) {
     after = args.after ?? args.new_string
   const diff =
     path &&
-    o.phase === 'requested' &&
-    tool === 'Edit' &&
+    ((o.phase === 'requested' && tool === 'Edit') || (o.phase === 'success' && tool === 'Patch')) &&
     typeof before === 'string' &&
     typeof after === 'string' &&
     before.length < 150 &&
@@ -63,7 +62,7 @@ export function activity(o: Observation) {
     ? output
         .split('\n')
         .filter((line) => line.length < 100 && summary.test(line))
-        .slice(-3)
+        .slice(-6)
         .join('\n')
     : undefined
   const exitCode = typeof o.exitCode === 'number' && Number.isInteger(o.exitCode) && Math.abs(o.exitCode) < 256 ? o.exitCode : undefined
@@ -79,5 +78,9 @@ export function activity(o: Observation) {
         : undefined
   const firstLine = lines && typeof start === 'number' && Number.isSafeInteger(start) && start > 0 ? start : undefined
   const call = createHash('sha256').update(o.id).digest('hex').slice(0, 32)
-  return { call, phase: o.phase, details: { tool, path, cmd, diff, result, lines, firstLine, exitCode } }
+  return {
+    call,
+    phase: o.phase,
+    details: { tool, path, cmd, diff, result, truncated: Boolean(cmd && output && result !== output.trim()), lines, firstLine, exitCode },
+  }
 }

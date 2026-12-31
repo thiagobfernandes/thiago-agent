@@ -27,7 +27,7 @@ export class AgentExecutionTypeormRepository
     // Independent connection so telemetry cannot roll back a workflow transaction.
     await this.repository.manager.dataSource.query(
       `WITH expired AS (DELETE FROM studio_actions WHERE seq IN (SELECT seq FROM studio_actions WHERE created_at<now()-interval '1 day' LIMIT 100))
- INSERT INTO studio_actions(execution_id,call_key,phase,details) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
+ INSERT INTO studio_actions(execution_id,call_key,phase,details) SELECT $1::uuid,$2,$3,$4 FROM pg_advisory_xact_lock(hashtext($1::uuid::text)) ON CONFLICT DO NOTHING`,
       [id, action.call, action.phase, action.details],
     )
   }

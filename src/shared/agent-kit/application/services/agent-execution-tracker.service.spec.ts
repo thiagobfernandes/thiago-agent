@@ -67,7 +67,7 @@ describe('AgentExecutionTrackerService', () => {
     await agentExecutionTracker.fail(agentExecutionEntity, 'boom')
 
     expect(agentExecutionEntity.status).toBe(AgentExecutionStatusEnum.FAILED)
-    expect(agentExecutionEntity.errorMessage).toBe('boom')
+    expect(agentExecutionEntity.errorMessage).toBe('Falha na execução do agente')
   })
 
   describe('signals', () => {

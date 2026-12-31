@@ -30,8 +30,8 @@ export class InboundEventInMemoryRepository extends InboundEventRepositoryPort {
     this.update(inboundEventKey, { requestMessageId })
   }
 
-  async recordReply(inboundEventKey: InboundEventKeyType, replyMessageId: string): Promise<void> {
-    this.update(inboundEventKey, { replyMessageId, status: InboundEventStatusEnum.REPLIED })
+  async recordReply(inboundEventKey: InboundEventKeyType, replyMessageId: string, studioDemandId?: string): Promise<void> {
+    this.update(inboundEventKey, { replyMessageId, studioDemandId, status: InboundEventStatusEnum.REPLIED })
   }
 
   async markSent(inboundEventKey: InboundEventKeyType): Promise<void> {

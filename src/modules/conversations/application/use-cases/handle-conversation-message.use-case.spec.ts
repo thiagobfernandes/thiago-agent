@@ -77,6 +77,7 @@ function buildUseCaseWithAtlas(
   conversationDecision: ConversationDecisionType = { action: ConversationActionEnum.REPLY, reply: 'oi' },
   projectMemory?: Partial<ProjectMemoryService>,
 ) {
+  const events = new InboundEventInMemoryRepository()
   const built = buildUseCase(conversationDecision, buildConversation())
   const handleConversationMessageUseCase = new HandleConversationMessageUseCase(
     { run: vi.fn(<Result>(work: () => Promise<Result>) => work()), afterCommit: vi.fn() } as unknown as UnitOfWorkPort,
@@ -85,12 +86,12 @@ function buildUseCaseWithAtlas(
     built.createTaskUseCase as unknown as CreateTaskUseCase,
     built.studyGuideAgent as unknown as StudyGuideAgent,
     built.mastersAdvisorAgent as unknown as MastersAdvisorAgent,
-    new InboundEventService(new InboundEventInMemoryRepository()),
+    new InboundEventService(events),
     atlas as unknown as AtlasService,
     undefined,
     projectMemory as ProjectMemoryService | undefined,
   )
-  return { handleConversationMessageUseCase, conversationalAgent: built.conversationalAgent }
+  return { events, handleConversationMessageUseCase, conversationalAgent: built.conversationalAgent }
 }
 
 function buildConversation(pendingPlan?: string): ConversationEntity {
@@ -351,6 +352,46 @@ describe('HandleConversationMessageUseCase', () => {
     expect(conversationReplyDTO.reply).toBe('Comece pelos workflows.')
   })
 
+  it('persists the Atlas demand on each managed James reply', async () => {
+    const atlas = {
+      handle: vi.fn(
+        async (
+          _text: string,
+          _ownerMessageId: string | undefined,
+          _requesterId: string,
+          turn?: { routed?: ProjectIntentEnum; linkDemand?: (id: string) => void },
+        ) => {
+          if (!turn?.routed) return
+          turn.linkDemand?.(_ownerMessageId!)
+          return 'Plano aguardando aprovação'
+        },
+      ),
+      privateContext: vi.fn(async () => (text: string) => /orbita/i.test(text)),
+      projectNames: vi.fn(async () => ['orbita: Orbita (ORB)']),
+      recentPlan: vi.fn(async () => undefined),
+      demandStatus: vi.fn(async () => undefined),
+      resolveHumanAnswer: vi.fn(async () => undefined),
+      conversationScope: vi.fn(async () => ({
+        project: { slug: 'orbita', name: 'Orbita', professional: true },
+        ambiguous: false,
+        isVisible: () => true,
+      })),
+    }
+    const { handleConversationMessageUseCase, events } = buildUseCaseWithAtlas(atlas, {
+      action: ConversationActionEnum.PROJECT,
+      reply: 'Vou passar pro Atlas.',
+      projectIntent: ProjectIntentEnum.PLAN,
+      projectSlug: 'nous',
+    })
+
+    for (const id of ['one', 'two']) {
+      await handleConversationMessageUseCase.execute({ ...incomingMessage, text: 'planejar tarefa', ownerMessageId: id, eventId: id })
+    }
+    const turns = [...events.events.values()]
+    expect(turns.map((t) => t.studioDemandId)).toEqual(['one', 'two'])
+    expect(turns.every((t) => t.replyMessageId && t.requestMessageId)).toBe(true)
+    expect(new Set(turns.map((t) => t.replyMessageId)).size).toBe(2)
+  })
   it('should let James choose the project for the owner even when the message names a professional project to deny it', async () => {
     const atlas = {
       handle: vi.fn(async (_text: string, _ownerMessageId: string | undefined, _requesterId: string, turn?: { routed?: ProjectIntentEnum }) =>

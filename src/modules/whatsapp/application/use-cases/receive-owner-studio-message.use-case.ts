@@ -30,8 +30,8 @@ export class ReceiveOwnerStudioMessageUseCase implements UseCasePort<ReceiveOwne
   private async deliverSafely(whatsAppIncomingMessage: Parameters<ReceiveWhatsAppMessageUseCase['execute']>[0]): Promise<void> {
     try {
       await this.receiveWhatsAppMessageUseCase.execute(whatsAppIncomingMessage)
-    } catch (error) {
-      this.logger.error({ event: LogEventEnum.STUDIO_OWNER_MESSAGE_FAILED, error })
+    } catch {
+      this.logger.error({ event: LogEventEnum.STUDIO_OWNER_MESSAGE_FAILED })
     }
   }
 }

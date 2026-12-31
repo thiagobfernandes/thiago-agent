@@ -1,3 +1,4 @@
+import { activity } from '../domain/activity.js'
 import { CorrelationContext } from '../../observability/context/correlation-context.js'
 import { Operation } from '../domain/operation-policy.js'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
@@ -107,7 +108,10 @@ function mockSdkStream(messages: unknown[]): void {
   vi.mocked(query).mockReturnValue(
     Object.assign(
       (async function* () {
-        yield* messages
+        for (const message of messages) {
+          if (typeof message === 'function') await message()
+          else yield message
+        }
       })(),
       {
         usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: vi.fn(async () => undefined),
@@ -125,7 +129,7 @@ function buildTracker() {
   return {
     start: vi.fn(async (startProps) => AgentExecutionEntity.start(startProps)),
     recordSession: vi.fn(async () => undefined),
-    observe:vi.fn(),
+    observe: vi.fn(),
     recordToolRequest: vi.fn(async () => undefined),
     recordProgress: vi.fn(),
     runWithHeartbeat: vi.fn((_execution: unknown, run: () => Promise<unknown>) => run()),
@@ -146,6 +150,51 @@ describe('ClaudeAgentSdkRuntime', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.stubEnv('AGENT_WORK_PROJECTS', 'orbita')
+  })
+
+  it('marks an interrupted SDK tool as canceled', async () => {
+    const tracker = buildTracker()
+    mockSdkStream([
+      { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'cancel', name: 'Read', input: { file_path: 'src/main.ts' } }] } },
+      () =>
+        findQueryOptions()
+          .hooks!.PostToolUseFailure!.at(-1)!
+          .hooks[0]({ hook_event_name: 'PostToolUseFailure', is_interrupt: true, tool_use_id: 'cancel' } as HookInput, undefined, {
+            signal: new AbortController().signal,
+          }),
+      { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'cancel', is_error: true }] } },
+      buildResultMessage({ subtype: 'success', result: 'fim', is_error: false }),
+    ])
+    await buildRuntime(tracker).run(reviewerDefinition, { prompt: 'p', taskId: 'task-1' })
+    expect(tracker.observe.mock.calls.map(([, e]) => e.phase)).toEqual(['requested', 'canceled'])
+  })
+  it('correlates command failure and edit results without retaining private output', async () => {
+    const tracker = buildTracker()
+    mockSdkStream([
+      {
+        type: 'assistant',
+        message: {
+          content: [
+            { type: 'tool_use', id: 'cmd', name: 'Bash', input: { command: 'npm test' } },
+            { type: 'tool_use', id: 'edit', name: 'Edit', input: { file_path: 'src/main.ts', old_string: 'return false', new_string: 'return true' } },
+          ],
+        },
+      },
+      { type: 'tool_progress', tool_use_id: 'cmd', tool_name: 'Bash' },
+      { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'edit', content: 'private' }] } },
+      {
+        type: 'user',
+        tool_use_result: { exitCode: 1 },
+        message: { content: [{ type: 'tool_result', tool_use_id: 'cmd', content: 'secret\nTests 2 failed', is_error: true }] },
+      },
+      buildResultMessage({ subtype: 'success', result: 'fim', is_error: false }),
+    ])
+    await buildRuntime(tracker).run(reviewerDefinition, { prompt: 'p', taskId: 'task-1' })
+    const events = tracker.observe.mock.calls.map(([, e]) => activity(e))
+    expect(events.map((e) => e.phase)).toEqual(['requested', 'requested', 'running', 'success', 'failed'])
+    expect(events[1].details.diff).toBe('-return false\n+return true')
+    expect(events[4].details).toMatchObject({ cmd: 'npm test', result: 'Tests 2 failed', exitCode: 1 })
+    expect(JSON.stringify(events)).not.toMatch(/secret|private/)
   })
 
   it('should track session, tools, retries and final metrics when the agent succeeds', async () => {

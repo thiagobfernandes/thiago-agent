@@ -61,8 +61,8 @@ export class InboundEventTypeormRepository extends InboundEventRepositoryPort {
     await this.buildKeyUpdate(inboundEventKey, { requestMessageId }).execute()
   }
 
-  async recordReply(inboundEventKey: InboundEventKeyType, replyMessageId: string): Promise<void> {
-    await this.buildKeyUpdate(inboundEventKey, { replyMessageId, status: InboundEventStatusEnum.REPLIED }).execute()
+  async recordReply(inboundEventKey: InboundEventKeyType, replyMessageId: string, studioDemandId?: string): Promise<void> {
+    await this.buildKeyUpdate(inboundEventKey, { replyMessageId, studioDemandId, status: InboundEventStatusEnum.REPLIED }).execute()
   }
 
   async markSent(inboundEventKey: InboundEventKeyType): Promise<void> {

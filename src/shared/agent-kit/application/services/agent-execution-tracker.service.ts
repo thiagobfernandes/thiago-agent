@@ -59,27 +59,34 @@ export class AgentExecutionTrackerService {
     this.logger.log(this.buildLogFields(LogEventEnum.AGENT_SESSION_INITIALIZED, agentExecutionEntity))
   }
 
-  /** Só o nome da ferramenta (e da skill): o input pode conter código, caminhos ou dados do usuário. */
-  async recordToolRequest(agentExecutionEntity: AgentExecutionEntity, toolName: string, skillName?: string): Promise<void> {
-    await this.appendEvent(
-      agentExecutionEntity,
-      AgentExecutionEventTypeEnum.TOOL_REQUESTED,
-      'tool requested',
-      skillName ? { toolName, skillName } : { toolName },
-    )
-    this.logger.debug({ ...this.buildLogFields(LogEventEnum.AGENT_TOOL_REQUESTED, agentExecutionEntity), toolName, skillName })
+  async recordToolRequest(agentExecutionEntity: AgentExecutionEntity, name: string, _skillName?: string) {
+    const toolName = activity({ tool: name, id: 'tool', phase: 'requested' }).details.tool
+    await this.appendEvent(agentExecutionEntity, AgentExecutionEventTypeEnum.TOOL_REQUESTED, 'tool requested', { toolName })
+    this.logger.debug({ ...this.buildLogFields(LogEventEnum.AGENT_TOOL_REQUESTED, agentExecutionEntity), toolName })
   }
 
+  private readonly dropped = new Set<string>()
+  private reportGap(id: string) {
+    if (this.dropped.size >= 32 || this.dropped.has(id)) return
+    this.dropped.add(id)
+    this.tail = this.tail
+      .then(() => this.agentExecutionRepository.appendAction?.(id, activity({ id: 'overflow', phase: 'dropped' })))
+      .catch(() => undefined)
+      .finally(() => this.dropped.delete(id))
+  }
   private pending = 0
   private tail = Promise.resolve()
   observe(execution: AgentExecutionEntity, event: Observation) {
-    if (this.pending >= 128) return
+    if (this.pending >= 128) {
+      this.reportGap(execution.id)
+      return
+    }
     try {
       const safe = activity(event)
       this.pending++
       this.tail = this.tail
         .then(() => this.agentExecutionRepository.appendAction?.(execution.id, safe))
-        .catch(() => undefined)
+        .catch(() => this.reportGap(execution.id))
         .finally(() => {
           this.pending--
         })
@@ -88,6 +95,7 @@ export class AgentExecutionTrackerService {
     }
   }
   async recordApiRetry(agentExecutionEntity: AgentExecutionEntity, agentApiRetry: AgentApiRetryType): Promise<void> {
+    agentApiRetry = { ...agentApiRetry, error: 'Falha do provedor' }
     await this.appendEvent(agentExecutionEntity, AgentExecutionEventTypeEnum.API_RETRY, 'model api retry', { ...agentApiRetry })
     this.logger.warn({ ...this.buildLogFields(LogEventEnum.AGENT_API_RETRY, agentExecutionEntity), ...agentApiRetry })
   }
@@ -99,6 +107,7 @@ export class AgentExecutionTrackerService {
   }
 
   async fail(agentExecutionEntity: AgentExecutionEntity, errorMessage: string, agentExecutionMetrics?: AgentExecutionMetricsType): Promise<void> {
+    errorMessage = 'Falha na execução do agente'
     agentExecutionEntity.fail(errorMessage, agentExecutionMetrics)
     await this.saveWithEvent(agentExecutionEntity, AgentExecutionEventTypeEnum.FAILED, 'agent execution failed')
     this.logger.error({ ...this.buildLogFields(LogEventEnum.AGENT_EXECUTION_FAILED, agentExecutionEntity), error: errorMessage })
@@ -137,8 +146,8 @@ export class AgentExecutionTrackerService {
   private async persistSafely(agentExecutionEntity: AgentExecutionEntity, persist: () => Promise<void>): Promise<void> {
     try {
       await persist()
-    } catch (error) {
-      this.logger.error({ event: LogEventEnum.TELEMETRY_PERSISTENCE_FAILED, executionId: agentExecutionEntity.id, error })
+    } catch {
+      this.logger.error({ event: LogEventEnum.TELEMETRY_PERSISTENCE_FAILED, executionId: agentExecutionEntity.id })
     }
   }
 
@@ -156,7 +165,7 @@ export class AgentExecutionTrackerService {
       event,
       executionId: agentExecutionEntity.id,
       taskId: agentExecutionEntity.taskId,
-      sessionId: agentExecutionEntity.sessionId,
+
       agentId: agentExecutionEntity.agentId,
       agentRole: agentExecutionEntity.agentRole,
       provider: agentExecutionEntity.provider,
