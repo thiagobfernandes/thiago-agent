@@ -7,7 +7,7 @@ import { EMPTY_TOKEN_USAGE } from '../domain/agent-execution-metrics.type.js'
 import { buildExternalMcpServers } from './agent-mcp-servers.factory.js'
 import type { AgentMcpServersEnvironmentType } from './agent-mcp-servers-environment.schema.js'
 import { CodexRpcError, openCodexServer } from './codex-app-server.js'
-import { makeCodexTools } from './codex-tools.js'
+import { makeCodexTools, type CodexImageResultType } from './codex-tools.js'
 import { restoreOptionalFields, toStrictJsonSchema } from './codex-output-schema.js'
 
 type LocalRun = {
@@ -97,13 +97,13 @@ export async function runLocalCodex<Output>(definition:AgentDefinitionType<Outpu
         }
         const name=String(params.tool)
         const tool=tools.get(name)
-        let text='Tool not declared for this role',success=false
+        let text='Tool not declared for this role',success=false,image:CodexImageResultType|undefined
         if(tool){
           await run.onTool(name)
-          try { const result=await tool.call(params.arguments); text=typeof result==='string'?result:JSON.stringify(result);success=true }
+          try { const result=await tool.call(params.arguments); image=isImageResult(result)?result:undefined; text=image?'Image '+image.path:typeof result==='string'?result:JSON.stringify(result);success=true }
           catch(error){ text=error instanceof Error?error.message:'Tool failed' }
         }
-        server.send({id:msg.id,result:{success,contentItems:[{type:'inputText',text:text.slice(0,100000)}]}})
+        server.send({id:msg.id,result:{success,contentItems:[...(image?[{type:'inputImage',imageUrl:image.imageUrl}]:[]),{type:'inputText',text:text.slice(0,100000)}]}})
         continue
       }
       if(params.threadId!==thread.id) continue
@@ -149,4 +149,8 @@ export async function saveGeneratedImage(image:{savedPath?:string|null;result?:s
   if(image.savedPath) await copyFile(image.savedPath,target)
   else await writeFile(target,Buffer.from(image.result!,'base64'),{mode:0o600})
   return target
+}
+
+function isImageResult(result: unknown): result is CodexImageResultType {
+  return typeof result === 'object' && result !== null && (result as { kind?: unknown }).kind === 'image' && typeof (result as { imageUrl?: unknown }).imageUrl === 'string'
 }

@@ -171,4 +171,20 @@ describe('makeCodexTools', () => {
 
     expect(JSON.stringify(tools.get('RunCommand')!.spec.inputSchema)).not.toContain('git')
   })
+
+  it('should return the image itself when ViewImage opens a picture inside the workspace', async () => {
+    await writeFile(path.join(workspaceRoot, 'story.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+
+    const result = await buildTools().get('ViewImage')!.call({ path: 'story.png' })
+
+    expect(result).toEqual({ kind: 'image', imageUrl: 'data:image/png;base64,iVBORw==', path: 'story.png' })
+  })
+
+  it('should refuse ViewImage outside the workspace, on protected paths and on non-image files', async () => {
+    const tools = buildTools()
+
+    await expect(tools.get('ViewImage')!.call({ path: '../outside.png' })).rejects.toThrow('inside the workspace')
+    await expect(tools.get('ViewImage')!.call({ path: 'certs/a.pem' })).rejects.toThrow('protected file')
+    await expect(tools.get('ViewImage')!.call({ path: 'notes.md' })).rejects.toThrow('PNG, JPEG or WebP')
+  })
 })
