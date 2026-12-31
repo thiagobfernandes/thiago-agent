@@ -254,6 +254,7 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
         model,
         sessionId: input.sessionId?.slice('codex:'.length),
         imagesDirectory: definition.generatesImages ? path.resolve(process.cwd(), GENERATED_IMAGES_PATH, execution.id) : undefined,
+        nativeProject: !definition.confinedTo && this.usesProjectSettings(definition),
         onSession: async (id, model) => {
           CorrelationContext.assign({ sessionId: id })
           await this.agentExecutionTracker.recordSession(execution, id, model)

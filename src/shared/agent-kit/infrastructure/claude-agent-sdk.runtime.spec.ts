@@ -883,8 +883,28 @@ describe('ClaudeAgentSdkRuntime project settings and images', () => {
     expect(query).not.toHaveBeenCalled()
     expect(runLocalCodex).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ model: 'codex-test', imagesDirectory: expect.stringContaining(path.join('storage', 'documents', 'generated')) }),
+      expect.objectContaining({
+        model: 'codex-test',
+        nativeProject: true,
+        imagesDirectory: expect.stringContaining(path.join('storage', 'documents', 'generated')),
+      }),
     )
     expect(result.generatedFiles).toEqual(['/x/imagem-1.png'])
+  })
+
+  it('should keep Codex in an empty folder when the project is not listed', async () => {
+    vi.stubEnv('AGENT_NATIVE_PROJECTS', 'outro')
+    vi.mocked(runLocalCodex).mockResolvedValueOnce({
+      output: 'ok',
+      sessionId: 'codex:img',
+      turns: 1,
+      tokenUsage: { inputTokens: 1, outputTokens: 1, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 },
+    })
+
+    await CorrelationContext.run(scope, () =>
+      buildRuntime().run({ ...developer, generatesImages: true }, { taskId: 't', workspacePath: projectPath, prompt: 'arte' }),
+    )
+
+    expect(runLocalCodex).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ nativeProject: false }))
   })
 })

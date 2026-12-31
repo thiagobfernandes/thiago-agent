@@ -14,6 +14,8 @@ type LocalRun = {
   prompt:string; instructions:string; workspace:string; skillsRoot:string; home?:string; model?:string; sessionId?:string
   // Pasta onde as imagens geradas são gravadas; ausente = geração de imagem desligada.
   imagesDirectory?:string
+  // Projeto de AGENT_NATIVE_PROJECTS: o Codex roda na pasta dele e carrega AGENTS.md, .agents/skills e .codex/hooks.json, como o dono abrindo o Codex lá.
+  nativeProject?:boolean
   mcpEnvironment:AgentMcpServersEnvironmentType
   onSession:(id:string,model:string)=>Promise<void>; onTool:(name:string)=>Promise<void>
 }
@@ -52,7 +54,7 @@ export async function runLocalCodex<Output>(definition:AgentDefinitionType<Outpu
   const tools=makeCodexTools(definition,workspace,run.skillsRoot)
   // Resolve secret header / stdio environment references before starting the child.
   const configured=mcpConfig(definition,run.mcpEnvironment,env,{})
-  const cwd=await mkdtemp(path.join(tmpdir(),'thiago-codex-'))
+  const cwd=run.nativeProject?workspace:await mkdtemp(path.join(tmpdir(),'thiago-codex-'))
   const server=openCodexServer(env,cwd,{imageGeneration:Boolean(run.imagesDirectory)})
   const generatedFiles:string[]=[]
   let imageFailure:string|undefined
@@ -72,7 +74,7 @@ export async function runLocalCodex<Output>(definition:AgentDefinitionType<Outpu
     const web=definition.allowedTools.includes('WebSearch')
     const common={
       cwd, runtimeWorkspaceRoots:[], sandbox:'read-only', approvalPolicy:'never',modelProvider:'openai',model:run.model,
-      developerInstructions:run.instructions,config:{mcp_servers,web_search:web?'live':'disabled',project_doc_max_bytes:0},
+      developerInstructions:run.instructions,config:{mcp_servers,web_search:web?'live':'disabled',...(run.nativeProject?{}:{project_doc_max_bytes:0})},
     }
     const started=run.sessionId
       ? await server.request('thread/resume',{...common,threadId:run.sessionId})
@@ -136,7 +138,7 @@ export async function runLocalCodex<Output>(definition:AgentDefinitionType<Outpu
         return {output,sessionId,turns:Math.max(1,turns),tokenUsage,...(generatedFiles.length?{generatedFiles}:{})}
       }
     }
-  } finally {server.close();await rm(cwd,{recursive:true,force:true})}
+  } finally {server.close();if(!run.nativeProject) await rm(cwd,{recursive:true,force:true})}
 }
 
 // O app-server entrega a imagem gravada (savedPath) ou o conteúdo em base64 (result). As duas viram arquivo na pasta da execução.
