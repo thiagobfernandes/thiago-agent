@@ -55,6 +55,7 @@ export enum LogEventEnum {
   MACHINE_OPERATION_REPEATED = 'machine.operation.repeated',
   MACHINE_OPERATION_PERSISTENCE_FAILED = 'machine.operation.persistence_failed',
   WHATSAPP_PROCESSING_NOTICE_FAILED = 'whatsapp.processing_notice.failed',
+  STUDIO_OWNER_MESSAGE_FAILED = 'studio.owner_message.failed',
   AUDIO_TRANSCRIPTION_FAILED = 'audio.transcription.failed',
   DOCUMENT_EXTRACTION_FINISHED = 'document.extraction.finished',
   DOCUMENT_EXTRACTION_FAILED = 'document.extraction.failed',

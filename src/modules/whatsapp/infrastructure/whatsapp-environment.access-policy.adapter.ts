@@ -23,6 +23,10 @@ export class WhatsAppEnvironmentAccessPolicyAdapter extends WhatsAppAccessPolicy
     return isSamePhone(this.environment.WHATSAPP_OWNER_PHONE, phone)
   }
 
+  findOwnerPhone(): string | undefined {
+    return this.environment.WHATSAPP_OWNER_PHONE || undefined
+  }
+
   // Celular BR vale com ou sem o nono dígito.
   isProtectedRecipient(phone: string): boolean {
     return this.protectedPhones.some((protectedPhone) => isSamePhone(protectedPhone, phone))

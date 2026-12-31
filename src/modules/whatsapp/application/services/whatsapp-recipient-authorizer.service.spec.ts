@@ -16,11 +16,13 @@ function buildService(requesterPhone: string) {
     sendDocument: vi.fn(async () => undefined),
     resolveChatJid: vi.fn(async (phone: string) => (phone === PROTECTED_PHONE ? PROTECTED_JID : undefined)),
     resolvePhone: vi.fn(async (): Promise<string | undefined> => requesterPhone),
+    resolveConversationJid: vi.fn(async () => undefined),
   } satisfies WhatsAppMessengerPort
   const whatsAppAccessPolicy = {
     isAllowedSender: () => true,
     isOwner: (phone: string) => isSamePhone(OWNER_PHONE, phone),
     isProtectedRecipient: (phone: string) => [OWNER_PHONE, PROTECTED_PHONE].some((protectedPhone) => isSamePhone(protectedPhone, phone)),
+    findOwnerPhone: () => undefined,
   } satisfies WhatsAppAccessPolicyPort
   const whatsAppRecipientAuthorizer = new WhatsAppRecipientAuthorizerService(whatsAppMessenger, whatsAppAccessPolicy)
   return { whatsAppRecipientAuthorizer, whatsAppMessenger }
