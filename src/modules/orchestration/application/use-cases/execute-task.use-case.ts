@@ -10,7 +10,8 @@ import {
   ProjectExecutionStageEnum as Stage,
 } from '../../../project-management/index.js'
 import type { ProjectHandoffStepType } from '../../../project-management/index.js'
-import { ExecutionTrackEnum, requiresProjectCard } from '../../../agents/index.js'
+import { ExecutionTrackEnum } from '../../../agents/index.js'
+import { requiresProjectCard } from '../routing/track-route.registry.js'
 import { CorrelationContext, type CorrelationContextType } from '../../../../shared/observability/context/correlation-context.js'
 import { Injectable, Logger } from '@nestjs/common'
 import { ArgosModeEnum, ArgosService, ArgosSubjectKindEnum } from '../../../argos/index.js'

@@ -18,7 +18,6 @@ import {
   DeveloperAgent,
   DocumentationAgent,
   ExecutionTrackEnum,
-  requiresProjectCard,
   FinalizerAgent,
   LearningPathArchitectAgent,
   ReviewerAgent,
@@ -64,8 +63,19 @@ import {
 } from './task-access.js'
 import { TaskExecutionState, TaskExecutionStateType } from './task-execution.state.js'
 
-export const UNTRACKED_DEVELOPMENT = 'O desenvolvimento precisa de um plano aprovado e de um cartão confirmado no Trello.'
-export const MAX_REVIEW_ROUNDS = 3
+import { TaskExecutionNodeEnum } from '../../domain/enums/task-execution-node.enum.js'
+import { listExecutorNodes, requiresProjectCard } from '../routing/track-route.registry.js'
+import {
+  hasBlockingQuestions,
+  MAX_REVIEW_ROUNDS,
+  routeAfterDevelopment,
+  routeAfterPlanning,
+  routeAfterReview,
+  UNTRACKED_DEVELOPMENT,
+} from '../routing/track-routing.js'
+
+export { hasBlockingQuestions, MAX_REVIEW_ROUNDS, routeAfterDevelopment, routeAfterPlanning, routeAfterReview, TaskExecutionNodeEnum, UNTRACKED_DEVELOPMENT }
+
 // Entrega confidencial não passa por modelo: o resumo é o do próprio agente, encurtado. O texto inteiro sai em "detalhes CÓDIGO".
 const LOCAL_SUMMARY_LIMIT = 500
 // Consultas ao Argos por execução: depois disso a dúvida é mesmo do dono.
@@ -79,15 +89,6 @@ export type TaskStepStartListenerType = (nodeName: TaskExecutionNodeEnum, state:
 type TaskStepListenersType = { onStep: WorkflowStepListenerType<TaskExecutionStateType>; onStart?: TaskStepStartListenerType }
 
 type TaskExecutionNodeType = (state: TaskExecutionStateType) => Promise<Partial<TaskExecutionStateType>>
-
-export enum TaskExecutionNodeEnum {
-  SUPERVISOR = 'supervisor',
-  DEVELOPER = 'developer',
-  REVIEWER = 'reviewer',
-  DOCUMENTATION = 'documentation',
-  FINALIZER = 'finalizer',
-  LEARNING_PATH_ARCHITECT = 'learning_path_architect',
-}
 
 @Injectable()
 export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> {
@@ -224,11 +225,7 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
         this.durable(TaskExecutionNodeEnum.LEARNING_PATH_ARCHITECT, this.buildLearningPathArchitectNode()),
       )
       .addEdge(START, TaskExecutionNodeEnum.SUPERVISOR)
-      .addConditionalEdges(TaskExecutionNodeEnum.SUPERVISOR, (state) => routeAfterPlanning(state), [
-        TaskExecutionNodeEnum.DEVELOPER,
-        TaskExecutionNodeEnum.LEARNING_PATH_ARCHITECT,
-        END,
-      ])
+      .addConditionalEdges(TaskExecutionNodeEnum.SUPERVISOR, (state) => routeAfterPlanning(state), [...listExecutorNodes(), END])
       .addConditionalEdges(TaskExecutionNodeEnum.DEVELOPER, routeAfterDevelopment, [
         TaskExecutionNodeEnum.FINALIZER,
         TaskExecutionNodeEnum.REVIEWER,
@@ -579,35 +576,6 @@ function isOutsideAuthorizedScope(access: string, changedFiles: string[]): boole
   if (!changedFiles.length || access === 'write' || access === 'docs') return false
   if (access === 'test') return changedFiles.some((changedFile) => !isValidationPath(changedFile))
   return true
-}
-
-function routeAfterPlanning(state: TaskExecutionStateType): TaskExecutionNodeEnum.DEVELOPER | TaskExecutionNodeEnum.LEARNING_PATH_ARCHITECT | typeof END {
-  if (hasBlockingQuestions(state) || (requiresProjectCard(state.executionPlan?.track) && !state.trelloCardId)) return END
-  if (state.executionPlan?.track === ExecutionTrackEnum.LEARNING_ROADMAP) return TaskExecutionNodeEnum.LEARNING_PATH_ARCHITECT
-  return TaskExecutionNodeEnum.DEVELOPER
-}
-
-function routeAfterDevelopment(state: TaskExecutionStateType): TaskExecutionNodeEnum | typeof END {
-  if (hasBlockingQuestions(state)) return END
-  if (findPendingHandoff(state)?.to === HandoffAgentEnum.SUPERVISOR) return TaskExecutionNodeEnum.SUPERVISOR
-  const track = state.executionPlan?.track
-  const skipsCodeReview = track === ExecutionTrackEnum.TEXT_DELIVERY || track === ExecutionTrackEnum.RESEARCH || track === ExecutionTrackEnum.VISUAL_ASSET
-  if (!state.trelloCardId && state.developerReport?.changedFiles.length) throw new Error(UNTRACKED_DEVELOPMENT)
-  // A validação só grava o relatório e os arquivos de teste (garantido pelo hook e pelo journal): não há código para revisar nem documentar.
-  if (track === ExecutionTrackEnum.VALIDATION) return TaskExecutionNodeEnum.FINALIZER
-  if (skipsCodeReview && state.developerReport?.changedFiles.length === 0) return TaskExecutionNodeEnum.FINALIZER
-  return TaskExecutionNodeEnum.REVIEWER
-}
-
-function routeAfterReview(state: TaskExecutionStateType): TaskExecutionNodeEnum | typeof END {
-  if (hasBlockingQuestions(state)) return END
-  if (isReviewApproved(state)) return TaskExecutionNodeEnum.DOCUMENTATION
-  if (state.reviewRounds >= (state.reviewRoundLimit ?? MAX_REVIEW_ROUNDS)) return TaskExecutionNodeEnum.FINALIZER
-  return TaskExecutionNodeEnum.DEVELOPER
-}
-
-export function hasBlockingQuestions(state: TaskExecutionStateType): boolean {
-  return (state.executionPlan?.blockingQuestions ?? []).length > 0
 }
 
 function buildQuestionsMessage(blockingQuestions: string[], duringExecution = false): Pick<TaskExecutionStateType, 'finalMessage'> | Record<string, never> {
