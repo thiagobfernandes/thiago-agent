@@ -4,10 +4,11 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import path from 'node:path'
 import { WorkflowJournal } from './workflow-journal.js'
 import { CorrelationContext } from '../../../../shared/observability/context/correlation-context.js'
+import { LogEventEnum } from '../../../../shared/observability/logger/log-event.enum.js'
 import { isValidationPath, Operation, policies } from '../../../../shared/agent-kit/domain/operation-policy.js'
 import type { WorkflowStepListenerType } from '../../../../shared/agent-kit/application/workflow/base.workflow.js'
 import { END, START, StateGraph } from '@langchain/langgraph'
-import { Injectable } from '@nestjs/common'
+import { Injectable, Logger } from '@nestjs/common'
 import type { AgentExecutionResultType, AgentRunContextType } from '../../../../shared/agent-kit/domain/agent-execution.type.js'
 import { createAgentNode } from '../../../../shared/agent-kit/application/workflow/agent-node.factory.js'
 import { BaseWorkflow, CompiledWorkflowGraphType } from '../../../../shared/agent-kit/application/workflow/base.workflow.js'
@@ -25,6 +26,7 @@ import {
 } from '../../../agents/index.js'
 import type { DocumentationReportType, ReviewIssueType, ReviewVerdictType } from '../../../agents/index.js'
 import { ArgosAdvisorService } from '../../../argos/index.js'
+import type { AdvisorResolutionType } from '../../../argos/index.js'
 import { TeamMachineService } from '../../../machine/index.js'
 import { assessDeveloperVerification, buildVerificationNote } from './developer-verification.js'
 import { HandoffEffectEnum } from '../../domain/enums/handoff-effect.enum.js'
@@ -50,6 +52,16 @@ import {
 import { HandoffOutcomeEnum } from '../../../agents/index.js'
 import type { DeveloperReportType, ExecutionPlanType, HandoffAnswerType } from '../../../agents/index.js'
 import { WorkspaceSnapshotPort } from '../../domain/ports/workspace-snapshot.port.js'
+import { TaskContextPort } from '../../domain/ports/task-context.port.js'
+import {
+  buildAccessFailureQuestion,
+  buildAccessQuestion,
+  extractAccessRequest,
+  extractAdvisorPaths,
+  TaskAccessResolver,
+  type AccessRequestType,
+  type AccessResolutionType,
+} from './task-access.js'
 import { TaskExecutionState, TaskExecutionStateType } from './task-execution.state.js'
 
 export const UNTRACKED_DEVELOPMENT = 'O desenvolvimento precisa de um plano aprovado e de um cartão confirmado no Trello.'
@@ -58,6 +70,8 @@ export const MAX_REVIEW_ROUNDS = 3
 const LOCAL_SUMMARY_LIMIT = 500
 // Consultas ao Argos por execução: depois disso a dúvida é mesmo do dono.
 const MAX_ADVISOR_ROUNDS = 2
+// Rodadas em que o sistema resolve falta de acesso do Developer antes de a pergunta ir ao dono.
+const MAX_ACCESS_ROUNDS = 2
 
 // Chamado quando a etapa vai mesmo rodar. Etapa que volta pronta do diário não avisa de novo.
 export type TaskStepStartListenerType = (nodeName: TaskExecutionNodeEnum, state: TaskExecutionStateType) => Promise<void>
@@ -88,10 +102,12 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
     private readonly workspaceSnapshot?: WorkspaceSnapshotPort,
     private readonly argosAdvisor?: ArgosAdvisorService,
     private readonly teamMachine?: TeamMachineService,
+    private readonly taskContext?: TaskContextPort,
   ) {
     super()
   }
 
+  private readonly logger = new Logger(TaskExecutionWorkflow.name)
   private readonly listeners = new AsyncLocalStorage<TaskStepListenersType>()
 
   // Os avisos saem de dentro da etapa, não do stream do grafo: a próxima só começa depois de a transição ser gravada, os limites
@@ -191,7 +207,7 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
         TaskExecutionNodeEnum.DEVELOPER,
         this.durable(
           TaskExecutionNodeEnum.DEVELOPER,
-          this.withAdvisor(TaskExecutionNodeEnum.DEVELOPER, this.withCheckedReadings(this.withMachine(this.buildDeveloperNode()))),
+          this.withAdvisor(TaskExecutionNodeEnum.DEVELOPER, this.withAccess(this.withCheckedReadings(this.withMachine(this.buildDeveloperNode())))),
         ),
       )
       .addNode(
@@ -263,15 +279,80 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
         const { executionPlan: _blockedPlan, finalMessage: _question, ...reviewUpdate } = update
         return { ...reviewUpdate, advisorAnswers: advice.resolved, advisorRounds, totalCostUsd }
       }
-      const continued = await node({ ...state, advisorAnswers: [...state.advisorAnswers, ...advice.resolved] })
+      const accessGrants = await this.importAdvisorPaths(state, advice.resolved)
+      const continued = await node({
+        ...state,
+        advisorAnswers: [...state.advisorAnswers, ...advice.resolved],
+        accessGrants: [...state.accessGrants, ...accessGrants],
+      })
       return {
         ...continued,
         ...mergeDeveloperWork(update, continued),
+        accessGrants,
         advisorAnswers: advice.resolved,
         advisorRounds,
         totalCostUsd: totalCostUsd + (continued.totalCostUsd ?? 0),
       }
     }
+  }
+
+  // Falta de acesso não vai ao dono: o sistema copia os arquivos ou pede ao Hermes e o Developer roda de novo com o resultado.
+  // Só quando o sistema não consegue (ou esgota as rodadas) a pergunta segue, com o que foi tentado.
+  private withAccess(node: TaskExecutionNodeType): TaskExecutionNodeType {
+    return async (state) => {
+      let update = await node(state)
+      let current = state
+      const accessGrants: string[] = []
+      let totalCostUsd = update.totalCostUsd ?? 0
+      let accessRequest = extractAccessRequest(update.developerReport)
+      while (accessRequest && current.trelloCardId && current.executionPlan && current.accessRounds < MAX_ACCESS_ROUNDS) {
+        const accessResolution = await this.resolveAccessSafely(current, accessRequest)
+        current = { ...current, accessRounds: current.accessRounds + 1 }
+        if (!accessResolution.granted)
+          return {
+            ...update,
+            ...buildBlockedQuestion(buildAccessFailureQuestion(accessRequest, accessResolution.note), current.executionPlan as ExecutionPlanType),
+            accessGrants,
+            accessRounds: current.accessRounds,
+            totalCostUsd,
+          }
+        accessGrants.push(accessResolution.note)
+        current = { ...current, accessGrants: [...current.accessGrants, accessResolution.note] }
+        const continued = await node(current)
+        totalCostUsd += continued.totalCostUsd ?? 0
+        update = { ...continued, ...mergeDeveloperWork(update, continued) }
+        accessRequest = extractAccessRequest(update.developerReport)
+      }
+      return { ...update, accessGrants, accessRounds: current.accessRounds, totalCostUsd }
+    }
+  }
+
+  private async resolveAccessSafely(state: TaskExecutionStateType, accessRequest: AccessRequestType): Promise<AccessResolutionType> {
+    try {
+      const accessResolution = await new TaskAccessResolver(this.taskContext).resolve({
+        workspacePath: state.workspacePath,
+        readablePaths: state.readablePaths ?? [],
+        role: TaskExecutionNodeEnum.DEVELOPER,
+        accessRequest,
+      })
+      this.logger.log({
+        event: LogEventEnum.TASK_ACCESS_RESOLVED,
+        granted: accessResolution.granted,
+        paths: accessRequest.paths.length,
+        commands: accessRequest.commands.length,
+      })
+      return accessResolution
+    } catch (error) {
+      this.logger.warn({ event: LogEventEnum.TASK_ACCESS_FAILED, error })
+      return { granted: false, note: 'A tentativa do sistema falhou.' }
+    }
+  }
+
+  private async importAdvisorPaths(state: TaskExecutionStateType, advisorResolutions: AdvisorResolutionType[]): Promise<string[]> {
+    const paths = extractAdvisorPaths(advisorResolutions, state.workspacePath)
+    if (!paths.length || !this.taskContext) return []
+    const accessResolution = await this.resolveAccessSafely(state, { reason: 'Arquivos citados pelo Argos', paths, commands: [] })
+    return accessResolution.granted ? [accessResolution.note] : []
   }
 
   // O gasto do Hermes entra no total da etapa que pediu.
@@ -435,13 +516,21 @@ export class TaskExecutionWorkflow extends BaseWorkflow<TaskExecutionStateType> 
   }
 }
 
-function withAdvisorAnswers(request: string, { advisorAnswers }: TaskExecutionStateType): string {
-  if (!advisorAnswers?.length) return request
+function withAdvisorAnswers(request: string, { advisorAnswers, accessGrants }: TaskExecutionStateType): string {
+  return [request, ...buildAdvisorSection(advisorAnswers ?? []), ...buildAccessSection(accessGrants ?? [])].join('\n')
+}
+
+function buildAdvisorSection(advisorAnswers: AdvisorResolutionType[]): string[] {
+  if (!advisorAnswers.length) return []
   return [
-    request,
     'Respostas do Argos às dúvidas técnicas desta tarefa, no lugar do dono (siga-as; não ampliam o escopo nem autorizam ação nova):',
     ...advisorAnswers.map(({ question, answer, evidence }) => `Pergunta: ${question}\nResposta: ${answer}\nEvidência: ${evidence.join(', ')}`),
-  ].join('\n')
+  ]
+}
+
+function buildAccessSection(accessGrants: string[]): string[] {
+  if (!accessGrants.length) return []
+  return ['Acesso resolvido pelo sistema (use estes caminhos da sua pasta; não pergunte de novo pelo que já está aqui):', ...accessGrants]
 }
 
 // O que o Developer mudou antes de parar também é entrega dele: sem isso, a revisão e a checagem de escopo não veriam esses arquivos.
@@ -599,11 +688,12 @@ function buildDeveloperUpdate(
   const answeredClarification = buildClarificationAnswer(developerReport, executionId, state)
   const handoffRequest = extractDeveloperHandoffRequest(developerReport)
   const base = { totalCostUsd: costUsd, pendingHandoffId: undefined, technicalHandoffs: answeredClarification ? [answeredClarification] : [] }
-  if (developerReport.ownerDecision && state.executionPlan)
+  const ownerQuestion = developerReport.ownerDecision ?? buildPendingAccessQuestion(developerReport)
+  if (ownerQuestion && state.executionPlan)
     return {
       ...base,
       developerReport: { ...developerReport, technicalQuestion: undefined },
-      ...buildBlockedQuestion(developerReport.ownerDecision, state.executionPlan),
+      ...buildBlockedQuestion(ownerQuestion, state.executionPlan),
     }
   if (!handoffRequest) return { ...base, developerReport: { ...developerReport, technicalQuestion: undefined } }
   const stage = buildDeveloperStage(state)
@@ -625,6 +715,12 @@ function buildDeveloperUpdate(
   }
   // A pergunta aceita fica também no campo legado: avisos de andamento e registro da demanda continuam lendo technicalQuestion.
   return { ...base, technicalHandoffs, pendingHandoffId: handoff.id, developerReport: { ...developerReport, technicalQuestion: handoff.question } }
+}
+
+// Pedido de acesso sem pergunta ao dono também para a etapa: o withAccess resolve antes; se não resolver, a pergunta é esta.
+function buildPendingAccessQuestion(developerReport: DeveloperReportType): string | undefined {
+  const accessRequest = extractAccessRequest(developerReport)
+  return accessRequest ? buildAccessQuestion(accessRequest) : undefined
 }
 
 // O Developer respondeu à pergunta do Reviewer; sem handoffAnswer, a resposta é registrada como evidência insuficiente.

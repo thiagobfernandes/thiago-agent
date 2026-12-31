@@ -18,6 +18,7 @@ import type { ArgosAdvisorService } from '../../../argos/index.js'
 import type { TeamMachineService } from '../../../machine/index.js'
 import { TaskExecutionOutputDTO } from '../dtos/task-execution-output.dto.js'
 import type { WorkspaceSnapshotPort } from '../../domain/ports/workspace-snapshot.port.js'
+import type { TaskContextPort } from '../../domain/ports/task-context.port.js'
 import { buildTrackForOperation, TaskExecutionWorkflow, withGeneratedAttachments } from './task-execution.workflow.js'
 import type { TaskExecutionStateType } from './task-execution.state.js'
 
@@ -39,6 +40,7 @@ function buildFakeAgents(
   workspaceSnapshot?: WorkspaceSnapshotPort,
   argosAdvisor?: Pick<ArgosAdvisorService, 'advise'>,
   teamMachine?: Pick<TeamMachineService, 'takeCost'>,
+  taskContext?: TaskContextPort,
 ) {
   const callOrder: string[] = []
   const fakeAgent = <Output>(name: string, output: Output, costUsd: number) => ({
@@ -68,6 +70,7 @@ function buildFakeAgents(
     workspaceSnapshot,
     argosAdvisor as ArgosAdvisorService | undefined,
     teamMachine as TeamMachineService | undefined,
+    taskContext,
   )
   return { workflow, callOrder, supervisor, developer, reviewer, documentation, finalizer, learningPathArchitect }
 }
@@ -858,6 +861,106 @@ describe('TaskExecutionWorkflow with the Argos advisor', () => {
     developer.execute.mockResolvedValueOnce(buildResult({ summary: 'parei', changedFiles: [], ownerDecision: 'Fila A ou B?' } as never, 0.2))
 
     expect((await workflow.run(workflowInput, 'task-1')).executionPlan?.blockingQuestions).toEqual(['Fila A ou B?'])
+  })
+})
+
+describe('TaskExecutionWorkflow resolving missing access without the owner', () => {
+  const guide = '/home/owner/dev/contexty/marketing/README.md'
+
+  function buildWithContext(importPaths: TaskContextPort['importPaths'], advise?: Pick<ArgosAdvisorService, 'advise'>) {
+    const taskContext = { importPaths: vi.fn(importPaths) } satisfies TaskContextPort
+    return { taskContext, ...buildFakeAgents([], ExecutionTrackEnum.DEVELOPMENT, ['src/a.ts'], undefined, undefined, advise, undefined, taskContext) }
+  }
+
+  it('should copy the requested files and run the developer again when it reports missing access', async () => {
+    const { workflow, developer, taskContext, callOrder } = buildWithContext(async () => ({
+      imported: [{ source: guide, target: '/tmp/workspace/marketing/README.md' }],
+      refused: [],
+    }))
+    developer.execute.mockResolvedValueOnce(
+      buildResult({ summary: 'faltou o guia', changedFiles: [], accessRequest: { reason: 'ler o guia de marca', paths: [guide], commands: [] } }, 0.2),
+    )
+
+    const state = await workflow.run(workflowInput, 'task-1')
+
+    expect(taskContext.importPaths).toHaveBeenCalledWith({ workspacePath: '/tmp/workspace', paths: [guide], allowedRoots: [] })
+    expect(developer.execute).toHaveBeenLastCalledWith(
+      expect.objectContaining({ request: expect.stringContaining('Na sua pasta: marketing/README.md') }),
+      expect.anything(),
+    )
+    expect(state.executionPlan?.blockingQuestions).toEqual([])
+    expect(callOrder.at(-1)).toBe('finalizer')
+  })
+
+  it('should treat an owner question that only asks to read absolute paths as missing access', async () => {
+    const { workflow, developer, taskContext } = buildWithContext(async () => ({
+      imported: [{ source: guide, target: '/tmp/workspace/marketing/README.md' }],
+      refused: [],
+    }))
+    developer.execute.mockResolvedValueOnce(
+      buildResult({ summary: 'parei', changedFiles: [], ownerDecision: `Pode disponibilizar para leitura o guia ${guide}?` } as never, 0.2),
+    )
+
+    const state = await workflow.run(workflowInput, 'task-1')
+
+    expect(taskContext.importPaths).toHaveBeenCalledWith(expect.objectContaining({ paths: [guide] }))
+    expect(state.executionPlan?.blockingQuestions).toEqual([])
+  })
+
+  it('should ask the owner with what was tried when the system cannot grant the access', async () => {
+    const { workflow, developer, reviewer } = buildWithContext(async () => ({
+      imported: [],
+      refused: [{ path: guide, reason: 'fora das pastas liberadas para esta tarefa' }],
+    }))
+    developer.execute.mockResolvedValueOnce(
+      buildResult({ summary: 'faltou o guia', changedFiles: [], accessRequest: { reason: 'ler o guia de marca', paths: [guide], commands: [] } }, 0.2),
+    )
+
+    const state = await workflow.run(workflowInput, 'task-1')
+
+    expect(state.executionPlan?.blockingQuestions[0]).toContain('o sistema não conseguiu resolver sozinho')
+    expect(state.executionPlan?.blockingQuestions[0]).toContain('fora das pastas liberadas para esta tarefa')
+    expect(developer.execute).toHaveBeenCalledTimes(1)
+    expect(reviewer.execute).not.toHaveBeenCalled()
+  })
+
+  it('should ask Hermes for the commands with the stage tool when the developer cannot run them', async () => {
+    const handle = vi.fn(async () => 'OK: instalado')
+    const { workflow, developer } = buildWithContext(async () => ({ imported: [], refused: [] }))
+    developer.execute.mockResolvedValueOnce(
+      buildResult(
+        { summary: 'faltou a lib', changedFiles: [], accessRequest: { reason: 'instalar a lib do plano', paths: [], commands: ['npm install zod'] } },
+        0.2,
+      ),
+    )
+
+    const state = await CorrelationContext.run({ projectTools: { developer: [{ name: 'pedir_ao_hermes', description: '', input: {}, handle }] } }, () =>
+      workflow.run(workflowInput, 'task-1'),
+    )
+
+    expect(handle).toHaveBeenCalledWith({ motivo: 'instalar a lib do plano', comandos: ['npm install zod'] })
+    expect(state.executionPlan?.blockingQuestions).toEqual([])
+  })
+
+  it('should copy the paths Argos cites before the developer continues', async () => {
+    const advise = vi.fn(async () => ({
+      resolved: [{ question: 'Onde está o guia?', answer: `Está em ${guide}`, evidence: [guide] }],
+      pending: [],
+      costUsd: 0.1,
+    }))
+    const { workflow, developer, taskContext } = buildWithContext(
+      async () => ({ imported: [{ source: guide, target: '/tmp/workspace/marketing/README.md' }], refused: [] }),
+      { advise },
+    )
+    developer.execute.mockResolvedValueOnce(buildResult({ summary: 'parei', changedFiles: [], ownerDecision: 'Onde está o guia de marca?' } as never, 0.2))
+
+    await workflow.run(workflowInput, 'task-1')
+
+    expect(taskContext.importPaths).toHaveBeenCalledWith(expect.objectContaining({ paths: [guide] }))
+    expect(developer.execute).toHaveBeenLastCalledWith(
+      expect.objectContaining({ request: expect.stringContaining('Acesso resolvido pelo sistema') }),
+      expect.anything(),
+    )
   })
 })
 

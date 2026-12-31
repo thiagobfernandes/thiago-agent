@@ -81,6 +81,7 @@ Regras:
 - O backend confere a resposta: assunto do dono (aprovação, gasto, prazo, credencial, instalação, push, deploy, exclusão...) nunca é respondido por ele, e a evidência precisa existir nas pastas liberadas.
 - Até 2 consultas por execução. O dono recebe no WhatsApp a dúvida e a resposta dada. Liga e desliga em `ARGOS_ADVISOR_ENABLED`, independente do `ARGOS_MODE` (revisor).
 - Camada sem modelo (`ARGOS_ADVISOR_DETERMINISTIC`, 30/12/2026): assunto do dono vai a ele sem chamar modelo; resposta já dada no mesmo projeto (`argos_advice_memory`, com a evidência ainda existindo) se repete; comando de teste/lint/build sai do `package.json`. O modelo recebe só o resto, com linhas de `CLAUDE.md`/`AGENTS.md`/`.claude/rules` como pista.
+- Caminho que o Argos cita fora da pasta da tarefa é copiado para ela (`TaskContextPort`) antes de o agente continuar: resposta que quem perguntou não consegue abrir não destrava nada.
 - Consulta durante o trabalho (`ARGOS_ADVISOR_TOOL`): ferramenta `perguntar_ao_argos` para Supervisor, Developer, Reviewer e Documentation em tarefa aprovada com cartão. Mesmas checagens, teto por etapa e aviso ao dono. O `withAdvisor` continua como rede para quem não perguntou.
 
 ## Regras do projeto alvo e peça visual (decisão do dono, 30/12/2026)
@@ -92,3 +93,11 @@ Regras:
 
 - Ao planejar ou montar roadmap, o Atlas lê, além da pasta do projeto, as pastas normais da home (`readable-folders.finder.ts`). Continua só leitura.
 - Ficam de fora: pastas ocultas, arquivos soltos na home, atalhos e projetos profissionais ou confidenciais. Planejando um desses, só a pasta dele. O `secret-file.hook.ts` continua valendo.
+
+## Falta de acesso e pergunta ao dono (decisão do dono, 31/12/2026)
+
+- Pergunta ao dono só nos três casos (efeito externo ou irreversível fora do plano, produto sem pista, credencial). Falta de acesso nunca vai a ele direto.
+- Agente que pode estar sem acesso tem um campo próprio na saída (`accessRequest` no Developer). O workflow resolve (cópia para o worktree, Hermes) e roda a etapa de novo, com limite de rodadas. Não ponha "faltou permissão ou ferramenta" no texto do `ownerDecision`.
+- O prompt só promete o que o runtime dá: no Codex não há `pedir_ao_hermes`, então a regra aponta para `accessRequest`.
+- Pergunta ao dono que precisa chegar vai pela outbox (reenvio do vigia), não só pelo envio direto.
+

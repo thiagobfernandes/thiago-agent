@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { buildBranchName, buildCommitMessage, GitWorktreeTaskWorkspaceAdapter } from './git-worktree.task-workspace.adapter.js'
@@ -83,5 +83,25 @@ describe('GitWorktreeTaskWorkspaceAdapter', () => {
   it('should build a safe branch name and a short commit subject', () => {
     expect(buildBranchName('NOUS-040')).toBe('nous/nous-040')
     expect(buildCommitMessage('NOUS-040', 'Título\n com   espaços')).toMatch(/^feat\(NOUS-040\): Título com espaços\n\nCo-Authored-By: NOUS/)
+  })
+
+  it('should copy the owner untracked context into the task worktree without committing it when the task leaves it untouched', async () => {
+    mkdirSync(path.join(repository, 'marketing'), { recursive: true })
+    writeFileSync(path.join(repository, 'marketing', 'README.md'), '# Guia\n')
+    writeFileSync(path.join(repository, 'marketing', 'notas.md'), 'rascunho\n')
+    writeFileSync(path.join(repository, '.env'), 'TOKEN=x\n')
+    const adapter = new GitWorktreeTaskWorkspaceAdapter()
+
+    const taskWorkspace = (await adapter.prepare({ repositoryPath: repository, taskCode: 'ORB-020' }))!
+    writeFileSync(path.join(taskWorkspace.path, 'marketing', 'notas.md'), 'rascunho revisado\n')
+    writeFileSync(path.join(taskWorkspace.path, 'feature.ts'), 'export const feature = 1\n')
+    await adapter.deliver(taskWorkspace, { taskCode: 'ORB-020', title: 'Peça' })
+
+    expect(readFileSync(path.join(taskWorkspace.path, 'marketing', 'README.md'), 'utf8')).toBe('# Guia\n')
+    expect(existsSync(path.join(taskWorkspace.path, '.env'))).toBe(false)
+    const committedFiles = git(repository, 'show', '--name-only', '--format=', 'nous/orb-020')
+    expect(committedFiles).toContain('feature.ts')
+    expect(committedFiles).toContain('marketing/notas.md')
+    expect(committedFiles).not.toContain('marketing/README.md')
   })
 })
