@@ -1,4 +1,4 @@
-import {formatReply} from '../format-reply.js'
+import { formatReply } from '../format-reply.js'
 import { Injectable, Logger } from '@nestjs/common'
 import { UseCasePort } from '../../../../shared/application/ports/use-case.port.js'
 import { LogEventEnum } from '../../../../shared/observability/logger/log-event.enum.js'
@@ -126,8 +126,8 @@ export class ReceiveWhatsAppMessageUseCase implements UseCasePort<WhatsAppIncomi
   private async sendProcessingNotice(chatJid: string): Promise<void> {
     try {
       await this.whatsAppMessenger.sendText(chatJid, PROCESSING_NOTICE_TEXT)
-    } catch {
-      this.logger.warn({ event: LogEventEnum.WHATSAPP_PROCESSING_NOTICE_FAILED })
+    } catch (error) {
+      this.logger.warn({ event: LogEventEnum.WHATSAPP_PROCESSING_NOTICE_FAILED, error })
     }
   }
 
@@ -136,8 +136,8 @@ export class ReceiveWhatsAppMessageUseCase implements UseCasePort<WhatsAppIncomi
     if (!conversationReplyDTO.eventId) return
     try {
       await this.confirmReplySentUseCase.execute({ channel: ConversationChannelEnum.WHATSAPP, requesterId: chatJid, eventId: conversationReplyDTO.eventId })
-    } catch {
-      this.logger.warn({ event: LogEventEnum.CONVERSATION_REPLY_CONFIRMATION_FAILED })
+    } catch (error) {
+      this.logger.warn({ event: LogEventEnum.CONVERSATION_REPLY_CONFIRMATION_FAILED, error })
     }
   }
 
@@ -148,8 +148,8 @@ export class ReceiveWhatsAppMessageUseCase implements UseCasePort<WhatsAppIncomi
       const applicationRestartOutputDTO = await this.restartApplicationUseCase.execute()
       if (applicationRestartOutputDTO.restartScheduled) return
       await this.sendRestartFailure(chatJid, applicationRestartOutputDTO.failureReason)
-    } catch {
-      this.logger.error({ event: LogEventEnum.APPLICATION_RESTART_FAILED })
+    } catch (error) {
+      this.logger.error({ event: LogEventEnum.APPLICATION_RESTART_FAILED, error })
       await this.sendRestartFailure(chatJid, UNEXPECTED_RESTART_FAILURE_REASON)
     }
   }

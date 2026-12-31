@@ -1,3 +1,4 @@
+import { redactSecretText } from '../../../application/secret-text.redactor.js'
 import { activity, type Observation } from '../../domain/activity.js'
 import { Injectable, Logger } from '@nestjs/common'
 import { LogEventEnum } from '../../../observability/logger/log-event.enum.js'
@@ -59,10 +60,15 @@ export class AgentExecutionTrackerService {
     this.logger.log(this.buildLogFields(LogEventEnum.AGENT_SESSION_INITIALIZED, agentExecutionEntity))
   }
 
-  async recordToolRequest(agentExecutionEntity: AgentExecutionEntity, name: string, _skillName?: string) {
-    const toolName = activity({ tool: name, id: 'tool', phase: 'requested' }).details.tool
-    await this.appendEvent(agentExecutionEntity, AgentExecutionEventTypeEnum.TOOL_REQUESTED, 'tool requested', { toolName })
-    this.logger.debug({ ...this.buildLogFields(LogEventEnum.AGENT_TOOL_REQUESTED, agentExecutionEntity), toolName })
+  /** Só o nome da ferramenta (e da skill): o input pode conter código, caminhos ou dados do usuário. */
+  async recordToolRequest(agentExecutionEntity: AgentExecutionEntity, toolName: string, skillName?: string): Promise<void> {
+    await this.appendEvent(
+      agentExecutionEntity,
+      AgentExecutionEventTypeEnum.TOOL_REQUESTED,
+      'tool requested',
+      skillName ? { toolName, skillName } : { toolName },
+    )
+    this.logger.debug({ ...this.buildLogFields(LogEventEnum.AGENT_TOOL_REQUESTED, agentExecutionEntity), toolName, skillName })
   }
 
   private readonly dropped = new Set<string>()
@@ -95,7 +101,7 @@ export class AgentExecutionTrackerService {
     }
   }
   async recordApiRetry(agentExecutionEntity: AgentExecutionEntity, agentApiRetry: AgentApiRetryType): Promise<void> {
-    agentApiRetry = { ...agentApiRetry, error: 'Falha do provedor' }
+    agentApiRetry = { ...agentApiRetry, error: agentApiRetry.error && redactSecretText(agentApiRetry.error) }
     await this.appendEvent(agentExecutionEntity, AgentExecutionEventTypeEnum.API_RETRY, 'model api retry', { ...agentApiRetry })
     this.logger.warn({ ...this.buildLogFields(LogEventEnum.AGENT_API_RETRY, agentExecutionEntity), ...agentApiRetry })
   }
@@ -107,7 +113,7 @@ export class AgentExecutionTrackerService {
   }
 
   async fail(agentExecutionEntity: AgentExecutionEntity, errorMessage: string, agentExecutionMetrics?: AgentExecutionMetricsType): Promise<void> {
-    errorMessage = 'Falha na execução do agente'
+    errorMessage = redactSecretText(errorMessage)
     agentExecutionEntity.fail(errorMessage, agentExecutionMetrics)
     await this.saveWithEvent(agentExecutionEntity, AgentExecutionEventTypeEnum.FAILED, 'agent execution failed')
     this.logger.error({ ...this.buildLogFields(LogEventEnum.AGENT_EXECUTION_FAILED, agentExecutionEntity), error: errorMessage })
@@ -146,8 +152,8 @@ export class AgentExecutionTrackerService {
   private async persistSafely(agentExecutionEntity: AgentExecutionEntity, persist: () => Promise<void>): Promise<void> {
     try {
       await persist()
-    } catch {
-      this.logger.error({ event: LogEventEnum.TELEMETRY_PERSISTENCE_FAILED, executionId: agentExecutionEntity.id })
+    } catch (error) {
+      this.logger.error({ event: LogEventEnum.TELEMETRY_PERSISTENCE_FAILED, executionId: agentExecutionEntity.id, error })
     }
   }
 
@@ -165,7 +171,7 @@ export class AgentExecutionTrackerService {
       event,
       executionId: agentExecutionEntity.id,
       taskId: agentExecutionEntity.taskId,
-
+      sessionId: agentExecutionEntity.sessionId,
       agentId: agentExecutionEntity.agentId,
       agentRole: agentExecutionEntity.agentRole,
       provider: agentExecutionEntity.provider,

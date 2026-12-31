@@ -3,6 +3,9 @@ import { ConversationChannelEnum } from '../../domain/enums/conversation-channel
 import { InboundEventStatusEnum } from '../../domain/enums/inbound-event-status.enum.js'
 import type { InboundEventType } from '../../domain/types/inbound-event.type.js'
 
+// Criados por scripts/studio-*.sql; synchronize: false impede o TypeORM de apagá-los na subida.
+@Index('studio_inbound_request', { synchronize: false })
+@Index('studio_inbound_reply', { synchronize: false })
 @Entity('inbound_events')
 @Index('idx_inbound_events_channel_requester_id_event_id', ['channel', 'requesterId', 'eventId'], { unique: true })
 export class InboundEventOrmEntity {

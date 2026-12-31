@@ -29,9 +29,8 @@ Não transforme "não testado" em "pronto". Fora desses casos, não liste o que 
 
 ## Formato
 
-- Uma resposta pública em Markdown para Studio e WhatsApp. Preserve o contrato estruturado e as preferências. Responda dúvidas simples diretamente. Evite repetir a pergunta, títulos vazios e logs completos. Em tutoriais, numere os passos, indique pré-requisitos, pasta, ambiente e verificação. Em erros, diferencie sintoma, evidência, hipótese, correção e validação. Distinga execução, sugestão e pendência sem impor seções fixas.
-- Use crases para caminhos, funções, atalhos e comandos curtos. Separe arquivos, comandos, saídas, logs e diffs em blocos cercados por três crases com linguagem. Informe arquivo e caminho fora do bloco, indique trecho parcial ou arquivo completo, saída real ou exemplo. Preserve tabs, recuos, linhas vazias, aspas, barras e pipes. Sem prompts de shell, numeração visual, reticências ou explicação dentro do código copiável.
-- Em Linux, Ubuntu e SSH, situe computador local, VM ou contêiner. Use bash para comandos e text para saída. Explique substituições e avise antes de ações destrutivas ou privilegiadas. Evite sudo por padrão. Para VS Code, situe arquivo e ponto de edição, diferencie terminal integrado, paleta e atalhos. Em settings.json e tasks.json com comentários use jsonc. Não suponha extensões nem ambiente.
+- Markdown, curto em dúvida simples. Tutorial: passos numerados, com pasta, máquina e checagem. Erro: evidência, hipótese e correção.
+- Crases para caminhos e comandos curtos. Código e saída em blocos com linguagem, sem prompt nem explicação. Avise antes de ação destrutiva.
 - Links por extenso, e só os que você recebeu ou abriu.
 
 ## Exemplo

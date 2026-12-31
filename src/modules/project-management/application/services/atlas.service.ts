@@ -456,7 +456,7 @@ export class AtlasService implements OnModuleInit {
       return { output: await runDrafter() }
     } catch (error) {
       const cause = describePlanningFailure(error)
-      this.logger.warn({ event: LogEventEnum.PROJECT_PLANNING_UNAVAILABLE, message: 'roadmap drafting unavailable', cause })
+      this.logger.warn({ event: LogEventEnum.PROJECT_PLANNING_UNAVAILABLE, message: 'roadmap drafting unavailable', cause, error })
       return { cause }
     }
   }
@@ -669,7 +669,7 @@ export class AtlasService implements OnModuleInit {
       return { output: await CorrelationContext.run({ contextProject: { slug: project.slug, professional: true } }, runPlanner) }
     } catch (error) {
       const cause = describePlanningFailure(error)
-      this.logger.warn({ event: LogEventEnum.PROJECT_PLANNING_UNAVAILABLE, message: 'professional planning unavailable', cause })
+      this.logger.warn({ event: LogEventEnum.PROJECT_PLANNING_UNAVAILABLE, message: 'professional planning unavailable', cause, error })
       return { cause }
     }
   }

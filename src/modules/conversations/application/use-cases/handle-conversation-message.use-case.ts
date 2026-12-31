@@ -374,8 +374,8 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
     if (!operationalCommand) return undefined
     try {
       return await this.operationalQueries?.answer(operationalCommand)
-    } catch {
-      this.logger.warn({ event: LogEventEnum.DEMAND_STATUS_UNAVAILABLE })
+    } catch (error) {
+      this.logger.warn({ event: LogEventEnum.DEMAND_STATUS_UNAVAILABLE, error })
       return DIAGNOSTIC_UNAVAILABLE_REPLY
     }
   }
@@ -413,8 +413,8 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
   private async findDemandStatus(requesterId: string, text: string, scope: ConversationScopeType | undefined): Promise<string | undefined> {
     try {
       return await this.atlas?.demandStatus(requesterId, text, scope)
-    } catch {
-      this.logger.warn({ event: LogEventEnum.DEMAND_STATUS_UNAVAILABLE })
+    } catch (error) {
+      this.logger.warn({ event: LogEventEnum.DEMAND_STATUS_UNAVAILABLE, error })
       return DEMAND_STATUS_UNAVAILABLE
     }
   }
@@ -528,7 +528,7 @@ export class HandleConversationMessageUseCase implements UseCasePort<HandleConve
       return await CorrelationContext.run({ contextProject: { slug: project.slug, professional: project.professional } }, decide)
     } catch (error) {
       if (!project.professional) throw error
-      this.logger.warn({ event: LogEventEnum.CONVERSATION_WORK_ACCOUNT_UNAVAILABLE })
+      this.logger.warn({ event: LogEventEnum.CONVERSATION_WORK_ACCOUNT_UNAVAILABLE, error })
       return undefined
     }
   }

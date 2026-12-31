@@ -1,3 +1,4 @@
+import { redactSecretText } from '../../application/secret-text.redactor.js'
 import { DomainException } from '../../domain/exceptions/domain.exception.js'
 
 const SENSITIVE_KEYS = new Set([
@@ -36,7 +37,8 @@ export class LogSanitizer {
       return '[TRUNCATED]'
     }
     if (typeof value === 'string') {
-      return value.length > MAX_STRING_LENGTH ? `${value.slice(0, MAX_STRING_LENGTH)}…` : value
+      const safe = redactSecretText(value)
+      return safe.length > MAX_STRING_LENGTH ? `${safe.slice(0, MAX_STRING_LENGTH)}…` : safe
     }
     if (value instanceof Error) {
       return LogSanitizer.serializeError(value)
@@ -54,11 +56,11 @@ export class LogSanitizer {
 
   static serializeError(error: unknown): SerializedErrorType {
     if (error instanceof DomainException) {
-      return { name: error.name, message: error.detail, identifier: error.identifier, description: error.description, status: error.status }
+      return { name: error.name, message: redactSecretText(error.detail), identifier: error.identifier, description: error.description, status: error.status }
     }
     if (error instanceof Error) {
-      return { name: error.name, message: error.message, stack: error.stack }
+      return { name: error.name, message: redactSecretText(error.message), stack: error.stack && redactSecretText(error.stack) }
     }
-    return { name: 'UnknownError', message: typeof error === 'string' ? error : JSON.stringify(error) }
+    return { name: 'UnknownError', message: redactSecretText(typeof error === 'string' ? error : (JSON.stringify(error) ?? String(error))) }
   }
 }

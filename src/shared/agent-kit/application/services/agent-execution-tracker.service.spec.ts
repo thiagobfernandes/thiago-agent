@@ -64,10 +64,10 @@ describe('AgentExecutionTrackerService', () => {
     const agentExecutionTracker = new AgentExecutionTrackerService(agentExecutionRepository)
 
     const agentExecutionEntity = await agentExecutionTracker.start(startProps)
-    await agentExecutionTracker.fail(agentExecutionEntity, 'boom')
+    await agentExecutionTracker.fail(agentExecutionEntity, 'boom token=abc123')
 
     expect(agentExecutionEntity.status).toBe(AgentExecutionStatusEnum.FAILED)
-    expect(agentExecutionEntity.errorMessage).toBe('Falha na execução do agente')
+    expect(agentExecutionEntity.errorMessage).toBe('boom [redacted]')
   })
 
   describe('signals', () => {

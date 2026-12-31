@@ -6,6 +6,8 @@ import { AgentProviderEnum } from '../../domain/agent-provider.enum.js'
 import { AgentRoleEnum } from '../../domain/agent-role.enum.js'
 import { AgentExecutionEventOrmEntity } from './agent-execution-event.orm-entity.js'
 
+// Criados por scripts/studio-*.sql; synchronize: false impede o TypeORM de apagá-los na subida.
+@Index('studio_recent_runs', { synchronize: false })
 @Entity('agent_executions')
 @Index('idx_agent_executions_task_id', ['taskId'])
 @Index('idx_agent_executions_session_id', ['sessionId'])
