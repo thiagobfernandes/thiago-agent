@@ -148,6 +148,17 @@ Cada fase é um PR pequeno e não muda comportamento até a fase 4.
   em `developer.agent.ts`. Divisão: a declaração da trilha diz o **caminho no grafo**; o agente diz **como trabalha**
   em cada trilha. Trilha nova com agente novo: só a declaração. Trilha nova feita pelo Developer: declaração, a
   definição da variante e uma linha na tabela.
+- **Fase 3 feita**: `task-execution.workflow.ts` caiu de 865 para 177 linhas (só montagem: `run`, `durable`, tabela de
+  etapas e arestas).
+  - Funções puras em `task-state.ts`, `task-messages.ts`, `handoff-updates.ts`, `visual-delivery.ts` e `task-scope.ts`.
+  - Cada etapa em `workflows/nodes/*.node.ts`; os embrulhos em `wrappers/task-step-wrappers.ts`, com
+    `StepCapabilityEnum`. Cada etapa declara as capacidades em `declareSteps()` e a montagem segue a ordem do enum.
+  - Atalhos de política (`cardOnly`, `confidential`) em `step-shortcuts.ts`; quem grava e a chave do diário em
+    `step-journal-policy.ts`, com teste travando o formato da chave.
+  - Limite do LangGraph: ele só tipa os nomes das etapas com `addNode` encadeado, então etapa nova entra em
+    `declareSteps()` **e** numa linha do `buildGraph()`.
+  - Retomada: conferida pelos testes de retomada do spec do workflow (RM-025), que usam o `WorkflowJournal` de verdade
+    com um banco simulado. Não testei contra Postgres real: o SQL do diário não mudou, só quem monta a chave.
 
 ## 6. Riscos
 
