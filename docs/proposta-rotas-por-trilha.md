@@ -44,8 +44,6 @@ export type TrackRouteType = {
   requiresCard: boolean
   // Nó que faz o trabalho. Reaproveita os existentes ou aponta um novo.
   executor: ExecutorNodeEnum
-  // Definição do agente executor quando ele tem variantes (substitui o if do developer.agent.ts).
-  executorDefinition?: AgentDefinitionType
   // Depois do trabalho: revisão de código, direto ao Finalizer, ou fim (o próprio agente escreve a resposta).
   afterWork: AfterWorkEnum // REVIEW | REVIEW_IF_CHANGED | FINALIZE | END
   // Depois da revisão aprovada.
@@ -131,7 +129,7 @@ Cada fase é um PR pequeno e não muda comportamento até a fase 4.
 |---|---|---|
 | 0 | Teste de caracterização: tabela trilha × situação (perguntas, sem cartão, sem arquivos, aprovado, 3ª reprovação) → próximo nó, contra as funções atuais | Passa antes de qualquer mudança |
 | 1 | Tipo, registro e as 6 declarações. `routeAfter*` e `requiresProjectCard` passam a ler o registro. Nomes dos nós iguais | Fase 0 e o spec atual (1051 linhas) passam sem edição |
-| 2 | Variantes do Developer vão para `executorDefinition`; o `if` do `developer.agent.ts` sai | `developer.agent.spec.ts` passa |
+| 2 | O `if` do `developer.agent.ts` vira a tabela `DEVELOPER_DEFINITION_BY_TRACK`, no próprio módulo do Developer | `developer.agent.spec.ts` passa sem edição |
 | 3 | Divisão do arquivo, `mayWrite` por nó, capacidades declaradas, atalhos fora do `durable()` | Specs atuais; uma tarefa retomada do diário em ambiente de teste |
 | 4 | Primeira trilha nova usando só a declaração (sugestão: `messaging`, que também tira os envios do Developer) | Diff da fase não toca `routeAfter*` nem `buildGraph` |
 
@@ -144,6 +142,12 @@ Cada fase é um PR pequeno e não muda comportamento até a fase 4.
   foi para `domain/enums/task-execution-node.enum.ts`, com os mesmos valores. `requiresProjectCard` saiu do módulo
   `agents` (só a orquestração usava). O `task-execution.workflow.ts` reexporta o que os outros arquivos importavam.
   Caracterização, spec do workflow e spec do registro passam; o spec do workflow não foi editado.
+- **Fase 2 feita, com uma mudança em relação ao plano**: as variantes do Developer **não** foram para a declaração da
+  trilha. Ali a orquestração passaria a conhecer ferramentas, prompt e modelo do agente, e o Developer deixaria de
+  escolher a própria variante (o spec dele quebraria). A cadeia de `if` virou a tabela `DEVELOPER_DEFINITION_BY_TRACK`
+  em `developer.agent.ts`. Divisão: a declaração da trilha diz o **caminho no grafo**; o agente diz **como trabalha**
+  em cada trilha. Trilha nova com agente novo: só a declaração. Trilha nova feita pelo Developer: declaração, a
+  definição da variante e uma linha na tabela.
 
 ## 6. Riscos
 

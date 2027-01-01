@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import { BaseAgent } from '../../../shared/agent-kit/application/base.agent.js'
 import { AgentRuntimePort } from '../../../shared/agent-kit/application/ports/agent-runtime.port.js'
+import type { AgentDefinitionType } from '../../../shared/agent-kit/domain/agent-definition.type.js'
 import { buildExecutionPlanSection, buildPrompt, buildPromptList, buildPromptSection } from '../prompt-section.builder.js'
 import { ExecutionTrackEnum } from '../supervisor/execution-track.enum.js'
 import { DeveloperDefinition, ResearchDefinition, TextDeliveryDefinition, ValidationDefinition, VisualAssetDefinition } from './developer.definition.js'
@@ -37,6 +38,15 @@ function buildReadingText(supervisorReading: SupervisorReadingType): string {
   return `${location} (${READING_STATUS_LABELS[String(supervisorReading.changedSincePlan)]}): ${supervisorReading.finding}`
 }
 
+// Variante do Developer por trilha (ferramentas, prompt e modelo). Trilha fora da tabela usa o DeveloperDefinition.
+// O caminho da trilha no grafo fica na declaração dela (orchestration/application/routing/routes).
+const DEVELOPER_DEFINITION_BY_TRACK: Partial<Record<ExecutionTrackEnum, AgentDefinitionType<DeveloperReportType>>> = {
+  [ExecutionTrackEnum.RESEARCH]: ResearchDefinition,
+  [ExecutionTrackEnum.TEXT_DELIVERY]: TextDeliveryDefinition,
+  [ExecutionTrackEnum.VALIDATION]: ValidationDefinition,
+  [ExecutionTrackEnum.VISUAL_ASSET]: VisualAssetDefinition,
+}
+
 const READING_STATUS_LABELS: Record<string, string> = {
   false: 'sem mudança desde o plano',
   true: 'MUDOU desde o plano, releia',
@@ -52,11 +62,7 @@ export class DeveloperAgent extends BaseAgent<DeveloperInputType, DeveloperRepor
   }
 
   protected override definitionFor(input: DeveloperInputType) {
-    if (input.executionPlan.track === ExecutionTrackEnum.RESEARCH) return ResearchDefinition
-    if (input.executionPlan.track === ExecutionTrackEnum.TEXT_DELIVERY) return TextDeliveryDefinition
-    if (input.executionPlan.track === ExecutionTrackEnum.VALIDATION) return ValidationDefinition
-    if (input.executionPlan.track === ExecutionTrackEnum.VISUAL_ASSET) return VisualAssetDefinition
-    return this.definition
+    return DEVELOPER_DEFINITION_BY_TRACK[input.executionPlan.track] ?? this.definition
   }
 
   protected buildPrompt(developerInput: DeveloperInputType): string {
