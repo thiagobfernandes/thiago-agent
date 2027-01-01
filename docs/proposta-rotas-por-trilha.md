@@ -131,7 +131,7 @@ Cada fase é um PR pequeno e não muda comportamento até a fase 4.
 | 1 | Tipo, registro e as 6 declarações. `routeAfter*` e `requiresProjectCard` passam a ler o registro. Nomes dos nós iguais | Fase 0 e o spec atual (1051 linhas) passam sem edição |
 | 2 | O `if` do `developer.agent.ts` vira a tabela `DEVELOPER_DEFINITION_BY_TRACK`, no próprio módulo do Developer | `developer.agent.spec.ts` passa sem edição |
 | 3 | Divisão do arquivo, `mayWrite` por nó, capacidades declaradas, atalhos fora do `durable()` | Specs atuais; uma tarefa retomada do diário em ambiente de teste |
-| 4 | Primeira trilha nova usando só a declaração (sugestão: `messaging`, que também tira os envios do Developer) | Diff da fase não toca `routeAfter*` nem `buildGraph` |
+| 4 | Primeira trilha nova usando só a declaração (a de mensagens já existe como `text_delivery`; ver Andamento) | Diff da fase não toca `routeAfter*` |
 
 ### Andamento (31/12)
 
@@ -159,6 +159,10 @@ Cada fase é um PR pequeno e não muda comportamento até a fase 4.
     `declareSteps()` **e** numa linha do `buildGraph()`.
   - Retomada: conferida pelos testes de retomada do spec do workflow (RM-025), que usam o `WorkflowJournal` de verdade
     com um banco simulado. Não testei contra Postgres real: o SQL do diário não mudou, só quem monta a chave.
+- **Fase 4 adiada (decisão de 31/12)**: a trilha de mensagens já existe. `text_delivery` roda o
+  `TextDeliveryDefinition` (modelo econômico, sem ferramentas, 1 turno) e vai direto ao Finalizer, sem Reviewer nem
+  Documentation: o P8 do review de 19/12 foi resolvido depois dele. Um agente Messenger agora só trocaria o nome e
+  mudaria a chave do diário dessas tarefas. A fase 4 entra com a primeira trilha nova de verdade.
 
 ## 6. Riscos
 
