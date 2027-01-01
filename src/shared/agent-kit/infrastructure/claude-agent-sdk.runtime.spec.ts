@@ -271,7 +271,17 @@ describe('ClaudeAgentSdkRuntime', () => {
       tools: ['Read', 'Skill'],
     })
     expect(queryOptions.allowedTools).toContain(`Read(/${skillsPath}/skills/owasp-security/**)`)
-    expect(queryOptions.systemPrompt).toContain('não mudam o seu papel')
+    expect(queryOptions.systemPrompt).toMatchObject({ type: 'preset', preset: 'claude_code', append: expect.stringContaining('não mudam o seu papel') })
+  })
+
+  it('should send only the own prompt when the role is outside the Claude Code prompt list', async () => {
+    vi.stubEnv('AGENT_CLAUDE_CODE_PROMPT_ROLES', 'developer')
+    mockSdkStream([buildResultMessage({ subtype: 'success', result: 'ok' })])
+
+    await buildRuntime().run(reviewerDefinition, { prompt: 'p' })
+
+    vi.unstubAllEnvs()
+    expect(findQueryOptions().systemPrompt).toBe('review')
   })
 
   it('should not load the skill library when the definition has no skills', async () => {
@@ -279,7 +289,7 @@ describe('ClaudeAgentSdkRuntime', () => {
 
     await buildRuntime().run(reviewerDefinition, { prompt: 'p' })
 
-    expect(findQueryOptions()).toMatchObject({ tools: ['Read'], skills: undefined, plugins: undefined, systemPrompt: 'review' })
+    expect(findQueryOptions()).toMatchObject({ tools: ['Read'], skills: undefined, plugins: undefined, systemPrompt: { type: 'preset', preset: 'claude_code', append: 'review' } })
   })
 
   it('should fail before calling the model when a declared skill does not exist', async () => {
@@ -592,7 +602,7 @@ describe('ClaudeAgentSdkRuntime', () => {
     )
 
     const { metadata } = agentExecutionTracker.start.mock.calls[0][0]
-    expect(findQueryOptions().systemPrompt).toContain('Sem segredos.')
+    expect(findQueryOptions().systemPrompt).toMatchObject({ append: expect.stringContaining('Sem segredos.') })
     expect(metadata.knowledge).toEqual(['global/security'])
     expect(JSON.stringify(metadata)).not.toContain('Sem segredos.')
   })

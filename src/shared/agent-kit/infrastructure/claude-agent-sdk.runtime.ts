@@ -45,6 +45,7 @@ import { buildUndeclaredMcpToolHooks } from './undeclared-mcp-tool.hook.js'
 import { EffortPolicyEnum, TokenOptimizationEnvironmentSchema } from './token-optimization-environment.schema.js'
 import { buildTokenOptimizationHooks, TokenOptimizationHooksType } from './token-optimization.hooks.js'
 import { ToolOutputMeter } from './tool-output.meter.js'
+import { buildSystemPromptOption } from './claude-code-prompt.js'
 import { buildProjectSettingsOptions, parseProjectList, type ProjectSettingsOptionsType, usesProjectSettings } from './project-settings.factory.js'
 
 const CUSTOM_TOOLS_SERVER_NAME = 'agent-tools'
@@ -392,7 +393,15 @@ export class ClaudeAgentSdkRuntime extends AgentRuntimePort {
     await validateAgentSkills(definition.skills ?? [], this.skillsPath)
     const systemPrompt = await this.composeSystemPrompt(definition)
     const tokenHooks = meter ? this.buildTokenHooks(definition, meter, agentExecutionEntity.id) : undefined
-    const options = { ...this.buildOptions(definition, input, model, tokenHooks), systemPrompt }
+    const options = {
+      ...this.buildOptions(definition, input, model, tokenHooks),
+      systemPrompt: buildSystemPromptOption({
+        role: definition.role,
+        prompt: systemPrompt,
+        economyModel: definition.economyModel,
+        roles: this.environment.AGENT_CLAUDE_CODE_PROMPT_ROLES,
+      }),
+    }
     const requested = new Map<string, { tool: string; input: { command?: string; path?: string } }>()
     const canceled = new Set<string>()
     options.hooks = {

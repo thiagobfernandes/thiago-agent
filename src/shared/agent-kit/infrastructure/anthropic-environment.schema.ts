@@ -1,9 +1,11 @@
 import Joi from 'joi'
 import { ModelPolicyEnum } from '../domain/model-decision.type.js'
+import { DEFAULT_CLAUDE_CODE_PROMPT_ROLES } from './claude-code-prompt.js'
 
 export type AnthropicEnvironmentType = {
   AGENT_WORK_PROJECTS: string
   AGENT_NATIVE_PROJECTS: string
+  AGENT_CLAUDE_CODE_PROMPT_ROLES: string
   AGENT_STANDARD_MODEL?: string
   AGENT_SUPPORT_MODEL?: string
   AGENT_MODEL_POLICY: ModelPolicyEnum
@@ -27,6 +29,8 @@ export const AnthropicEnvironmentSchema = Joi.object<AnthropicEnvironmentType>({
   AGENT_WORK_PROJECTS: Joi.string().allow('').default(''),
   // Projetos cujo .claude/ (CLAUDE.md, rules, skills, hooks) é carregado para Supervisor, Developer, Reviewer e Documentation.
   AGENT_NATIVE_PROJECTS: Joi.string().allow('').default(''),
+  // Papéis que partem do prompt base do Claude Code, com as regras do NOUS no fim. Vazio = todos só com o prompt próprio.
+  AGENT_CLAUDE_CODE_PROMPT_ROLES: Joi.string().allow('').default(DEFAULT_CLAUDE_CODE_PROMPT_ROLES),
   AGENT_STANDARD_MODEL: Joi.string().trim().empty(''),
   AGENT_SUPPORT_MODEL: Joi.string().trim().empty('').default('sonnet'),
   // complexity: plano e revisão simples ou médios no AGENT_SUPPORT_MODEL; principal: todo papel técnico no ANTHROPIC_MODEL.
