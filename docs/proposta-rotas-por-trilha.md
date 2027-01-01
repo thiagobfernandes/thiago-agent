@@ -179,6 +179,14 @@ Cada fase é um PR pequeno e não muda comportamento até a fase 4.
   grandes. Eles decidem **antes** do grafo; enxugá-los é outra frente.
 - Avaliação da qualidade das decisões (roteamento do James e do Atlas) continua sem medição.
 
+## Diagramas
+
+Em `docs/diagramas/` (`.excalidraw` para editar, `.png` para ler):
+
+- `nous-arquitetura` — do WhatsApp à entrega, e o que mora em cada arquivo do grafo.
+- `nous-grafo` — as etapas, as setas decididas pelas rotas e a tabela das 6 trilhas.
+- `nous-casos-de-uso` — o que o dono faz, o que o sistema executa e como quem mantém estende o grafo.
+
 ## Veja também
 
 - [Arquitetura](arquitetura.md)
